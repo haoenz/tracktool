@@ -1,3 +1,4 @@
+import { seedLegacyMove } from "./legacy-move.js";
 import { Uint8ArrayReader, Uint8ArrayWriter, ZipWriter } from "@zip.js/zip.js";
 import {
   existsSync,
@@ -215,7 +216,7 @@ it.each(["crc", "symlink", "non-kml", "invalid"])(
     expect(existsSync(path.join(d, "dest/archive.sqlite3"))).toBe(false);
   },
 );
-it("push deduplicates bytes/revisions, preserves conflicting backup sources, download refuses overwrite", async () => {
+it("push deduplicates bytes/revisions, retains source files, download refuses overwrite", async () => {
   const { directory: d, writer: w, file } = await initialized();
   const source = path.join(d, "2026-10-01 轨迹.kml");
   writeFileSync(source, raw);
@@ -229,15 +230,11 @@ it("push deduplicates bytes/revisions, preserves conflicting backup sources, dow
     kind: "push",
     database: file,
     entries: [input],
-    backup: path.join(d, "Backup"),
-    move: false,
   });
   await w.push({
     kind: "push",
     database: file,
     entries: [input],
-    backup: path.join(d, "Backup"),
-    move: false,
   });
   expect(w.status(file)).toMatchObject({ entries: 1, revision: 1 });
   const out = path.join(d, "out");
@@ -252,19 +249,6 @@ it("push deduplicates bytes/revisions, preserves conflicting backup sources, dow
     }),
   ).rejects.toThrow(/拒绝覆盖|overwrite/);
   expect(w.status(file).entries).toBe(1);
-  mkdirSync(path.join(d, "Backup"));
-  writeFileSync(path.join(d, "Backup", path.basename(source)), "different");
-  expect(
-    (
-      await w.push({
-        kind: "push",
-        database: file,
-        entries: [input],
-        backup: path.join(d, "Backup"),
-        move: true,
-      })
-    ).warnings,
-  ).toHaveLength(1);
   expect(existsSync(source)).toBe(true);
   rmSync(path.join(out, path.basename(source)));
   await w.execute({
@@ -283,61 +267,33 @@ it("push deduplicates bytes/revisions, preserves conflicting backup sources, dow
   });
   expect(w.status(file)).toMatchObject({ entries: 0, pending: 0, revision: 2 });
 });
-it.each([
-  "intent-committed",
-  "target-durable",
-  "source-removed",
-] as FaultPoint[])("recovers push after interruption at %s", async (point) => {
-  const { directory: d, file } = await initialized();
-  const source = path.join(d, "2026-10-01 原始.kml");
-  writeFileSync(source, raw);
-  const w = new ArchiveWriter(undefined, (p) => {
-    if (p === point) throw new Error("injected");
-  });
-  await expect(
-    w.push({
-      kind: "push",
-      database: file,
-      entries: [
-        {
-          source,
-          category: "Train",
-          member: "Train/a.kml",
-          sha256: digest(raw),
-        },
-      ],
-      backup: path.join(d, "Backup"),
-      move: true,
-    }),
-  ).rejects.toThrow("injected");
-  expect(w.status(file).pending).toBe(1);
-  const recovery = new ArchiveWriter();
-  expect(await recovery.recover(file)).toBe(1);
-  expect(await recovery.recover(file)).toBe(0);
-  expect(existsSync(source)).toBe(false);
-  expect(readFileSync(path.join(d, "Backup", path.basename(source)))).toEqual(
-    raw,
-  );
-  expect(recovery.status(file).entries).toBe(1);
-});
+it.each(["target-durable", "source-removed"] as FaultPoint[])(
+  "recovers a legacy move after interruption at %s",
+  async (point) => {
+    const { directory: d, file } = await initialized();
+    const source = path.join(d, "2026-10-01 原始.kml");
+    writeFileSync(source, raw);
+    const w = new ArchiveWriter(undefined, (p) => {
+      if (p === point) throw new Error("injected");
+    });
+    seedLegacyMove(file, source);
+    await expect(w.recover(file)).rejects.toThrow("injected");
+    expect(w.status(file).pending).toBe(1);
+    const recovery = new ArchiveWriter();
+    expect(await recovery.recover(file)).toBe(1);
+    expect(await recovery.recover(file)).toBe(0);
+    expect(existsSync(source)).toBe(false);
+    expect(readFileSync(path.join(d, "Backup", path.basename(source)))).toEqual(
+      raw,
+    );
+    expect(recovery.status(file).entries).toBe(1);
+  },
+);
 it("changed source and symlink recovery targets are never overwritten or removed", async () => {
   const { directory: d, file } = await initialized(),
     source = path.join(d, "a.kml");
   writeFileSync(source, raw);
-  const w = new ArchiveWriter(undefined, (p) => {
-    if (p === "intent-committed") throw new Error("injected");
-  });
-  await expect(
-    w.push({
-      kind: "push",
-      database: file,
-      entries: [
-        { source, category: null, member: "a.kml", sha256: digest(raw) },
-      ],
-      backup: path.join(d, "Backup"),
-      move: true,
-    }),
-  ).rejects.toThrow();
+  seedLegacyMove(file, source);
   writeFileSync(source, "changed");
   const recovery = new ArchiveWriter();
   await expect(recovery.recover(file)).rejects.toThrow("Source changed");
@@ -420,22 +376,6 @@ it("older export cannot replace a newer receipt for the same target", async () =
   await expect(old).rejects.toThrow("newer snapshot");
   expect(readFileSync(output)).toEqual(before);
 });
-it("a backup directory alias of the source directory never removes the source", async () => {
-  const { directory, file, writer } = await initialized();
-  const source = path.join(directory, "a.kml");
-  writeFileSync(source, raw);
-  const alias = path.join(directory, "alias");
-  symlinkSync(directory, alias, "dir");
-  await writer.push({
-    kind: "push",
-    database: file,
-    entries: [{ source, category: null, member: "a.kml", sha256: digest(raw) }],
-    backup: alias,
-    move: true,
-  });
-  expect(readFileSync(source)).toEqual(raw);
-  expect(writer.status(file).pending).toBe(0);
-});
 it("conflicting paths roll back the whole push and retain every source", async () => {
   const { directory, file, writer } = await initialized();
   transaction(file, true, (db) => addEntry(db, "conflict.kml", raw, null));
@@ -461,10 +401,8 @@ it("conflicting paths roll back the whole push and retain every source", async (
           sha256: digest(Buffer.from("different")),
         },
       ],
-      backup: path.join(directory, "Backup"),
-      move: true,
     }),
-  ).rejects.toThrow("conflict");
+  ).rejects.toThrow("冲突");
   expect(writer.status(file)).toMatchObject({
     entries: 1,
     revision: 1,
@@ -522,8 +460,6 @@ it.each(["push-entry-written", "push-before-commit"] as FaultPoint[])(
     const request = {
       kind: "push" as const,
       database: file,
-      move: false,
-      backup: path.join(directory, "Backup"),
       entries: [0, 1].map((n) => ({
         source,
         sha256: digest(raw),
@@ -547,7 +483,7 @@ it.each(["push-entry-written", "push-before-commit"] as FaultPoint[])(
         });
     });
     expect(readFileSync(source)).toEqual(raw);
-    expect(existsSync(request.backup)).toBe(false);
+    expect(existsSync(path.join(directory, "Backup"))).toBe(false);
     await writer.push(request);
     expect(writer.status(file)).toMatchObject({ entries: 2, pending: 0 });
   },
@@ -564,8 +500,6 @@ it("direct import rejects changed or malformed input without committing earlier 
       writer.push({
         kind: "push",
         database: file,
-        move: false,
-        backup: path.join(directory, "Backup"),
         entries: [
           {
             source: good,

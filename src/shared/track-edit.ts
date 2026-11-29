@@ -172,7 +172,7 @@ const targetOperation = z.discriminatedUnion("kind", [
     })
     .strict(),
 ]);
-export const EditRequestSchema = z.union([
+export const StoredEditRequestSchema = z.union([
   z
     .object({
       schema: z.literal(1),
@@ -196,6 +196,10 @@ export const EditRequestSchema = z.union([
     })
     .strict(),
 ]);
+export const EditRequestSchema = StoredEditRequestSchema.refine(
+  (request) => request.operation.kind !== "compose",
+  "不支持组合已有片段",
+);
 export type EditRequest = z.infer<typeof EditRequestSchema>;
 export const EditApplySchema = z
   .object({

@@ -10,9 +10,6 @@ import { previewDeletion } from "./archive/deletion.js";
 import { databasePath } from "./archive/database.js";
 import type { WorkFiles } from "./work-files.js";
 
-const archiveNeeded = (op: string) =>
-  op.startsWith("archive:") || op === "kml:merge";
-
 /** Validation, path resolution and fingerprints for work requests. */
 export class WorkRequestInspector {
   constructor(
@@ -56,19 +53,15 @@ export class WorkRequestInspector {
         seen.add(item.path);
       }
     }
-    if (archiveNeeded(value.operation)) {
-      const archive =
-        value.archive ||
-        this.defaultArchive ||
-        String((await this.config.load()).archive_path || "");
-      if (!archive) throw new AppError("USER_INPUT", "请选择归档目录");
-      value.archive = await this.files.resolve(
-        archive,
-        !["archive:init", "archive:import-zip"].includes(value.operation),
-      );
-      if (path.basename(value.archive) === "archive.sqlite3")
-        value.archive = path.dirname(value.archive);
-    } else delete value.archive;
+    const archive =
+      value.archive ||
+      this.defaultArchive ||
+      String((await this.config.load()).archive_path || "");
+    if (!archive) throw new AppError("USER_INPUT", "请选择轨迹库");
+    value.archive = await this.resolveDatabase(
+      archive,
+      !["archive:init", "archive:import-zip"].includes(value.operation),
+    );
     if (["archive:backup", "archive:rebuild"].includes(value.operation))
       value.output = await this.files.exportOutput(
         value.operation === "archive:backup",
@@ -78,13 +71,10 @@ export class WorkRequestInspector {
     else if (value.output)
       value.output = await this.files.resolve(value.output, false);
     if (
-      (value.operation.startsWith("kml:") ||
-        ["archive:push", "archive:import-zip"].includes(value.operation)) &&
+      ["archive:push", "archive:import-zip"].includes(value.operation) &&
       !value.inputs.length
     )
       throw new AppError("USER_INPUT", "请选择输入文件或目录");
-    if (value.operation === "kml:merge" && !value.output)
-      throw new AppError("USER_INPUT", "合并轨迹需要指定输出文件");
     if (["archive:download", "archive:delete"].includes(value.operation)) {
       if (
         !value.options.name &&
@@ -96,14 +86,11 @@ export class WorkRequestInspector {
         if (value.output)
           throw new AppError("USER_INPUT", "删除操作不生成下载文件");
         if (!value.options.deletion) {
-          const plan = previewDeletion(
-            path.join(value.archive!, "archive.sqlite3"),
-            {
-              name: value.options.name,
-              entry_id: value.options.entryId,
-              category: value.options.category,
-            },
-          );
+          const plan = previewDeletion(value.archive!, {
+            name: value.options.name,
+            entry_id: value.options.entryId,
+            category: value.options.category,
+          });
           value.options.deletion = {
             archive_id: plan.archive_id,
             expected: plan.expected,
@@ -119,27 +106,7 @@ export class WorkRequestInspector {
           throw new AppError("USER_INPUT", "下载不接受删除参数");
       }
     }
-    if (value.operation === "kml:set-tag" && !value.options.tag)
-      throw new AppError("USER_INPUT", "请选择活动标签");
-    if (
-      ["kml:split", "kml:prune"].includes(value.operation) &&
-      !value.options.auto &&
-      !value.options.points?.length
-    )
-      throw new AppError("USER_INPUT", "请输入处理点或启用自动检测");
     if (value.operation === "archive:push") value.options.keep = true;
-    if (value.operation === "kml:merge" && value.options.keep === false) {
-      const backupName = String(
-        (await this.config.load()).kml_backup_dir_name || "Backup",
-      );
-      if (
-        path.basename(backupName) !== backupName ||
-        backupName === "." ||
-        backupName === ".."
-      )
-        throw new AppError("USER_INPUT", "备份目录名必须是单个目录名称");
-      await this.files.resolve(path.join(value.archive!, backupName), false);
-    }
     return value;
   }
   async fingerprint(
@@ -147,7 +114,14 @@ export class WorkRequestInspector {
     signal: AbortSignal,
   ): Promise<string> {
     // Resolve again after queueing: symlink swaps cannot expand accessible paths.
-    await this.normalize(request);
+    const normalized = await this.normalize(request);
+    const dbfile = normalized.archive!;
+    const ignored = new Set([
+      dbfile,
+      dbfile + "-wal",
+      dbfile + "-shm",
+      dbfile + "-journal",
+    ]);
     // Only explicitly selected directories are scanned recursively; their
     // parents are watched one level deep so unrelated sibling writes (output,
     // staging) do not invalidate a preview.
@@ -169,7 +143,7 @@ export class WorkRequestInspector {
       hashes = new Map<string, string>();
     for (const file of [...keys.keys()].sort()) {
       checkCancelled(signal);
-      if (/archive\.sqlite3(?:-wal|-shm)?$/.test(file)) continue;
+      if (ignored.has(file)) continue;
       values.push([
         file,
         await this.files.fileSignature(
@@ -177,45 +151,43 @@ export class WorkRequestInspector {
           signal,
           hashes,
           keys.get(file) === true,
+          ignored,
         ),
       ]);
     }
-    if (request.archive) {
-      const dbfile = path.join(request.archive, "archive.sqlite3");
-      let database: Database.Database | undefined;
-      try {
-        database = new Database(dbfile, {
-          readonly: true,
-          fileMustExist: true,
-        });
-        if (request.operation === "archive:recover")
-          for (const row of database
-            .prepare("SELECT source,target FROM file_operations")
-            .all() as { source: string | null; target: string }[]) {
-            if (row.source) await this.files.resolve(row.source, false);
-            await this.files.resolve(row.target, false);
-          }
-        values.push([
-          "archive",
-          database.pragma("user_version", { simple: true }),
-          database.prepare("SELECT * FROM archive_meta").get(),
-          database.prepare("SELECT * FROM file_operations ORDER BY id").all(),
-        ]);
-      } catch (error) {
-        if (error instanceof AppError) throw error;
-        if (!["archive:init", "archive:import-zip"].includes(request.operation))
-          throw new AppError(
-            "USER_INPUT",
-            "无法读取归档，请检查目录或先显式升级数据库",
-            { cause: error },
-          );
-        values.push([
-          "archive",
-          await this.files.fileSignature(dbfile, signal, hashes),
-        ]);
-      } finally {
-        database?.close();
-      }
+    let database: Database.Database | undefined;
+    try {
+      database = new Database(dbfile, {
+        readonly: true,
+        fileMustExist: true,
+      });
+      if (request.operation === "archive:recover")
+        for (const row of database
+          .prepare("SELECT source,target FROM file_operations")
+          .all() as { source: string | null; target: string }[]) {
+          if (row.source) await this.files.resolve(row.source, false);
+          await this.files.resolve(row.target, false);
+        }
+      values.push([
+        "archive",
+        database.pragma("user_version", { simple: true }),
+        database.prepare("SELECT * FROM archive_meta").get(),
+        database.prepare("SELECT * FROM file_operations ORDER BY id").all(),
+      ]);
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      if (!["archive:init", "archive:import-zip"].includes(request.operation))
+        throw new AppError(
+          "USER_INPUT",
+          "无法读取轨迹库，请检查数据库路径和结构版本",
+          { cause: error },
+        );
+      values.push([
+        "archive",
+        await this.files.fileSignature(dbfile, signal, hashes),
+      ]);
+    } finally {
+      database?.close();
     }
     const config = await this.config.load();
     return createHash("sha256")
@@ -230,11 +202,16 @@ export class WorkRequestInspector {
       .digest("hex");
   }
 
+  private async resolveDatabase(input: string, existing = true) {
+    const resolved = await this.files.resolve(input, existing);
+    return this.files.resolve(databasePath(resolved), existing);
+  }
+
   async trackDatabase() {
     const configured =
       this.defaultArchive ||
       String((await this.config.load()).archive_path || "");
     if (!configured) throw new AppError("USER_INPUT", "未配置轨迹库");
-    return databasePath(await this.files.resolve(configured));
+    return this.resolveDatabase(configured);
   }
 }

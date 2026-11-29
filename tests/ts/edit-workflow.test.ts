@@ -1,8 +1,10 @@
+import { hashJson } from "../../dist/node/infrastructure/archive/identity.js";
 import Database from "better-sqlite3";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   mkdtempSync,
+  mkdirSync,
   readFileSync,
   readdirSync,
   rmSync,
@@ -467,6 +469,105 @@ it("CLI uses the same persisted preview and idempotent apply; dry runs leave bot
   ).toHaveLength(2);
   expect(readFileSync(input, "utf8")).toBe(JSON.stringify(f.split()));
 }, 30000);
+it("CLI rejects composition requests and previously prepared composition previews", async () => {
+  const f = await fixture();
+  const operation = {
+    kind: "compose",
+    segments: f.detail.segments
+      .map(({ segment_id }) => ({
+        segment_id,
+        version_id: f.detail.entry.version_id,
+      }))
+      .reverse(),
+  };
+  const request = { ...f.split(), operation };
+  const input = path.join(f.dir, "compose.json");
+  writeFileSync(input, JSON.stringify(request));
+  const preview = await f.previews.create(f.file, randomUUID(), f.split());
+  const state = new Database(f.state);
+  try {
+    const row = state
+      .prepare("SELECT manifest FROM edit_previews WHERE id=?")
+      .get(preview.preview_id) as { manifest: string };
+    const manifest = { ...JSON.parse(row.manifest), operation, request };
+    preview.preview_sha256 = hashJson(manifest);
+    state
+      .prepare("UPDATE edit_previews SET manifest=?,sha256=? WHERE id=?")
+      .run(
+        JSON.stringify(manifest),
+        preview.preview_sha256,
+        preview.preview_id,
+      );
+  } finally {
+    state.close();
+  }
+  const before = snap(f.file);
+  for (const args of [
+    ["preview", input],
+    ["apply", preview.preview_id, "--sha", preview.preview_sha256],
+    ["apply", preview.preview_id, "--sha", preview.preview_sha256, "--dry-run"],
+  ]) {
+    const result = spawnSync(
+      process.execPath,
+      [
+        "dist/node/cli/main.js",
+        "track",
+        ...args,
+        "--archive",
+        f.file,
+        "--state-dir",
+        f.dir,
+        "--config",
+        path.join(f.dir, "config.json"),
+      ],
+      { encoding: "utf8" },
+    );
+    expect(result.status, result.stderr).toBe(1);
+    expect(result.stderr).toContain("不支持组合已有片段");
+  }
+  const stateDir = path.join(f.dir, "legacy-web");
+  mkdirSync(stateDir);
+  const sourceState = new Database(f.state);
+  try {
+    await sourceState.backup(path.join(stateDir, "tasks.sqlite3"));
+  } finally {
+    sourceState.close();
+  }
+  const app = await createApp({
+    configStore: { load: async () => ({ ...DEFAULTS, archive_path: f.file }) },
+    token: "legacy",
+    work: { archive: f.file, stateDir, roots: [f.dir] },
+  });
+  try {
+    const origin = await app.listen({ host: "127.0.0.1", port: 0 });
+    const headers = {
+      "x-tracktool-token": "legacy",
+      "Content-Type": "application/json",
+    };
+    const submitted = await fetch(
+      `${origin}/api/tracks/edit-previews/${preview.preview_id}/apply`,
+      {
+        method: "POST",
+        headers,
+        body: JSON.stringify(apply(preview)),
+      },
+    );
+    expect(submitted.status).toBe(202);
+    const { task_id } = (await submitted.json()) as { task_id: string };
+    const task = await until(
+      async () =>
+        (await (
+          await fetch(`${origin}/api/work/tasks/${task_id}`, { headers })
+        ).json()) as WorkTask,
+      (t) => t.status === "failed" || t.status === "succeeded",
+    );
+    expect(task.status).toBe("failed");
+    expect(task.error?.message).toContain("不支持组合已有片段");
+  } finally {
+    await app.close();
+  }
+  expect(snap(f.file)).toEqual(before);
+});
 it("HTTP edits use the fixed archive, survive restart, expose history and reject unknown operations", async () => {
   const f = await fixture();
   let app = await createApp({
@@ -491,6 +592,27 @@ it("HTTP edits use the fixed archive, survive restart, expose history and reject
     });
   }
   expect((await call("/api/tracks")).status).toBe(200);
+  const compose = {
+    ...f.split(),
+    operation: {
+      kind: "compose",
+      segments: [
+        {
+          version_id: f.detail.entry.version_id,
+          segment_id: f.detail.segments[0]!.segment_id,
+        },
+      ],
+    },
+  };
+  expect((await call("/api/tracks/edit-previews", compose)).status).toBe(400);
+  expect(
+    (
+      await call("/api/work/preview", {
+        operation: "track:preview",
+        options: { trackPreview: { id: randomUUID(), request: compose } },
+      })
+    ).status,
+  ).toBe(400);
   expect(
     (
       await call("/api/tracks/edit-previews", {

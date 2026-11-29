@@ -9,8 +9,6 @@ import { entryName, filenameDate } from "../domain/archive.js";
 import { tagMap } from "../domain/config.js";
 import { AppError, checkCancelled, errorInfo } from "../domain/errors.js";
 import { validateExport } from "../domain/export-format.js";
-import type { EditOperation } from "../domain/kml-edit.js";
-import { kmlRoot, xmlText } from "../domain/kml-edit.js";
 import { batchResult } from "../domain/tasks.js";
 import type { BatchResult } from "../shared/contracts.js";
 import type { Context } from "./context.js";
@@ -20,18 +18,10 @@ export type Source = {
   sha256: string;
   path: string;
   name: string;
-  stem: string;
-  directory: string;
 };
 export interface KmlFiles {
   read(file: string): Promise<Source>;
-  write(
-    file: string,
-    xml: string,
-    options?: { exclusive?: boolean; expected?: string },
-  ): Promise<void>;
-  join(directory: string, name: string): string;
-  checkOutput(output: string, reserved: string[]): void;
+  write(file: string, xml: string, expected: string): Promise<void>;
 }
 export interface ArchivePort {
   execute(
@@ -51,7 +41,6 @@ export class KmlService {
     private readonly files: KmlFiles,
     private readonly xml: XmlPort,
     private readonly archive: ArchivePort,
-    private readonly elevation: ElevationPort,
   ) {}
   private log(
     ctx: Context,
@@ -139,8 +128,6 @@ export class KmlService {
     ctx: Context,
     files: string[],
     database: string,
-    backup: string,
-    move: boolean,
     override?: Category,
     overrides: { path: string; tag?: string; name?: string }[] = [],
   ): Promise<BatchResult> {
@@ -175,130 +162,21 @@ export class KmlService {
         kind: "push",
         database,
         entries,
-        backup,
-        move,
       });
     return result;
   }
-  async edit(
-    ctx: Context,
-    file: string,
-    operation: EditOperation,
-    output?: string,
-  ): Promise<string[]> {
+  async setImportTag(ctx: Context, file: string, tag: string): Promise<void> {
     checkCancelled(ctx.signal);
-    if (operation.kind === "set-tag" && !tagMap(ctx.config).has(operation.tag))
-      throw new AppError(
-        "USER_INPUT",
-        `Unknown activity: ${operation.tag}; configure track_tag first`,
-      );
+    if (!tagMap(ctx.config).has(tag))
+      throw new AppError("USER_INPUT", `未知活动标签：${tag}`);
     const source = await this.files.read(file);
-    const result = (
-      await this.xml.run(source.bytes, { kind: "edit", operation }, ctx.signal)
-    ).edit!;
-    const paths: string[] = [];
-    for (const warning of result.warnings ?? [])
-      this.log(ctx, warning, "WARNING");
-    for (const item of result.outputs) {
-      const target =
-        output ??
-        (item.name
-          ? this.files.join(source.directory, item.name)
-          : source.path);
-      paths.push(target);
-      if (ctx.mode === "plan") this.log(ctx, `Would write ${target}`);
-      else {
-        checkCancelled(ctx.signal);
-        await this.files.write(target, item.xml, {
-          expected: target === source.path ? source.sha256 : undefined,
-        });
-        this.log(ctx, `Wrote ${target}`);
-      }
-    }
-    return paths;
-  }
-  async fillAltitude(ctx: Context, file: string, key: string): Promise<void> {
-    const source = await this.files.read(file);
-    const locations = (
-      await this.xml.run(
-        source.bytes,
-        { kind: "edit", operation: { kind: "altitude-targets" } },
-        ctx.signal,
-      )
-    ).edit!.locations!;
-    if (!locations.length) {
-      this.log(ctx, "No missing altitude points");
-      return;
-    }
-    if (ctx.mode === "plan") {
-      this.log(
-        ctx,
-        `Would query elevation for ${locations.length} points and write ${source.path}`,
-      );
-      return;
-    }
-    const values = await this.elevation.get(locations, key, ctx.signal);
-    const result = (
-      await this.xml.run(
-        source.bytes,
-        { kind: "edit", operation: { kind: "altitude-apply", values } },
-        ctx.signal,
-      )
-    ).edit!;
-    checkCancelled(ctx.signal);
-    await this.files.write(source.path, result.outputs[0]!.xml, {
-      expected: source.sha256,
-    });
-    this.log(ctx, `Filled altitude for ${locations.length} points`);
-  }
-  async merge(
-    ctx: Context,
-    files: string[],
-    output: string,
-    database: string,
-    backup: string,
-    keep: boolean,
-    connected: boolean,
-    reserved: string[],
-  ): Promise<void> {
-    this.files.checkOutput(output, reserved); // Before reading any source or archive.
-    const inputs: ArchiveInput[] = [];
-    const contents: Content[] = [];
-    for (const file of [...new Set(files)]) {
-      const { source, content, category } = await this.content(ctx, file);
-      contents.push(content);
-      inputs.push({
-        source: source.path,
-        member: entryName(source.name, category ?? "_unclassified"),
-        category,
-        sha256: source.sha256,
-      });
-    }
-    const segments = contents.map((c) => c.segments.join(" "));
-    const geometry = connected
-      ? `<LineString><coordinates>${xmlText(segments.join(" "))}</coordinates></LineString>`
-      : `<MultiGeometry>${segments.map((s) => `<LineString><coordinates>${xmlText(s)}</coordinates></LineString>`).join("")}</MultiGeometry>`;
-    const name = output
-      .replaceAll("\\", "/")
-      .split("/")
-      .at(-1)!
-      .replace(/\.[^.]*$/, "");
-    const xml = kmlRoot(
-      `<Document><Folder><Placemark><name>${xmlText(name)}</name><description>${xmlText(contents[0]?.description ?? "")}</description>${geometry}</Placemark></Folder></Document>`,
+    const result = await this.xml.run(
+      source.bytes,
+      { kind: "edit", operation: { kind: "set-tag", tag, create: true } },
+      ctx.signal,
     );
-    if (ctx.mode === "plan") {
-      this.log(ctx, `Would merge ${files.length} files into ${output}`);
-      return;
-    }
+    if (ctx.mode === "plan") return;
     checkCancelled(ctx.signal);
-    await this.files.write(output, xml, { exclusive: true });
-    await this.archiveOperation(ctx, {
-      kind: "push",
-      database,
-      backup,
-      entries: inputs,
-      move: !keep,
-    });
-    this.log(ctx, `Merged ${files.length} files into ${output}`);
+    await this.files.write(file, result.edit!.outputs[0]!.xml, source.sha256);
   }
 }

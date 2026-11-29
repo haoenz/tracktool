@@ -1,11 +1,8 @@
-import { Args, Command, Flags } from "@oclif/core";
-import { FileConfigStore } from "../infrastructure/config-store.js";
-import { tagMap, DEFAULTS } from "../domain/config.js";
+import { Args, Command } from "@oclif/core";
+import { DEFAULTS } from "../domain/config.js";
 const quote = (s: string) => `'${s.replaceAll("'", "'\\''")}'`;
-/** oclif's generic zsh generator currently emits _files for dynamic value callbacks.
- * Keep metadata-driven flags, but resolve activity values from configuration on each Tab. */
 export class ZshCompletion extends Command {
-  static description = "输出 zsh/bash 补全脚本，活动标签随配置实时更新";
+  static description = "输出 zsh/bash 补全脚本";
   static args = {
     shell: Args.string({ required: true, options: ["zsh", "bash"] }),
   };
@@ -33,7 +30,6 @@ export class ZshCompletion extends Command {
           return `${quote(c.id)})
   if [[ "$cur" == -* ]]; then candidates=(${flags.flatMap(([name, f]) => [quote("--" + name), ...(f.char ? [quote("-" + f.char)] : [])]).join(" ")} --help); fi
   case "$prev" in
-  ${c.id === "kml:set-tag" ? `--tag) while IFS= read -r value; do candidates+=("$value"); done < <(${quote(process.execPath)} ${quote(process.argv[1]!)} completion tags "\${config_args[@]}" 2>/dev/null);;` : ""}
   ${values}
   esac
   ;;`;
@@ -50,15 +46,9 @@ export class ZshCompletion extends Command {
         .join("\n");
       this.log(`# Generated from current oclif metadata.
 _tracktool_live() {
-  local cur="\${COMP_WORDS[COMP_CWORD]}" prev="\${COMP_WORDS[COMP_CWORD-1]}" i=1 j value topic subcommand
-  local -a candidates=() config_args=()
+  local cur="\${COMP_WORDS[COMP_CWORD]}" prev="\${COMP_WORDS[COMP_CWORD-1]}" i=1 value topic subcommand
+  local -a candidates=()
   COMPREPLY=()
-  for ((j=1;j<COMP_CWORD;j++)); do
-    case "\${COMP_WORDS[j]}" in
-      --config) config_args=(--config "\${COMP_WORDS[j+1]}");;
-      --config=*) config_args=("\${COMP_WORDS[j]}");;
-    esac
-  done
   while ((i<COMP_CWORD)); do
     case "\${COMP_WORDS[i]}" in
       --config) ((i+=2));;
@@ -103,11 +93,9 @@ complete -o default -o bashdefault -F _tracktool_live tracktool`);
           .flatMap(([name, f]) => {
             const suffix =
               f.type === "option"
-                ? name === "tag" && c.id === "kml:set-tag"
-                  ? ":activity:_tracktool_live_tags"
-                  : f.options
-                    ? `:value:(${f.options.join(" ")})`
-                    : ":file:_files"
+                ? f.options
+                  ? `:value:(${f.options.join(" ")})`
+                  : ":file:_files"
                 : "";
             const description = (f.description ?? name).replaceAll(
               /[\[\]\n]/g,
@@ -122,18 +110,7 @@ complete -o default -o bashdefault -F _tracktool_live tracktool`);
       })
       .join("\n");
     this.log(`# Generated from the current oclif command metadata.
-_tracktool_live_tags() {
-  local -a values config_args
-  local j
-  for ((j=2; j<=$#words; j++)); do
-    if [[ $words[j] == --config ]]; then config_args=(--config "$words[j+1]"); fi
-    if [[ $words[j] == --config=* ]]; then config_args=("$words[j]"); fi
-  done
-  values=("\${(@f)$(${quote(process.execPath)} ${quote(process.argv[1]!)} completion tags "\${config_args[@]}" 2>/dev/null)}")
-  compadd -a values
-}
 _tracktool_live() {
-  local -a original_words=("\${words[@]}")
   local i=2 topic subcommand
   while ((i<CURRENT)); do
     case "$words[i]" in
@@ -157,14 +134,5 @@ ${flagsCase}
   esac
 }
 compdef _tracktool_live tracktool`);
-  }
-}
-export class CompletionTags extends Command {
-  static hidden = true;
-  static flags = { config: Flags.string() };
-  async run(): Promise<void> {
-    const { flags } = await this.parse(CompletionTags);
-    const config = await new FileConfigStore({ path: flags.config }).load();
-    for (const tag of tagMap(config).keys()) this.log(tag);
   }
 }

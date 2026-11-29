@@ -69,27 +69,6 @@ export function userDataDir(environment = pathEnvironment()): string {
       : p.join(home, ".local", "share");
   return p.join(base, "tracktool");
 }
-export function displayPath(
-  value: string,
-  environment = pathEnvironment(),
-): string {
-  const p = environment.platform.startsWith("win") ? path.win32 : path.posix;
-  const absolute = p.resolve(environment.cwd, value);
-  const relative = p.relative(environment.cwd, absolute);
-  if (
-    !p.isAbsolute(relative) &&
-    relative.split(p.sep).filter((part) => part === "..").length <= 1
-  )
-    return relative || ".";
-  const belowHome = p.relative(environment.home, absolute);
-  if (
-    !p.isAbsolute(belowHome) &&
-    belowHome !== ".." &&
-    !belowHome.startsWith(`..${p.sep}`)
-  )
-    return belowHome ? p.join("~", belowHome) : "~";
-  return absolute;
-}
 export function resolvePath(
   value: string,
   environment = pathEnvironment(),

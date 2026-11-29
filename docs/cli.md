@@ -11,37 +11,11 @@
 tracktool archive init ~/tracks
 tracktool config set archive_path ~/tracks
 
-# 归档新轨迹（一次可给多条：SQLite 批量事务入库；默认保留原件、不创建 Backup；任一文件校验失败则整批不入库）
+# 归档新轨迹（一次可给多条：SQLite 批量事务入库；保留原件、不创建 Backup；任一文件校验失败则整批不入库）
 tracktool kml push ./2024-05-01\ 徒步.kml ./2024-05-02\ 徒步.kml
 
 # 通配符由工具自己展开（只作用于最后一段路径，按路径序入库），PowerShell 里也能直接用
 tracktool kml push "./tracks/2024-05-*.kml"
-
-# 按最近的轨迹时间点拆成两段（这里是北京时间 14:30:00，不必与 when 完全一致）
-tracktool kml split "./2024-05-01 徒步.kml" "2024-05-01T14:30:00+08:00"
-
-# kml set-tag 同样吃通配符：整批交给批量入口，坏文件与没有 TrackTags 节点的派生文件计入失败，命令退 3
-tracktool kml set-tag "./tracks/2024-05-*.kml" --tag 地铁
-
-# 派生文件（split / 手绘）没有 TrackTags 节点，默认报失败；--create-tag 才把节点建出来写入
-tracktool kml set-tag "./tracks/2024-05-*.kml" --tag 地铁 --create-tag
-
-# --tag 只收活动名，且必须已在词表里；表外词会被拒绝并给出最近的词与加词的那条命令
-tracktool config set track_tag.Train "+滑雪"
-
-# kml type 打归档类别（Default/Train/Flight）；认不出来就打 Unknown，原因走日志
-tracktool kml type ./2024-05-01\ 徒步.kml
-
-# --raw 打 TrackTags 里存的原值——活动名本身，不是类别
-tracktool kml type ./2024-05-01\ 徒步.kml --raw
-
-# 通配符在进程内展开（按名排序）；一个文件只给裸值，多个文件每行「值<TAB>路径」，值留在第一列
-tracktool kml type "./tracks/2024-05-*.kml"
-
-# 默认保留源文件，整批校验后一次提交；无需 Backup 目录
-tracktool kml push ./2024-05-03\ 徒步.kml
-# --keep 仍可使用；--move 显式启用 Backup 搬移
-tracktool kml push ./2024-05-03\ 徒步.kml --move
 
 # 日常操作后按需导出当前展示；原件、隐藏段和历史请另做 full-backup
 tracktool kml download "2026-10-01 徒步" --output /downloads
@@ -50,14 +24,9 @@ tracktool kml delete "2026-10-01 徒步"            # 删除条目及全部历�
 tracktool archive status
 tracktool archive backup
 tracktool archive rebuild
-# 中断后完成源文件搬移
+# 如果旧版本留下待恢复操作，可手动完成
 tracktool archive recover
 ```
-
-`kml split` 按时间差选最近的轨迹点，距离相同时选较早的时间；支持 `Z` 和时区偏移，
-不带时区时按 UTC 解释。选中的点归前一段，原文件保留，结果写入同目录的
-`原名-Splited-1.kml`、`原名-Splited-2.kml`。多个切分时间落在同一点时只切一次；
-如果最近的是最后一个轨迹点，会报错，避免生成空的后一段。
 
 ## 网页地图
 
@@ -65,7 +34,7 @@ tracktool archive recover
 
 ## 库内行程编辑
 
-`track` 命令操作归档中的版本化行程。默认内部断开仍是一个 KML；独立行程拆分须明确使用 split_journey。原有 `kml split/prune` 属于独立文件工具，不修改库内版本。支持读取 MultiGeometry 文件。
+`track` 命令操作归档中的版本化行程。默认内部断开仍是一个 KML；独立行程拆分须明确使用 split_journey。支持读取 MultiGeometry 文件。
 
 ```sh
 tracktool track list --search '2026-10-01'
@@ -99,7 +68,7 @@ tracktool track operation OPERATION_ID
 }
 ```
 
-operation 还支持 prune（segment_id 和半开 ranges）、draw（after_segment_id、WGS84 coordinates，可明确吸附）、compose（按序 version_id/segment_id）、presentation（完整 settings）、split_journey（每个输出 path/category/segment_ids）、restore_version（version_id/presentation_id）。完整契约见 [API](api.md) 和 `src/shared/track-edit.ts`。未知字段、重复/遗漏段、非法范围和倒向连接均拒绝。
+operation 还支持 prune（segment_id 和半开 ranges）、draw（after_segment_id、WGS84 coordinates，可明确吸附）、presentation（完整 settings）、split_journey（每个输出 path/category/segment_ids）、restore_version（version_id/presentation_id）。完整契约见 [API](api.md) 和 `src/shared/track-edit.ts`。未知字段、重复/遗漏段、非法范围和倒向连接均拒绝。
 
 整组撤销请求为 `{schema:1,archive_id,operation:{kind:"restore_group",operation_id,expected:[…]}}`，expected 从 `track operation` 各 effect.after 取出上述五个目标引用字段。全部成员仍与原操作结果一致才能撤销；生成的新行程保留为历史来源，原行程恢复活动状态。恢复历史版本同样先预览，不删除后续版本。
 
@@ -148,7 +117,7 @@ fclones group --hidden --no-ignore --min 0 --hash-fn blake3 \
 tracktool --dry-run kml push ./2024-05-01\ 徒步.kml
 ```
 
-它照常读文件、照常做判断（因此能报出哪些文件会失败），只是把写入改成打印：一条条步骤列成表，磁盘一个字节都不动。写在子命令之后会被当成用法错误退 1。
+预演会读取输入并报告校验结果。上例也可以写成 `tracktool kml push --dry-run ./2024-05-01\ 徒步.kml`。
 
 ## 退出码
 
@@ -161,15 +130,13 @@ tracktool --dry-run kml push ./2024-05-01\ 徒步.kml
 
 命令名、选项拼写错误、缺必填参数都退 1；2 表示外部依赖失败。
 
-表里的「KML 格式错误」只对单文件命令成立：批量命令（`kml push`、`kml set-tag`）把读不出来的那个文件当作它自己的失败，其余照常处理，命令整体退 3。1 保留给「整批还没开始」的情形——路径不存在、通配符无匹配、`--type` 或 `--tag` 取值非法（类别名不在 Default/Train/Flight 里，活动名不在词表里）。
-
-批量文件编辑会记录逐文件处理结果，存在失败时以 3 退出。轨迹入库先整批校验，在 SQLite 事务中提交；显式移动源文件时通过短期日志恢复。ZIP 和集合 KML 按需另行导出。
+`kml push` 逐文件校验，全部通过后在一个事务中入库。正常入库时校验失败退 1，预演发现文件校验失败退 3。
 
 ## 配置
 
 配置文件放在各平台自己的用户配置目录里，文件名统一是 `config.json`：Windows 用 `%APPDATA%\tracktool\`（Roaming，变量缺席时退回 `~\AppData\Roaming\tracktool\`），macOS 用 `~/Library/Application Support/tracktool/`，其余系统用 `$XDG_CONFIG_HOME/tracktool/`（取值未设或**不是绝对路径**时退回 `~/.config/tracktool/`——XDG 规范要求忽略相对值）。放在用户目录而不是项目里，是因为设置对工具是全局的：从轨迹文件夹里跑和从项目根跑必须读到同一份。
 
-字段：`log_level`、`archive_path`、`auto_fill_locations`、`map_cache_mib`、`kml_backup_dir_name`、`google_api_key`，以及三个活动词表 `track_tag.Default`、`track_tag.Train`、`track_tag.Flight`。`archive_path` 指向包含 `archive.sqlite3` 的**归档目录**；新库通过 `archive init` 创建，ZIP 通过 `archive import-zip` 导入。路径打错不会静默建立新库。显式指定 `--config` 时只使用该文件。`map_cache_mib` 控制服务端瓦片数据缓存上限（1–16384 MiB，默认 1024）；CLI 修改后重启网页服务生效，也可在网页设置中保存并立即生效。环境变量 `TRACKTOOL_MAP_CACHE_MIB` 优先于该配置。版本历史自动保存。Google Maps API key 的解析顺序：环境变量 `TRACKTOOL_GOOGLE_API_KEY` > `--api-key` 参数 > 配置文件。
+字段：`log_level`、`archive_path`、`auto_fill_locations`、`map_cache_mib`、`google_api_key`，以及三个活动词表 `track_tag.Default`、`track_tag.Train`、`track_tag.Flight`。`archive_path` 可直接指向 **SQLite 文件**（例如 `/数据/trips.sqlite3`），也可指向包含 `archive.sqlite3` 的目录；新库通过 `archive init` 创建，ZIP 通过 `archive import-zip` 导入。路径打错不会静默建立新库。显式指定 `--config` 时只使用该文件。`map_cache_mib` 控制服务端瓦片数据缓存上限（1–16384 MiB，默认 1024）；CLI 修改后重启网页服务生效，也可在网页设置中保存并立即生效。环境变量 `TRACKTOOL_MAP_CACHE_MIB` 优先于该配置。版本历史自动保存。Google Maps API key 的解析顺序：环境变量 `TRACKTOOL_GOOGLE_API_KEY` > `--api-key` 参数 > 配置文件。
 
 `track_tag.<类别>` 是活动词表：KML 里的 `TrackTags` 存的是 2bulu 的活动名（徒步、地铁），归档类别（集合文件名 `Train.kml`、ZIP 条目前缀 `Train/`、`kml push --type` 的取值域）由这张表查出来。用 `tracktool config set` 增删：
 
@@ -179,7 +146,7 @@ tracktool config set track_tag.Train "-缆车"        # 从 Train 里删掉；�
 tracktool config set track_tag.Default "徒步,爬山"  # 不带符号 = 整表替换
 ```
 
-一个活动只能属于一个类别，所以加词时会从其他类别里摘掉，改名归类都是一条命令；幂等，重复执行同一指令不会累积。命令报出的是这一类改完之后的样子，不是敲进去的那段词。同一个词出现在两个类别、类别名拼错、列表里出现空名字都会报错而不是静默忽略——每一种都会让「这条轨迹属于哪一类」失去唯一答案。词表是唯一的判据：加进去的词立刻被 `kml set-tag --tag` 接受，并被 `kml type` 判读成它所属的类别。
+一个活动只能属于一个类别，所以加词时会从其他类别里摘掉，改名归类都是一条命令；幂等，重复执行同一指令不会累积。命令报出的是这一类改完之后的样子，不是敲进去的那段词。同一个词出现在两个类别、类别名拼错、列表里出现空名字都会报错而不是静默忽略——每一种都会让「这条轨迹属于哪一类」失去唯一答案。词表修改后，新入库轨迹按更新后的活动分类识别。
 
 ## SQLite 归档与导出
 

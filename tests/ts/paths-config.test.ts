@@ -4,7 +4,6 @@ import path from "node:path";
 import { afterEach, expect, it } from "vitest";
 import { FileConfigStore } from "../../src/infrastructure/config-store.js";
 import {
-  displayPath,
   resolvePath,
   userConfigPath,
   userDataDir,
@@ -80,20 +79,6 @@ it("resolves XDG state and data directories with platform fallbacks", () => {
       env: {},
     }),
   ).toBe("C:\\Users\\test\\AppData\\Local\\tracktool\\data");
-});
-it("displays nearby paths and handles Windows drive boundaries lexically", () => {
-  expect(displayPath("/home/test/projects/other", environment)).toBe(
-    "../other",
-  );
-  expect(displayPath("/home/test/photos", environment)).toBe("~/photos");
-  expect(
-    displayPath("D:\\photos", {
-      ...environment,
-      platform: "win32",
-      cwd: "C:\\app",
-      home: "C:\\Users\\test",
-    }),
-  ).toBe("D:\\photos");
 });
 it("loads isolated config without writing and resolves symlink parents", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "tracktool-config-"));

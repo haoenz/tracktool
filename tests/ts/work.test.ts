@@ -53,7 +53,7 @@ async function until<T>(
   }
   throw new Error("Timed out waiting for task");
 }
-const body = (operation = "kml:set-tag"): WorkRequest =>
+const body = (operation = "archive:delete"): WorkRequest =>
   WorkRequestSchema.parse({ operation, inputs: [], options: {} });
 function fake(overrides: Partial<WorkRunner> = {}): WorkRunner {
   return {
@@ -271,51 +271,39 @@ async function server(host = "127.0.0.1") {
     );
   return { dir, archive, config, app, address, call, settled };
 }
-it("HTTP track upload → preview → execute → download survives page reload semantics and cleans staging", async () => {
-  const { address, call, settled } = await server();
-  const bytes = await readFile("tests/ts/fixtures/m4/2026-10-01 轨迹.kml");
-  const response = await fetch(
-    address + "/api/work/uploads?name=" + encodeURIComponent("中文.kml"),
-    {
-      method: "POST",
-      headers: {
-        "X-Tracktool-Token": "work-test",
-        "Content-Type": "application/octet-stream",
-      },
-      body: bytes,
-    },
-  );
-  expect(response.status).toBe(200);
-  const uploaded = (await response.json()) as { id: string; files: string[] };
-  const task = await call<WorkTask>("/api/work/preview", {
-    operation: "kml:set-tag",
-    inputs: uploaded.files,
-    options: { tag: "骑行", create: true },
+it.each(["type", "set-tag", "split", "prune", "merge", "fill-altitude"])(
+  "HTTP rejects retired kml:%s tasks",
+  async (name) => {
+    const { call } = await server();
+    await expect(
+      call("/api/work/preview", { operation: "kml:" + name }),
+    ).rejects.toThrow();
+  },
+);
+it("retired task history remains readable and cannot be applied or retried", async () => {
+  const { dir, call, settled } = await server();
+  const plan = await call<WorkTask>("/api/work/preview", {
+    operation: "archive:status",
   });
-  const preview = await settled(task.id);
-  expect(preview.status, JSON.stringify(preview.error)).toBe("succeeded");
-  expect(await readFile(uploaded.files[0]!)).toEqual(bytes);
-  const apply = await call<WorkTask>(`/api/work/tasks/${task.id}/apply`, {}),
-    result = await settled(apply.id);
-  expect(result.status, JSON.stringify(result.error)).toBe("succeeded");
-  expect(result.output?.paths).toEqual(uploaded.files);
-  const download = await fetch(
-    address + `/api/work/tasks/${apply.id}/download?index=0`,
-    { headers: { "X-Tracktool-Token": "work-test" } },
-  );
-  expect(download.status).toBe(200);
-  expect(download.headers.get("content-disposition")).toContain("attachment");
-  expect(Buffer.from(await download.arrayBuffer())).not.toEqual(bytes);
-  expect((await call<WorkTask>(`/api/work/tasks/${apply.id}`)).id).toBe(
-    apply.id,
-  );
-  expect(JSON.stringify(result)).not.toContain("fixture-private-key");
-  await call("/api/work/uploads/" + uploaded.id + "/cleanup", {});
-  expect(existsSync(uploaded.files[0]!)).toBe(false);
+  await settled(plan.id);
+  const db = new Database(path.join(dir, "state", "tasks.sqlite3"));
+  try {
+    db.prepare(
+      "UPDATE tasks SET body=json_set(body,'$.request.operation','kml:set-tag','$.operation','kml:set-tag','$.request.options.tag','骑行') WHERE id=?",
+    ).run(plan.id);
+  } finally {
+    db.close();
+  }
+  const saved = await call<WorkTask>(`/api/work/tasks/${plan.id}`);
+  expect(saved.request.operation).toBe("kml:set-tag");
+  for (const action of ["apply", "retry"])
+    await expect(
+      call(`/api/work/tasks/${plan.id}/${action}`, {}),
+    ).rejects.toThrow();
 });
 it("HTTP archive init, push, backup, download and delete call the shared services and expose downloadable results", async () => {
   const { dir, call, settled } = await server(),
-    archive = path.join(dir, "new-archive"),
+    archive = path.join(dir, "trips.sqlite3"),
     source = path.join(dir, "2026-10-01 轨迹.kml");
   await copyFile("tests/ts/fixtures/m4/2026-10-01 轨迹.kml", source);
   async function run(request: unknown) {
@@ -346,7 +334,9 @@ it("HTTP archive init, push, backup, download and delete call the shared service
   expect(backup.output?.paths[0]).toMatch(
     /[/\\]state[/\\]exports[/\\][^/\\]+[/\\]Archive\.zip$/,
   );
-  expect(existsSync(path.join(archive, "Archive.zip"))).toBe(false);
+  expect(existsSync(path.join(path.dirname(archive), "Archive.zip"))).toBe(
+    false,
+  );
   const downloaded = await run({
     operation: "archive:download",
     archive,
@@ -478,12 +468,11 @@ it.each([
 );
 it("HTTP rejects stale file/config previews, unknown paths, symlink aliases and unauthenticated uploads", async () => {
   const { dir, config, address, call, settled } = await server(),
-    source = path.join(dir, "a.kml");
+    source = path.join(dir, "2026-10-01 a.kml");
   await copyFile("tests/ts/fixtures/m4/2026-10-01 轨迹.kml", source);
   const p = await call<WorkTask>("/api/work/preview", {
-    operation: "kml:set-tag",
+    operation: "archive:push",
     inputs: [source],
-    options: { tag: "骑行", create: true },
   });
   expect((await settled(p.id)).status).toBe("succeeded");
   await new FileConfigStore({ path: config }).set("log_level", "DEBUG");
@@ -497,7 +486,7 @@ it("HTTP rejects stale file/config previews, unknown paths, symlink aliases and 
   await symlink(source, path.join(dir, "alias.kml"));
   await expect(
     call("/api/work/preview", {
-      operation: "kml:set-tag",
+      operation: "archive:push",
       inputs: [path.join(dir, "alias.kml")],
     }),
   ).rejects.toThrow("符号链接");
@@ -513,24 +502,6 @@ it("HTTP rejects stale file/config previews, unknown paths, symlink aliases and 
     ),
   ).rejects.toThrow("任务数据库");
 });
-it("partial track failures remain itemized while independent files finish", async () => {
-  const { dir, call, settled } = await server(),
-    good = path.join(dir, "good.kml"),
-    bad = path.join(dir, "bad.kml");
-  await copyFile("tests/ts/fixtures/m4/2026-10-01 轨迹.kml", good);
-  await writeFile(bad, "");
-  const task = await call<WorkTask>("/api/work/preview", {
-      operation: "kml:type",
-      inputs: [good, bad],
-    }),
-    result = await settled(task.id);
-  expect(result.status).toBe("partial");
-  expect(result.result?.items).toEqual([
-    expect.objectContaining({ path: bad, status: "failed" }),
-    expect.objectContaining({ path: good, status: "succeeded" }),
-  ]);
-  await expect(call(`/api/work/tasks/${task.id}/apply`, {})).rejects.toThrow();
-});
 it("fingerprints detect same-size edits with preserved mtimes and output collisions", async () => {
   const d = await tmp(),
     file = path.join(d, "track.kml"),
@@ -540,7 +511,9 @@ it("fingerprints detect same-size edits with preserved mtimes and output collisi
   const files = new WorkFiles(path.join(d, "state"), [d]);
   await files.prepare();
   const runner = new BusinessRunner(files, config);
-  const req = body("kml:type");
+  const req = body("archive:push");
+  req.archive = path.join(d, "trips.sqlite3");
+  await copyFile("tests/ts/fixtures/maps/archive.sqlite3", req.archive);
   req.inputs = [file];
   const before = await runner.fingerprint(req, new AbortController().signal);
   await writeFile(file, "xyz");
@@ -559,13 +532,13 @@ it("schema rejects removed media operations, arbitrary options and unbounded sel
   expect(() => WorkRequestSchema.parse({ operation: "exif:set" })).toThrow();
   expect(() =>
     WorkRequestSchema.parse({
-      operation: "kml:set-tag",
+      operation: "archive:push",
       options: { tags: { "-execute": "1" } },
     }),
   ).toThrow();
   expect(() =>
     WorkRequestSchema.parse({
-      operation: "kml:set-tag",
+      operation: "archive:push",
       inputs: Array(501).fill("/a"),
     }),
   ).toThrow();
@@ -583,7 +556,7 @@ it("a killed worker is not replayed and another process can recover its lease", 
       "../../dist/node/infrastructure/task-queue.js",
       import.meta.url,
     ).href;
-  const script = `import {SqliteTasks} from ${JSON.stringify(storeModule)};import {TaskQueue} from ${JSON.stringify(queueModule)};const q=new TaskQueue(new SqliteTasks(${JSON.stringify(file)}),{normalize:async r=>r,fingerprint:async()=>"x",run:async()=>{console.log("RUNNING");await new Promise(r=>setTimeout(r,60000));return {output:{paths:[]}};}});q.start();const a=await q.preview({operation:"kml:set-tag",inputs:[],options:{}});console.log(a.id);setInterval(()=>{},1000);`;
+  const script = `import {SqliteTasks} from ${JSON.stringify(storeModule)};import {TaskQueue} from ${JSON.stringify(queueModule)};const q=new TaskQueue(new SqliteTasks(${JSON.stringify(file)}),{normalize:async r=>r,fingerprint:async()=>"x",run:async()=>{console.log("RUNNING");await new Promise(r=>setTimeout(r,60000));return {output:{paths:[]}};}});q.start();const a=await q.preview({operation:"archive:delete",inputs:[],options:{}});console.log(a.id);setInterval(()=>{},1000);`;
   const child = spawn(process.execPath, ["--input-type=module", "-e", script], {
     stdio: ["ignore", "pipe", "pipe"],
   });

@@ -63,14 +63,12 @@ tracktool --dry-run kml push '/数据/输入/*.kml'
 tracktool kml push '/数据/输入/*.kml'
 tracktool archive backup
 tracktool archive recover
-tracktool kml set-tag '/数据/输入/轨迹.kml' --tag 徒步 --create-tag
-tracktool kml split '/数据/输入/轨迹.kml' --auto
 tracktool config show --public
 ```
 
 使用 `kml download` 只读下载轨迹，`kml delete` 删除条目及其历史。归档使用 schema 10；压缩包和聚合 KML 用于日常导出，完整版本历史使用 SQLite 完整备份。ZIP 可通过 `archive import-zip` 导入新库。
 
-入库默认整批校验、事务提交，保留源文件且不创建 Backup 目录；显式 `kml push --move` 或 `kml merge --move` 才启用源文件搬移流程。
+入库先整批校验，再通过事务提交。源文件保留在原位置。
 
 `--dry-run` 不修改源文件或请求付费 Google API；公共参数可放在业务命令前后。查询写入 stdout，日志/进度进入 stderr。退出码：0 成功、1 输入错误、2 外部工具/API 失败、3 部分失败、130 用户取消。
 
@@ -81,13 +79,13 @@ autoload -Uz compinit && compinit
 source <(tracktool completion zsh)
 ```
 
-Bash 当前会话使用 `source <(tracktool completion bash)`；同样支持动态活动标签。
+Bash 当前会话使用 `source <(tracktool completion bash)`。
 
 更多命令和使用细节见[CLI 使用说明](docs/cli.md)。
 
 ## 程序调用
 
-Node 可使用 `import { readTrackData, openArchive } from 'tracktool'`。其他语言可调用 `tracktool data track FILE`、`tracktool data entries ARCHIVE` 或本地 HTTP。微秒 JSON 使用十进制字符串，保留原有精度；见[程序接口](docs/api.md)。
+Node 程序可用 `readTrackData` 读取 KML，或用 `openArchive` 读取 SQLite 轨迹库。其他语言可通过本地 HTTP 查询轨迹。见[程序接口](docs/api.md)。
 
 ## 开发与验收
 

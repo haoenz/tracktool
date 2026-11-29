@@ -1,11 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import {
-  readFileSync,
-  mkdtempSync,
-  writeFileSync,
-  existsSync,
-  rmSync,
-} from "node:fs";
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { XmlWorkers } from "../../dist/node/infrastructure/xml/client.js";
@@ -15,7 +9,6 @@ import { LocalKmlFiles } from "../../dist/node/infrastructure/kml-files.js";
 import { GoogleElevation } from "../../dist/node/infrastructure/elevation.js";
 import { DEFAULTS } from "../../dist/node/domain/config.js";
 import { createContext } from "../../dist/node/services/context.js";
-import expected from "./fixtures/m4/expected.json";
 const raw = readFileSync(
   new URL("./fixtures/m4/2026-10-01 轨迹.kml", import.meta.url),
 );
@@ -62,70 +55,6 @@ export function summary(bytes: Uint8Array) {
     ),
   );
 }
-it("preserves content, nearest microsecond split and WGS84 drift removal", async () => {
-  const p = pool();
-  expect((await p.run(raw, { kind: "content" })).content).toEqual(
-    expected.content,
-  );
-  const split = (
-    await p.run(raw, {
-      kind: "edit",
-      operation: {
-        kind: "split",
-        stem: "2026-10-01 轨迹",
-        points: ["2026-10-01T00:00:01.400000Z"],
-        auto: false,
-        gapSeconds: 300,
-        gapMeters: 500,
-      },
-    })
-  ).edit!;
-  expect(split.outputs.map((o) => summary(Buffer.from(o.xml)))).toEqual(
-    expected.split,
-  );
-  const prune = (
-    await p.run(raw, {
-      kind: "edit",
-      operation: {
-        kind: "prune",
-        stem: "2026-10-01 轨迹",
-        points: [],
-        auto: true,
-        speedMps: 30,
-        jumpMeters: 100,
-        returnMeters: 30,
-        maxSeconds: 120,
-      },
-    })
-  ).edit!;
-  expect(prune.count).toBe(1);
-  expect(summary(Buffer.from(prune.outputs[0]!.xml))).toEqual(expected.prune);
-});
-it("auto split retains each original point exactly once, last-point split fails", async () => {
-  const p = pool();
-  const op = {
-    kind: "split" as const,
-    stem: "test",
-    points: [],
-    auto: true,
-    gapSeconds: 300,
-    gapMeters: 500,
-  };
-  const result = (await p.run(raw, { kind: "edit", operation: op })).edit!;
-  expect(
-    result.outputs.map((o) => summary(Buffer.from(o.xml)).coords!.length),
-  ).toEqual([3, 2]);
-  await expect(
-    p.run(raw, {
-      kind: "edit",
-      operation: {
-        ...op,
-        auto: false,
-        points: ["2026-10-01T00:10:04.000001Z"],
-      },
-    }),
-  ).rejects.toThrow("最后一个点");
-});
 it("set-tag preserves custom namespaces, CDATA, and creates a missing tag only explicitly", async () => {
   const p = pool();
   const result = (
@@ -145,7 +74,7 @@ it("set-tag preserves custom namespaces, CDATA, and creates a missing tag only e
       kind: "edit",
       operation: { kind: "set-tag", tag: "火车", create: false },
     }),
-  ).rejects.toThrow("create-tag");
+  ).rejects.toThrow("缺少 TrackTags");
   const created = (
     await p.run(empty, {
       kind: "edit",
@@ -211,42 +140,24 @@ it("altitude targets individual gx:Track coordinates", async () => {
     "120.2 30 0",
   ]);
 });
-it("plan mode never writes, moves or calls Google; edits reject changed originals", async () => {
+it("import tag previews preserve source bytes and writes reject changed originals", async () => {
   const dir = tmp(),
     file = path.join(dir, "2026-10-01 轨迹.kml");
   writeFileSync(file, raw);
-  const api = { get: vi.fn() },
-    archive = { execute: vi.fn() },
+  const archive = { execute: vi.fn() },
     files = new LocalKmlFiles(),
     p = pool();
-  const s = new KmlService(files, p, archive, api),
+  const s = new KmlService(files, p, archive),
     ctx = createContext({ config: DEFAULTS, mode: "plan" });
-  await s.edit(ctx, file, { kind: "set-tag", tag: "徒步", create: false });
+  await s.setImportTag(ctx, file, "徒步");
   await s.archiveOperation(ctx, { kind: "recover", database: "missing" });
-  await s.merge(
-    ctx,
-    [file],
-    path.join(dir, "merged.kml"),
-    "missing",
-    "missing",
-    false,
-    false,
-    [],
-  );
   expect(readFileSync(file)).toEqual(raw);
-  expect(existsSync(path.join(dir, "merged.kml"))).toBe(false);
   expect(archive.execute).not.toHaveBeenCalled();
-  writeFileSync(
-    file,
-    '<kml xmlns="http://www.opengis.net/kml/2.2"><Placemark><LineString><coordinates>1,2,0</coordinates></LineString></Placemark></kml>',
-  );
-  await s.fillAltitude(ctx, file, "");
-  expect(api.get).not.toHaveBeenCalled();
   const source = await files.read(file);
   writeFileSync(file, "changed");
-  await expect(
-    files.write(file, "replacement", { expected: source.sha256 }),
-  ).rejects.toThrow("changed");
+  await expect(files.write(file, "replacement", source.sha256)).rejects.toThrow(
+    "changed",
+  );
   expect(readFileSync(file, "utf8")).toBe("changed");
 });
 it("Google batches at 512, aligns missing results and retries transport only without exposing secrets", async () => {

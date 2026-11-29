@@ -2,7 +2,6 @@ import { XmlElement, type XmlDocument, type XmlNode } from "libxml2-wasm";
 import type { Content } from "../../domain/archive.js";
 import { AppError } from "../../domain/errors.js";
 import type { EditOperation, EditResult } from "../../domain/kml-edit.js";
-import { driftIndices, editTime, splitIndices } from "../../domain/kml-edit.js";
 import { namespaces, withDocument } from "./document.js";
 const ns = (doc: XmlDocument) => ({
   ...namespaces,
@@ -24,67 +23,7 @@ function value(doc: XmlDocument, name: string): string {
   );
 }
 export function readContent(doc: XmlDocument): Content {
-  const namespaces = ns(doc);
-  const segments: string[] = [];
-  for (const placemark of doc.find("//kml:Placemark", namespaces))
-    for (const geometry of elements(
-      placemark.find(".//kml:LineString | .//gx:Track", namespaces),
-    )) {
-      const text =
-        geometry.name === "Track"
-          ? geometry
-              .find("./gx:coord", namespaces)
-              .map((n) => directText(n).trim().split(/\s+/).join(","))
-              .join(" ")
-              .trim()
-          : directText(
-              geometry.get("./kml:coordinates", namespaces) ?? geometry,
-            ).trim();
-      if (text) segments.push(text);
-    }
-  const desc = doc.get(
-    "/kml:kml/kml:Document/kml:Folder/kml:Placemark/kml:description",
-    namespaces,
-  );
-  let description =
-    desc
-      ?.find("./*")
-      .map((n) => n.content + "\n")
-      .join("") ?? "";
-  for (const key of ["TrackTags", "PosStartName", "PosEndName"])
-    description += `${key}:${value(doc, key)}\n`;
-  if (desc) description += desc.content + "\n";
-  return { tag: value(doc, "TrackTags").trim(), description, segments };
-}
-function track(doc: XmlDocument): XmlElement {
-  const node = doc.get(
-    "/kml:kml/kml:Document/kml:Folder/kml:Placemark/gx:Track",
-    ns(doc),
-  );
-  if (!(node instanceof XmlElement))
-    throw new AppError(
-      "USER_INPUT",
-      "在 Document/Folder/Placemark 下未找到 gx:Track",
-    );
-  return node;
-}
-function series(doc: XmlDocument, parseTimes = true) {
-  const node = track(doc),
-    namespaces = ns(doc);
-  const coords = elements(node.find("./gx:coord", namespaces));
-  const whens = elements(node.find("./kml:when", namespaces));
-  if (!whens.length || whens.length !== coords.length)
-    throw new AppError("USER_INPUT", "轨迹点必须带有匹配的时间戳");
-  return {
-    node,
-    coords,
-    whens,
-    times: parseTimes ? whens.map((w) => editTime(directText(w))) : [],
-  };
-}
-function rename(doc: XmlDocument, name: string): void {
-  const node = doc.get("/kml:kml/kml:Document/kml:name", ns(doc));
-  if (node instanceof XmlElement) replaceText(node, name);
+  return { tag: value(doc, "TrackTags").trim() };
 }
 type AltitudeTarget =
   | {
@@ -166,10 +105,7 @@ export function executeEdit(
         );
         if (!nodes.length) {
           if (!operation.create)
-            throw new AppError(
-              "USER_INPUT",
-              "缺少 TrackTags；请使用 --create-tag",
-            );
+            throw new AppError("USER_INPUT", "KML 缺少 TrackTags 节点");
           const root = doc.get("/kml:kml/kml:Document", namespaces);
           if (!(root instanceof XmlElement))
             throw new AppError("USER_INPUT", "KML 缺少 Document 节点");
@@ -195,82 +131,6 @@ export function executeEdit(
         }
         for (const node of nodes) replaceText(node, operation.tag);
         return output();
-      }
-      case "split": {
-        const { coords, whens, times } = series(doc);
-        const texts = coords.map(directText),
-          whenTexts = whens.map(directText);
-        const boundaries = splitIndices(texts, times, operation);
-        if (!boundaries.length)
-          return { outputs: [], warnings: ["No recording gaps found"] };
-        let start = 0;
-        const outputs: EditResult["outputs"] = [];
-        for (const [i, end] of [...boundaries, coords.length - 1].entries()) {
-          const name = (
-            operation.stem.includes("-Splited")
-              ? `${operation.stem}-${i + 1}`
-              : `${operation.stem}-Splited-${i + 1}`
-          ).replaceAll(":", "");
-          const xml = withDocument(bytes, (copy) => {
-            const old = track(copy);
-            if (
-              old.parent?.namespaceForPrefix(old.namespacePrefix) !==
-              namespaces.gx
-            )
-              old.parent!.addNsDeclaration(namespaces.gx, old.namespacePrefix);
-            const fresh = old.appendElement("Track", old.namespacePrefix);
-            old.remove();
-            // Keep the KML element order: all coordinates, then matching timestamps.
-            for (let j = start; j <= end; j++)
-              fresh
-                .addElement("coord", fresh.namespacePrefix)
-                .addText(texts[j]!);
-            const kmlPrefix = copy.root.namespacePrefix;
-            for (let j = start; j <= end; j++)
-              fresh.addElement("when", kmlPrefix).addText(whenTexts[j]!);
-            rename(copy, name);
-            return copy.toString({ encoding: "utf-8" });
-          });
-          outputs.push({ name: `${name}.kml`, xml });
-          start = end + 1;
-        }
-        return { outputs, count: outputs.length };
-      }
-      case "prune": {
-        const { coords, whens, times } = series(doc, operation.auto);
-        let remove: Set<number>;
-        if (operation.auto)
-          remove = driftIndices(coords.map(directText), times, operation);
-        else {
-          if (operation.points.length < 1 || operation.points.length > 2)
-            throw new AppError("USER_INPUT", "删除轨迹点需要选择一个或两个点");
-          const indices = operation.points.map((p) => {
-            let i = whens.findIndex((w) => directText(w) === p);
-            if (i < 0) i = coords.findIndex((c) => directText(c) === p);
-            return i;
-          });
-          if (indices.includes(-1))
-            return { outputs: [], warnings: ["Location not found in track"] };
-          const first = Math.min(...indices),
-            last = Math.max(...indices);
-          remove = new Set(
-            Array.from({ length: last - first + 1 }, (_, i) => first + i),
-          );
-        }
-        if (!remove.size)
-          return { outputs: [], count: 0, warnings: ["No drift points found"] };
-        for (const i of remove) {
-          coords[i]!.remove();
-          whens[i]!.remove();
-        }
-        const name = `${operation.stem}-Fixed`.replaceAll(":", "");
-        rename(doc, name);
-        return {
-          outputs: [
-            { name: `${name}.kml`, xml: doc.toString({ encoding: "utf-8" }) },
-          ],
-          count: remove.size,
-        };
       }
       case "altitude-targets":
       case "altitude-apply": {

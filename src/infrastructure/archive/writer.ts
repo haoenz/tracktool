@@ -34,10 +34,10 @@ import {
 } from "../durable-files.js";
 import { resolvePath } from "../paths.js";
 import { XmlWorkers } from "../xml/client.js";
-import { readManifest } from "../xml/manifest.js";
 import { rebuild } from "./collections.js";
 import {
   connect,
+  databasePath,
   rawObject,
   schemaVersion,
   snapshot,
@@ -65,7 +65,6 @@ export type FaultPoint =
   | Parameters<BackupFault>[0]
   | "push-entry-written"
   | "push-before-commit"
-  | "intent-committed"
   | "target-durable"
   | "source-removed"
   | "before-export-publish"
@@ -172,8 +171,9 @@ export class ArchiveWriter {
       };
     });
   }
-  async init(directory: string, zip?: string): Promise<ArchiveResult> {
-    const target = path.join(directory, "archive.sqlite3");
+  async init(input: string, zip?: string): Promise<ArchiveResult> {
+    const target = databasePath(input),
+      directory = path.dirname(target);
     if (present(target))
       throw new AppError("USER_INPUT", `Database already exists: ${target}`);
     mkdirSync(directory, { recursive: true });
@@ -313,8 +313,6 @@ export class ArchiveWriter {
   async push(
     request: Extract<ArchiveRequest, { kind: "push" }>,
   ): Promise<ArchiveResult> {
-    if (request.move) await this.recover(request.database);
-    const warnings: string[] = [];
     const db = connect(request.database, true);
     try {
       for (const input of request.entries) {
@@ -326,17 +324,6 @@ export class ArchiveWriter {
         const bytes = readFileSync(input.source);
         if (digest(bytes) !== input.sha256)
           throw new AppError("USER_INPUT", `Source changed: ${input.source}`);
-        if (!request.move) {
-          const manifest = readManifest(bytes, (ordinal) => String(ordinal));
-          if (
-            manifest.status !== "ready" ||
-            !manifest.segments.some((segment) => segment.point_count > 0)
-          )
-            throw new AppError(
-              "USER_INPUT",
-              `Invalid track: ${input.source}: ${manifest.error ?? "no track points"}`,
-            );
-        }
         const entry = addEntry(db, input.member, bytes, input.category, {
           container: resolvePath(input.source),
           member: null,
@@ -344,27 +331,14 @@ export class ArchiveWriter {
           source_role: "imported_file",
           evidence: {},
         });
+        const valid = db
+          .prepare(
+            "SELECT 1 FROM archive_entries e JOIN track_segments s ON s.version_id=e.current_version_id WHERE e.id=? AND s.point_count>0 LIMIT 1",
+          )
+          .get(entry.id);
+        if (!valid)
+          throw new AppError("USER_INPUT", `无有效轨迹点：${input.source}`);
         await this.fault("push-entry-written");
-        if (!request.move) continue;
-        const target = path.join(
-          resolvePath(request.backup),
-          path.basename(input.source),
-        );
-        if (target === input.source) continue;
-        if (present(target) && !sameFile(target, bytes)) {
-          warnings.push(`Backup conflict; source retained: ${input.source}`);
-          continue;
-        }
-        db.prepare(
-          `INSERT OR IGNORE INTO file_operations(id,operation,entry_id,sha256,source,target,expected_generation) VALUES (?, 'push', ?, ?, ?, ?,?)`,
-        ).run(
-          randomUUID().replaceAll("-", ""),
-          entry.id,
-          entry.sha256,
-          input.source,
-          target,
-          ...[currentEntry(db, entry.id).generation],
-        );
       }
       await this.fault("push-before-commit");
       db.exec("COMMIT");
@@ -372,15 +346,10 @@ export class ArchiveWriter {
       if (db.inTransaction) db.exec("ROLLBACK");
       db.close();
     }
-    if (request.move) {
-      await this.fault("intent-committed");
-      await this.recover(request.database);
-    }
     return {
       message:
         "Tracks archived; run archive rebuild / backup to refresh derived files",
       count: request.entries.length,
-      warnings,
     };
   }
   async backup(

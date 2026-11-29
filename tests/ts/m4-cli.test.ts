@@ -1,3 +1,4 @@
+import { seedLegacyMove } from "./legacy-move.js";
 import { spawn, spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -11,10 +12,6 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, expect, it } from "vitest";
-import {
-  rawObject,
-  transaction,
-} from "../../dist/node/infrastructure/archive/database.js";
 import { ArchiveWriter } from "../../dist/node/infrastructure/archive/writer.js";
 import { digest } from "../../dist/node/infrastructure/durable-files.js";
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -59,10 +56,12 @@ async function setup() {
   writeFileSync(file, raw);
   return { dir, archive, file };
 }
-function child(code: string) {
+function child(command: string | string[]) {
   const process_ = spawn(
     process.execPath,
-    ["--input-type=module", "-e", code],
+    typeof command === "string"
+      ? ["--input-type=module", "-e", command]
+      : command,
     { stdio: ["ignore", "pipe", "pipe", "ipc"] },
   );
   let output = "";
@@ -79,31 +78,17 @@ function child(code: string) {
   });
   return { process: process_, done };
 }
-it("CLI init/type/tag/push/status/rebuild/backup/download/delete retains stdout contracts and original bytes", async () => {
+it("CLI init/push/status/rebuild/backup/download/delete retains stdout contracts and original bytes", async () => {
   const { dir, archive, file } = await setup();
-  expect(run(dir, "kml", "type", file).stdout.trim()).toBe("Train");
-  expect(run(dir, "kml", "type", file, "--raw").stdout.trim()).toBe("火车");
   const init = run(dir, "archive", "init", path.join(dir, "second"));
   expect(init.status, init.stderr).toBe(0);
-  const tag = run(
-    dir,
-    "--dry-run",
-    "-vv",
-    "kml",
-    "set-tag",
-    file,
-    "--tag",
-    "徒步",
-  );
-  expect(tag.status, tag.stderr).toBe(0);
-  expect(tag.stderr).toContain("DEBUG");
-  expect(readFileSync(file)).toEqual(raw);
-  const push = run(dir, "kml", "push", file, "--move");
+  expect(run(dir, "kml", "push", file, "--move").status).not.toBe(0);
+  expect(JSON.parse(run(dir, "archive", "status").stdout).entries).toBe(0);
+  const push = run(dir, "-vv", "kml", "push", file);
   expect(push.status, push.stderr).toBe(0);
-  expect(existsSync(file)).toBe(false);
-  expect(
-    readFileSync(path.join(archive, "Backup", path.basename(file))),
-  ).toEqual(raw);
+  expect(push.stderr).toContain("DEBUG");
+  expect(readFileSync(file)).toEqual(raw);
+  expect(existsSync(path.join(archive, "Backup"))).toBe(false);
   const status = run(dir, "archive", "status");
   expect(status.status, status.stderr).toBe(0);
   expect(JSON.parse(status.stdout)).toMatchObject({
@@ -115,42 +100,24 @@ it("CLI init/type/tag/push/status/rebuild/backup/download/delete retains stdout 
     const result = run(dir, "archive", op);
     expect(result.status, result.stderr).toBe(0);
   }
-  const download = run(dir, "kml", "download", path.basename(file));
+  const download = run(
+    dir,
+    "kml",
+    "download",
+    path.basename(file),
+    "--output",
+    archive,
+  );
   expect(download.status, download.stderr).toBe(0);
+  expect(readFileSync(path.join(archive, path.basename(file)))).toEqual(raw);
   expect(JSON.parse(run(dir, "archive", "status").stdout).entries).toBe(1);
   const deletion = run(dir, "kml", "delete", path.basename(file));
   expect(deletion.status, deletion.stderr).toBe(0);
   expect(JSON.parse(run(dir, "archive", "status").stdout).entries).toBe(0);
   expect(readFileSync(file)).toEqual(raw);
 }, 30000);
-it("CLI split/prune/merge, wildcard batches and partial exit preserve expected behavior", async () => {
-  const { dir, file } = await setup();
-  const split = run(dir, "kml", "split", file, "2026-10-01T00:00:01.400000Z");
-  expect(split.status, split.stderr).toBe(0);
-  expect(existsSync(file.replace(".kml", "-Splited-1.kml"))).toBe(true);
-  const prune = run(dir, "kml", "prune", file, "--auto");
-  expect(prune.status, prune.stderr).toBe(0);
-  expect(existsSync(file.replace(".kml", "-Fixed.kml"))).toBe(true);
-  const lines = path.join(dir, "2026-10-02 lines.kml");
-  writeFileSync(
-    lines,
-    '<kml xmlns="http://www.opengis.net/kml/2.2"><Document><Placemark><name>A</name><LineString><coordinates>1,2 3,4</coordinates></LineString></Placemark></Document></kml>',
-  );
-  const plan = run(dir, "--dry-run", "kml", "fill-altitude", lines);
-  expect(plan.status, plan.stderr).toBe(0);
-  expect(plan.stderr).toContain("Would query");
-  const merge = run(
-    dir,
-    "kml",
-    "merge",
-    file,
-    lines,
-    "-o",
-    path.join(dir, "merged.kml"),
-    "--keep",
-  );
-  expect(merge.status, merge.stderr).toBe(0);
-  expect(readFileSync(file)).toEqual(raw);
+it("CLI validates wildcard batches and reports partial failure during dry runs", async () => {
+  const { dir } = await setup();
   writeFileSync(path.join(dir, "2026-10-03 bad.kml"), "broken");
   const partial = run(
     dir,
@@ -166,25 +133,7 @@ it("CLI split/prune/merge, wildcard batches and partial exit preserve expected b
 it("dry-run performs no archive writes or pending recovery and no Google requests", async () => {
   const { dir, archive, file } = await setup(),
     database = path.join(archive, "archive.sqlite3");
-  const interrupted = new ArchiveWriter(undefined, (p) => {
-    if (p === "intent-committed") throw new Error("stop");
-  });
-  await expect(
-    interrupted.push({
-      kind: "push",
-      database,
-      entries: [
-        {
-          source: file,
-          sha256: digest(raw),
-          category: "Train",
-          member: "Train/a.kml",
-        },
-      ],
-      backup: path.join(archive, "Backup"),
-      move: true,
-    }),
-  ).rejects.toThrow();
+  seedLegacyMove(database, file);
   const before = readFileSync(database);
   for (const args of [
     ["archive", "recover"],
@@ -206,22 +155,9 @@ it("dry-run performs no archive writes or pending recovery and no Google request
 it("real process death after durable target is recovered by a new CLI process", async () => {
   const { dir, archive, file } = await setup(),
     database = path.join(archive, "archive.sqlite3");
-  const request = {
-    kind: "push",
-    database,
-    entries: [
-      {
-        source: file,
-        sha256: digest(raw),
-        category: "Train",
-        member: "Train/a.kml",
-      },
-    ],
-    backup: path.join(archive, "Backup"),
-    move: true,
-  };
+  seedLegacyMove(database, file);
   const crash = child(
-    `import {ArchiveWriter} from ${JSON.stringify(writerUrl)};await new ArchiveWriter(undefined,p=>{if(p==='target-durable')process.kill(process.pid,'SIGKILL');}).execute(${JSON.stringify(request)});`,
+    `import {ArchiveWriter} from ${JSON.stringify(writerUrl)};await new ArchiveWriter(undefined,p=>{if(p==='target-durable')process.kill(process.pid,'SIGKILL');}).recover(${JSON.stringify(database)});`,
   );
   const result = await crash.done;
   if (process.platform === "win32") expect(result.code).not.toBe(0);
@@ -238,27 +174,32 @@ it("real process death after durable target is recovered by a new CLI process", 
     readFileSync(path.join(archive, "Backup", path.basename(file))),
   ).toEqual(raw);
 });
-it("two CLI writers serialize identical content and move both sources without duplicate revision", async () => {
+it("two CLI writers serialize identical content and retain both sources without duplicate revision", async () => {
   const { dir, archive, file } = await setup();
   const otherDir = path.join(dir, "other");
   mkdirSync(otherDir);
   const other = path.join(otherDir, path.basename(file));
   writeFileSync(other, raw);
   const runs = [file, other].map((source) =>
-    child(
-      `import {ArchiveWriter} from ${JSON.stringify(writerUrl)};await new ArchiveWriter().execute(${JSON.stringify({ kind: "push", database: path.join(archive, "archive.sqlite3"), entries: [{ source, sha256: digest(raw), category: "Train", member: "Train/a.kml" }], backup: path.join(archive, "Backup"), move: true })});`,
-    ),
+    child([
+      cli,
+      "--config",
+      path.join(dir, "config.json"),
+      "kml",
+      "push",
+      source,
+    ]),
   );
   const results = await Promise.all(runs.map((r) => r.done));
   for (const result of results) expect(result.code, result.output).toBe(0);
-  expect(existsSync(file)).toBe(false);
-  expect(existsSync(other)).toBe(false);
+  expect(readFileSync(file)).toEqual(raw);
+  expect(readFileSync(other)).toEqual(raw);
   expect(
     new ArchiveWriter().status(path.join(archive, "archive.sqlite3")),
   ).toMatchObject({ entries: 1, revision: 1, pending: 0 });
 });
-it("cross-process init and merge-output races have exactly one winner without overwrite", async () => {
-  const { dir, archive, file } = await setup(),
+it("cross-process init has exactly one winner", async () => {
+  const { dir } = await setup(),
     target = path.join(dir, "race");
   const inits = [0, 1].map(() =>
     child(
@@ -267,16 +208,6 @@ it("cross-process init and merge-output races have exactly one winner without ov
   );
   const results = await Promise.all(inits.map((r) => r.done));
   expect(results.map((r) => r.code).sort()).toEqual([0, 1]);
-  const output = path.join(dir, "merged.kml");
-  const sourceCode = `import {spawnSync} from 'node:child_process';const r=spawnSync(process.execPath,${JSON.stringify([cli, "--config", path.join(dir, "config.json"), "kml", "merge", file, "--keep", "-o", output])},{encoding:'utf8'});process.stderr.write(r.stderr);process.exit(r.status);`;
-  const merges = [child(sourceCode), child(sourceCode)];
-  expect(
-    (await Promise.all(merges.map((r) => r.done))).map((r) => r.code).sort(),
-  ).toEqual([0, 1]);
-  expect(readFileSync(file)).toEqual(raw);
-  transaction(path.join(archive, "archive.sqlite3"), false, (db) =>
-    expect(Buffer.from(rawObject(db, digest(raw)))).toEqual(raw),
-  );
 });
 
 it("CLI full backup and restore preserve the library and refuse to overwrite destinations", async () => {
@@ -326,8 +257,6 @@ it.each(["push-entry-written", "push-before-commit"])(
     const request = {
       kind: "push",
       database,
-      move: false,
-      backup: path.join(archive, "Backup"),
       entries: [0, 1].map((n) => ({
         source: file,
         sha256: digest(raw),

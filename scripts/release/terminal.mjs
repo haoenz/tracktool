@@ -22,7 +22,7 @@ const env = {
 const kml =
   '<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>终端轨迹</name><Placemark><LineString><coordinates>120,30,10 120.01,30.01,20</coordinates></LineString></Placemark></Document></kml>';
 for (let i = 0; i < 24; i++)
-  await writeFile(path.join(dir, `中文${i}.kml`), kml);
+  await writeFile(path.join(dir, `2026-10-01 中文${i}.kml`), kml);
 function session(command) {
   const child = spawn("script", ["-qefc", command, "/dev/null"], {
     cwd: dir,
@@ -61,9 +61,16 @@ function session(command) {
 const results = {};
 let active;
 try {
+  const archive = path.join(dir, "archive");
+  const init = spawnSync(process.execPath, [cli, "archive", "init", archive], {
+    cwd: dir,
+    env,
+    encoding: "utf8",
+  });
+  assert.equal(init.status, 0, init.stderr);
   for (const cancel of [false, true]) {
     active = session(
-      `stty cols 52; exec ${quote(process.execPath)} ${quote(cli)} --dry-run kml set-tag ${quote(path.join(dir, "*.kml"))} --tag 徒步 --create-tag`,
+      `stty cols 52; exec ${quote(process.execPath)} ${quote(cli)} --dry-run kml push ${quote(path.join(dir, "*.kml"))} --archive ${quote(archive)} --type Default`,
     );
     await active.until(/\d+\/24/);
     if (cancel) active.child.stdin.write("\x03");
@@ -101,10 +108,6 @@ try {
     ["tracktool kml push --dry-r\t\n", "RESULT:kml push --dry-run"],
     ["tracktool kml push --type Tr\t\n", "RESULT:kml push --type Train"],
     ["tracktool kml push 唯一\t\n", "RESULT:kml push 唯一路线.kml"],
-    [
-      `tracktool kml set-tag --config ${custom} --tag 自定\t\n`,
-      `RESULT:kml set-tag --config ${custom} --tag 自定义活动`,
-    ],
   ];
   for (const [input, wanted] of trials) {
     active.child.stdin.write(input);
@@ -120,7 +123,6 @@ try {
     flags: true,
     category: true,
     chinese_path: true,
-    dynamic_tag: true,
   };
   const bashCompletion = path.join(dir, "completion.bash");
   const bashGenerated = spawnSync(
@@ -150,7 +152,6 @@ try {
     flags: true,
     category: true,
     chinese_path: true,
-    dynamic_tag: true,
   };
   const pipeline = spawnSync(
     "bash",

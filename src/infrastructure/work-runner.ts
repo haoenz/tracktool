@@ -194,23 +194,13 @@ export class BusinessRunner implements WorkRunner {
     }
     const config = await this.config.load(),
       xml = new XmlWorkers(),
-      archive = new ArchiveClient(),
-      elevation = new GoogleElevation();
+      archive = new ArchiveClient();
     const ctx = createContext({ config, mode, signal, report, xml }),
-      kml = new KmlService(
-        new ScopedKmlFiles(this.files),
-        xml,
-        archive,
-        elevation,
-      );
+      kml = new KmlService(new ScopedKmlFiles(this.files), xml, archive);
     const o = request.options,
       input = request.inputs,
       first = input[0]!,
-      directory = request.archive!,
-      database = directory ? path.join(directory, "archive.sqlite3") : "",
-      backup = directory
-        ? path.join(directory, String(config.kml_backup_dir_name || "Backup"))
-        : "",
+      database = databasePath(request.archive!),
       key = resolveApiKey(config, this.envKey),
       output: WorkOutput = { paths: [] };
     let result: BatchResult | undefined;
@@ -241,7 +231,7 @@ export class BusinessRunner implements WorkRunner {
         const kind = request.operation.slice(8);
         if (kind === "push") {
           const files = await kmlInputs();
-          const db = new Database(databasePath(database), {
+          const db = new Database(database, {
             readonly: true,
             fileMustExist: true,
           });
@@ -288,11 +278,7 @@ export class BusinessRunner implements WorkRunner {
               if (tag !== undefined) {
                 category = (tags.get(tag) ?? null) as typeof category;
                 if (content.tag !== tag && mode === "apply") {
-                  await kml.edit(ctx, file, {
-                    kind: "set-tag",
-                    tag,
-                    create: true,
-                  });
+                  await kml.setImportTag(ctx, file, tag);
                   ({ source, content, category } = await kml.importContent(
                     ctx,
                     file,
@@ -386,14 +372,12 @@ export class BusinessRunner implements WorkRunner {
               ctx,
               files,
               database,
-              backup,
-              false,
               o.category,
               o.importFiles,
             );
           if (mode === "apply") {
             output.committed = true;
-            const imported = new Database(databasePath(database), {
+            const imported = new Database(database, {
               readonly: true,
               fileMustExist: true,
             });
@@ -422,7 +406,7 @@ export class BusinessRunner implements WorkRunner {
         } else if (kind === "init" || kind === "import-zip") {
           if (mode === "plan") {
             try {
-              await lstat(path.join(directory, "archive.sqlite3"));
+              await lstat(database);
               throw new AppError("USER_INPUT", "目标目录已经存在归档数据库");
             } catch (error) {
               if ((error as NodeJS.ErrnoException).code !== "ENOENT")
@@ -432,7 +416,7 @@ export class BusinessRunner implements WorkRunner {
           }
           output.data = await kml.archiveOperation(ctx, {
             kind: "init",
-            directory,
+            directory: database,
             ...(kind === "import-zip" ? { zip: first } : {}),
           });
         } else if (kind === "download") {
@@ -493,104 +477,7 @@ export class BusinessRunner implements WorkRunner {
             kind: kind as "status" | "recover",
             database,
           });
-      } else if (request.operation.startsWith("kml:")) {
-        const files = await kmlInputs();
-        if (request.operation === "kml:merge") {
-          await kml.merge(
-            ctx,
-            files,
-            request.output!,
-            database,
-            backup,
-            o.keep !== false,
-            !!o.connected,
-            [
-              database,
-              path.join(directory, "Archive.zip"),
-              ...["Default", "Train", "Flight"].flatMap((c) =>
-                [".kml", ".Mobile.kml"].map((ext) =>
-                  path.join(directory, c + ext),
-                ),
-              ),
-            ],
-          );
-          paths.add(request.output!);
-        } else {
-          const rows: unknown[] = [];
-          result = await kml.batch(ctx, files, async (file) => {
-            const stem = path.basename(file, path.extname(file));
-            if (request.operation === "kml:type") {
-              const value = await kml.importContent(ctx, file);
-              rows.push({
-                file,
-                category: value.category,
-                tag: value.content.tag,
-              });
-              return;
-            }
-            if (request.operation === "kml:fill-altitude") {
-              await kml.fillAltitude(ctx, file, key);
-              paths.add(file);
-              return;
-            }
-            const operation =
-              request.operation === "kml:set-tag"
-                ? { kind: "set-tag" as const, tag: o.tag!, create: !!o.create }
-                : request.operation === "kml:split"
-                  ? {
-                      kind: "split" as const,
-                      stem,
-                      points: o.points ?? [],
-                      auto: !!o.auto,
-                      gapSeconds: o.gapSeconds ?? 300,
-                      gapMeters: o.gapMeters ?? 500,
-                    }
-                  : request.operation === "kml:prune"
-                    ? {
-                        kind: "prune" as const,
-                        stem,
-                        points: o.points ?? [],
-                        auto: !!o.auto,
-                        speedMps: o.speedMps ?? 30,
-                        jumpMeters: o.jumpMeters ?? 100,
-                        returnMeters: o.returnMeters ?? 30,
-                        maxSeconds: o.maxSeconds ?? 120,
-                      }
-                    : undefined;
-            if (!operation)
-              throw new AppError("USER_INPUT", "不支持的轨迹操作");
-            const target = request.output;
-            if (target && files.length > 1)
-              throw new AppError(
-                "USER_INPUT",
-                "单个输出路径只能用于单个输入文件",
-              );
-            for (const p of await kml.edit(ctx, file, operation, target))
-              paths.add(p);
-          });
-          if (rows.length) output.data = rows;
-        }
-      } else {
-        throw new AppError("USER_INPUT", "不支持的轨迹操作");
       }
-      if (mode === "plan" && request.operation.startsWith("kml:"))
-        for (const target of paths) {
-          if (input.includes(target)) continue;
-          // Directory inputs may contain the in-place source; other occupied outputs are conflicts.
-          if (
-            input.some((p) => path.dirname(target) === p) &&
-            !["kml:split", "kml:prune", "kml:merge"].includes(request.operation)
-          )
-            continue;
-          if (["kml:set-tag", "kml:fill-altitude"].includes(request.operation))
-            continue;
-          try {
-            await lstat(target);
-            throw new AppError("USER_INPUT", `输出已存在：${target}`);
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-          }
-        }
       output.paths =
         mode === "apply"
           ? (

@@ -802,6 +802,8 @@ export class EditPreviews {
     const { m } = this.read(file, request.preview_id, request.preview_sha256);
     if (m.archive_id !== request.archive_id)
       fail("SOURCE_CHANGED", "预览不属于该轨迹库");
+    if (m.request.operation.kind === "compose")
+      throw new AppError("USER_INPUT", "不支持组合已有片段");
     // Check every object, including presentation-only previews and group restores.
     const objects = m.objects.map((_, i) =>
       this.object(request.preview_id, i, m),
