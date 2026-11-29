@@ -22,15 +22,8 @@ import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { canvasCrs, reconcileOverlays } from "../drawing/layers.js";
 import type { MapState } from "../shared/map-state.js";
-import { frames, mapTitleError } from "../shared/map-state.js";
 import type { Catalog, MapConfig, SelectedTrack } from "../shared/map.js";
 import type { OverviewEntry, OverviewStatus } from "../shared/overview.js";
-import type { MapExport, PrintDocument, PrintTrack } from "../shared/print.js";
-import {
-  printDocument,
-  PrintDocumentSchema,
-  resolvePrintTracks,
-} from "../shared/print.js";
 import type { HistoryEvent } from "../shared/track-edit.js";
 import { operationLabel, type Operation } from "../shared/work.js";
 import { api, request } from "./api.js";
@@ -61,18 +54,7 @@ import {
   type OverviewListScope,
 } from "./overview.js";
 import { PrintPanel } from "./print-panel.js";
-import {
-  rememberedPrintDraft,
-  rememberedPrintFrame,
-  rememberPrintDraft,
-  rememberPrintFrame,
-} from "./print-session.js";
-import {
-  deletePrint,
-  listPrints,
-  savePrint,
-  type StoredPrint,
-} from "./print-store.js";
+import { usePrintSession } from "./print-session.js";
 import { useSessionState } from "./session-state.js";
 import Settings from "./settings.js";
 import { useTheme } from "./theme.js";
@@ -145,27 +127,9 @@ function Editor({ initial }: { initial: Bootstrap }) {
   );
   const [mapState, setMapState] = useState<MapState>(() => ({
     ...initial.state,
-    ...rememberedPrintFrame(initial.initialArchive),
     style: { ...initial.state.style, appearance },
     camera: rememberedCamera(initial.initialArchive) ?? initial.state.camera,
   }));
-  const initialPrintView = useRef(
-    JSON.stringify([mapState, libraryVisibility]),
-  );
-  const [printError, setPrintError] = useState("");
-  const printSession = useRef<{ id?: string; saved: string; sealed?: boolean }>(
-    {
-      id: rememberedPrintDraft(initial.initialArchive),
-      saved: "",
-    },
-  );
-  const printWrites = useRef(Promise.resolve());
-  const draftWarning = () =>
-    toast.error("浏览器无法保存出图草稿，请及时导出 JSON。", {
-      id: "print-draft-error",
-      duration: 8000,
-    });
-  const [printDrafts, setPrintDrafts] = useState<StoredPrint[]>([]);
   const [catalog, setCatalog] = useState<Catalog>();
   const [browseFilter, setBrowseFilter] = useSessionState(
     `tracktool:${initial.initialArchive}:search`,
@@ -192,10 +156,6 @@ function Editor({ initial }: { initial: Bootstrap }) {
   const [catalogError, setCatalogError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  const [printPhase, setPrintPhase] = useState<
-    MapExport["phase"] | "downloading"
-  >("preparing");
   const [switching, setSwitching] = useState("");
   const [basemapError, setBasemapError] = useState("");
   const [displaySaveState, setDisplaySaveState] = useState<
@@ -206,8 +166,6 @@ function Editor({ initial }: { initial: Bootstrap }) {
     style?: MapState["style"];
   }>();
   const [displayRetry, setDisplayRetry] = useState(0);
-  const [cameraLocked, setCameraLocked] = useState(false);
-  const [guides, setGuides] = useState(false);
   const [browseDates, setBrowseDates] = useSessionState(
     `tracktool:${initial.initialArchive}:dates`,
     {
@@ -309,9 +267,9 @@ function Editor({ initial }: { initial: Bootstrap }) {
   const panel = Object.hasOwn(panels, rawPanel)
     ? (rawPanel as Panel)
     : undefined;
-  // The composition mask belongs to the print panel, so a reload restores the
-  // same view instead of a full screen map without a frame.
   const printMode = panel === "print";
+  const adjustingPrintVisibility =
+    panel === "library" && params.get("return") === "print";
   useLayoutEffect(() => {
     if (!panel) setSheet("half");
   }, [panel]);
@@ -355,7 +313,13 @@ function Editor({ initial }: { initial: Bootstrap }) {
       setDetailOpen(false);
     }
     setDetailAction(undefined);
-    setParams(task ? { panel: next, task: task } : { panel: next });
+    setParams(
+      task
+        ? { panel: next, task }
+        : next === "library" && adjustingPrintVisibility
+          ? { panel: next, return: "print" }
+          : { panel: next },
+    );
   };
   const refreshCatalog = async (
     path: string,
@@ -377,7 +341,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
     }
     const next = await api<Catalog>("/api/archive", { path: catalog.archive });
     setCatalog(next);
-    if (!options?.quiet) setNotice("轨迹库已刷新；当前地图选择和构图已保留。");
+    if (!options?.quiet) setNotice("轨迹库已刷新；当前地图选择已保留。");
   };
   const viewport = useRef<Viewport>(null),
     operations = useRef(0),
@@ -430,6 +394,15 @@ function Editor({ initial }: { initial: Bootstrap }) {
     mapScope,
   );
   const overview = browseOverview;
+  const print = usePrintSession({
+    active: printMode,
+    adjustingVisibility: adjustingPrintVisibility,
+    state,
+    catalog,
+    overview: overview.query.data,
+    viewport,
+    browseVisibility,
+  });
   const retryOverview = async () => {
     try {
       await overview.retry();
@@ -481,7 +454,9 @@ function Editor({ initial }: { initial: Bootstrap }) {
     overview.candidates,
     overview.offset,
   ]);
-  const scrollKey = `${panel}:${panel === "library" && detailOpen && overview.id ? overview.id : listScrollKey}:${panel === "library" ? (archiveAction ?? "list") : ""}:${panel === "library" && editing}`;
+  const scrollKey = printMode
+    ? `print:${print.step}`
+    : `${panel}:${panel === "library" && detailOpen && overview.id ? overview.id : listScrollKey}:${panel === "library" ? (archiveAction ?? "list") : ""}:${panel === "library" && editing}`;
   useLayoutEffect(() => {
     const el = controls.current;
     if (el && (!listVisible || !overview.list.isFetching))
@@ -670,12 +645,11 @@ function Editor({ initial }: { initial: Bootstrap }) {
     preparing: "正在准备地图导出…",
     resources: "正在加载出图资源…",
     rendering: "正在生成 PNG 图片…",
-    downloading: "正在下载 PNG 图片…",
-    done: "正在下载 PNG 图片…",
+    done: "正在打开成品预览…",
     failed: "",
   };
-  const loadingText = exporting
-    ? printLabels[printPhase]
+  const loadingText = print.phase
+    ? printLabels[print.phase]
     : switching
       ? `正在切换到底图「${basemapLabel(config, switching)}」…`
       : !overviewError && buildingOverview
@@ -685,13 +659,13 @@ function Editor({ initial }: { initial: Bootstrap }) {
         : !overviewError && (overview.query.isPending || overview.loading)
           ? "正在加载地图轨迹…"
           : "";
-  const loadingTask = exporting
+  const loadingTask = print.phase
     ? "print"
     : switching
       ? `basemap:${switching}`
       : "overview";
-  const loadingHint = exporting
-    ? "图片导出仍在进行中，底图资源和图片尺寸会影响耗时。完成后自动下载。"
+  const loadingHint = print.phase
+    ? "底图资源和图片尺寸会影响耗时。生成后将打开成品预览。"
     : switching
       ? "底图仍在加载，耗时取决于图源连接；可以在设置中选择其他底图。"
       : buildingOverview
@@ -928,8 +902,11 @@ function Editor({ initial }: { initial: Bootstrap }) {
     [],
   );
   const handleCamera = useCallback(
-    (camera: MapState["camera"]) => viewportHandlers.current.camera(camera),
-    [],
+    (camera: MapState["camera"], moved: boolean) => {
+      if (print.inRange) print.onCamera(camera, moved);
+      else if (!printMode) viewportHandlers.current.camera(camera);
+    },
+    [print.inRange, print.onCamera, printMode],
   );
   const handleOverviewError = useCallback(
     (error: string) => viewportHandlers.current.error(error),
@@ -940,160 +917,6 @@ function Editor({ initial }: { initial: Bootstrap }) {
       viewport.current?.setAnalysisSample(sample),
     [],
   );
-  const titleError = mapTitleError(state.title);
-  const visibleTracks = useMemo<PrintTrack[]>(() => {
-    if (!catalog) return [];
-    return catalog.entries
-      .filter((entry) =>
-        browseVisibility.all
-          ? !Object.hasOwn(browseVisibility.exceptions, entry.id)
-          : Object.hasOwn(browseVisibility.exceptions, entry.id),
-      )
-      .map((entry) => ({ entry: entry.entry, sha256: entry.sha256 }));
-  }, [catalog, browseVisibility]);
-  const printValue = useMemo(
-    () =>
-      catalog
-        ? printDocument(state, catalog.archive, visibleTracks)
-        : undefined,
-    [catalog, state, visibleTracks],
-  );
-  const currentPrint = useRef(printValue);
-  currentPrint.current = printValue;
-  const initialPrintSave = useRef(true);
-  const [draftsLoaded, setDraftsLoaded] = useState(false);
-  const applyPrint = useCallback(
-    (value: PrintDocument, saveNew = false) => {
-      if (!catalog) return;
-      const { tracks, warnings } = resolvePrintTracks(value, catalog);
-      const exceptions = Object.fromEntries(
-        tracks.map((track) => [track.id, track.entry]),
-      );
-      const style = { ...value.style };
-      if (
-        style.basemap !== "vector" &&
-        !config.basemaps.some((basemap) => basemap.id === style.basemap)
-      )
-        style.basemap = stateRef.current.style.basemap;
-      const next: MapState = {
-        style,
-        camera: value.camera,
-        frame: value.frame,
-        output: value.output,
-        title: value.title,
-      };
-      reconcileOverlays(next, config);
-      stateRef.current = next;
-      setMapState(next);
-      setPrintError("");
-      setLibraryVisibility({ all: false, exceptions });
-      rememberPrintDraft(initial.initialArchive);
-      printSession.current = {
-        saved: saveNew
-          ? ""
-          : JSON.stringify(
-              printDocument(
-                next,
-                catalog.archive,
-                tracks.map(({ entry, sha256 }) => ({ entry, sha256 })),
-              ),
-            ),
-      };
-      setNotice(warnings.join("；") || "已载入出图文档");
-    },
-    [catalog, config, setLibraryVisibility],
-  );
-  useEffect(() => {
-    if (!catalog || draftsLoaded) return;
-    let active = true;
-    void listPrints()
-      .then((saved) => {
-        if (!active) return;
-        setPrintDrafts(saved);
-        if (
-          printSession.current.id &&
-          !saved.some((row) => row.id === printSession.current.id)
-        ) {
-          printSession.current.id = undefined;
-          rememberPrintDraft(initial.initialArchive);
-        }
-        setDraftsLoaded(true);
-      })
-      .catch(() => {
-        if (active) {
-          setDraftsLoaded(true);
-          draftWarning();
-        }
-      });
-    return () => {
-      active = false;
-    };
-  }, [catalog, draftsLoaded, applyPrint]);
-  useEffect(() => {
-    rememberPrintFrame(initial.initialArchive, state);
-    rememberCamera(initial.initialArchive, state.camera);
-  }, [
-    initial.initialArchive,
-    state.frame,
-    state.output,
-    state.title,
-    state.camera,
-  ]);
-  const persistPrint = (
-    value: PrintDocument,
-    session = printSession.current,
-    force = false,
-  ) => {
-    const serialized = JSON.stringify(value);
-    // Serial writes prevent rapid edits/export from creating competing drafts.
-    printWrites.current = printWrites.current
-      .then(async () => {
-        if (session.sealed && !force) return;
-        if (session.saved === serialized && (session.id || !force)) return;
-        session.id = await savePrint(value, session.id);
-        session.saved = serialized;
-        if (printSession.current === session)
-          rememberPrintDraft(initial.initialArchive, session.id);
-        setPrintDrafts(await listPrints());
-      })
-      .catch(draftWarning)
-      .then(() => {});
-  };
-  const finishPrint = (
-    value: PrintDocument,
-    session = printSession.current,
-  ) => {
-    // A completed export seals its snapshot, including delayed autosaves that
-    // were queued before completion. Edits made during rendering continue anew.
-    session.sealed = true;
-    persistPrint(value, session, true);
-    if (printSession.current === session) {
-      printSession.current = { saved: JSON.stringify(value) };
-      rememberPrintDraft(initial.initialArchive);
-      if (
-        currentPrint.current &&
-        JSON.stringify(currentPrint.current) !== JSON.stringify(value)
-      )
-        persistPrint(currentPrint.current);
-    }
-  };
-  useEffect(() => {
-    if (!printValue || !draftsLoaded) return;
-    if (initialPrintSave.current) {
-      initialPrintSave.current = false;
-      // Catalog/IDB may finish loading after the user has already edited.
-      // Only the untouched initial view can be skipped as a baseline.
-      if (
-        JSON.stringify([state, browseVisibility]) === initialPrintView.current
-      ) {
-        printSession.current.saved = JSON.stringify(printValue);
-        return;
-      }
-    }
-    const session = printSession.current;
-    const timer = setTimeout(() => persistPrint(printValue, session), 500);
-    return () => clearTimeout(timer);
-  }, [printValue, draftsLoaded]);
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -1110,130 +933,6 @@ function Editor({ initial }: { initial: Bootstrap }) {
     window.addEventListener("keydown", keydown);
     return () => window.removeEventListener("keydown", keydown);
   });
-  const refreshPrintDrafts = useCallback(async () => {
-    if (!catalog) return;
-    try {
-      setPrintDrafts(await listPrints());
-    } catch {
-      /* A blocked IndexedDB must not block printing. */
-    }
-  }, [catalog]);
-  const exportPrint = async () => {
-    if (!printValue || !catalog || titleError || exporting) return;
-    setExporting(true);
-    setPrintPhase("preparing");
-    setPrintError("");
-    const session = printSession.current;
-    try {
-      persistPrint(printValue, session, true);
-      const { job, warnings } = await api<{ job: string; warnings: string[] }>(
-        "/api/print",
-        {
-          document: printValue,
-        },
-      );
-      if (warnings.length) toast.warning(warnings.join("；"));
-      const deadline = Date.now() + 5 * 60_000;
-      for (;;) {
-        await new Promise((resolve) => setTimeout(resolve, 700));
-        if (Date.now() > deadline)
-          throw new Error("图片生成超时，请重试或稍后检查结果");
-        const status = await api<MapExport>(`/api/jobs/${job}`);
-        setPrintPhase(status.phase);
-        if (status.status === "done") {
-          setPrintPhase("downloading");
-          downloadBlob(
-            await (await request(`/api/jobs/${job}/png`)).blob(),
-            status.fileName,
-          );
-          setNotice(`已生成 ${status.fileName}`);
-          finishPrint(printValue, session);
-          void refreshPrintDrafts();
-          break;
-        }
-        if (status.status === "failed")
-          throw new Error(status.error || "图片生成失败，请重试");
-      }
-    } catch (e) {
-      setPrintError(message(e));
-    } finally {
-      setExporting(false);
-    }
-  };
-  const importPrint = async (file: File) => {
-    setPrintError("");
-    try {
-      const parsed = PrintDocumentSchema.safeParse(
-        JSON.parse(await file.text()),
-      );
-      if (!parsed.success)
-        throw new Error(parsed.error.issues[0]?.message || "出图文档格式无效");
-      applyPrint(parsed.data, true);
-      openPanel("print");
-    } catch (e) {
-      setPrintError(`出图文档无法读取：${message(e)}`);
-    }
-  };
-  const exportPrintJson = () => {
-    if (!printValue) return;
-    setPrintError("");
-    try {
-      downloadBlob(
-        new Blob([JSON.stringify(printValue, null, 2)], {
-          type: "application/json",
-        }),
-        `${(printValue.title || "tracktool-print").replace(/[/\\:*?"<>|]/g, "-")}.json`,
-      );
-      finishPrint(printValue);
-    } catch (error) {
-      setPrintError(`出图文档导出失败：${message(error)}`);
-    }
-  };
-  const restorePrint = (draft: StoredPrint) => {
-    const parsed = PrintDocumentSchema.safeParse(draft.document);
-    if (!parsed.success) {
-      setPrintError("出图草稿格式无效，请删除或导入有效 JSON");
-      return;
-    }
-    applyPrint(parsed.data, true);
-    openPanel("print");
-  };
-  const removePrint = async (id: string) => {
-    try {
-      await printWrites.current;
-      await deletePrint(id);
-    } catch {
-      /* A blocked IndexedDB leaves the draft in place. */
-    }
-    if (id === printSession.current.id) {
-      printSession.current.sealed = true;
-      printSession.current = { saved: "" };
-      rememberPrintDraft(initial.initialArchive);
-    }
-    await refreshPrintDrafts();
-  };
-  const setPrintRatio = (ratio: MapState["frame"]["ratio"]) => {
-    change((next) => {
-      const [width, height] = frames[ratio];
-      next.frame = { ratio, width, height };
-      const outputWidth = Math.max(
-        Math.ceil((256 * width) / height),
-        Math.min(next.output.width, Math.floor((4096 * width) / height), 4096),
-      );
-      next.output = {
-        width: outputWidth,
-        height: Math.round((outputWidth * height) / width),
-      };
-    });
-  };
-  const setPrintWidth = (width: number) => {
-    change((next) => {
-      next.output = {
-        width,
-        height: Math.round((width * next.frame.height) / next.frame.width),
-      };
-    });
-  };
   return (
     <WorkspaceContext.Provider
       value={{
@@ -1461,7 +1160,9 @@ function Editor({ initial }: { initial: Bootstrap }) {
                   onBack={exportEntries ? () => returnFromExport() : undefined}
                 />
                 <div className="export-scope">
-                  <span className="settings-field-label">导出范围</span>
+                  <span className="settings-field-label">
+                    压缩包和聚合 KML 的范围
+                  </span>
                   <p>
                     {exportEntries
                       ? `已选择 ${exportEntries.length} 条轨迹用于导出。`
@@ -1502,6 +1203,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
                     if (value === "png") {
                       setExportKind(undefined);
                       setMenuExpanded(false);
+                      setSheet("half");
                       openPanel("print");
                       return;
                     }
@@ -1510,7 +1212,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
                 />
                 {!exportKind && (
                   <p className="export-hint export-empty">
-                    压缩包保存独立轨迹，KML 汇总轨迹；PNG 在当前地图上取景出图。
+                    PNG 根据轨迹列表的显示状态出图。
                   </p>
                 )}
                 {(exportKind === "zip" || exportKind === "kml") && (
@@ -1540,7 +1242,17 @@ function Editor({ initial }: { initial: Bootstrap }) {
                 {!mapScope && (
                   <PanelHeader
                     title="轨迹列表"
-                    className="mobile-panel-header"
+                    className={
+                      adjustingPrintVisibility
+                        ? undefined
+                        : "mobile-panel-header"
+                    }
+                    backLabel="返回出图"
+                    onBack={
+                      adjustingPrintVisibility
+                        ? () => openPanel("print")
+                        : undefined
+                    }
                   />
                 )}
                 {mapScope && (
@@ -1867,46 +1579,35 @@ function Editor({ initial }: { initial: Bootstrap }) {
             </section>
             {panel === "print" && (
               <PrintPanel
-                state={state}
-                visibleCount={visibleTracks.length}
-                busy={busy}
-                exporting={exporting}
-                error={printError}
-                drafts={printDrafts}
-                guides={guides}
-                cameraLocked={cameraLocked}
-                onRatio={setPrintRatio}
-                onWidth={setPrintWidth}
-                onTitle={(title) =>
-                  change((next) => {
-                    next.title = title;
-                  })
+                session={print}
+                unavailable={
+                  catalogError ||
+                  overviewError ||
+                  (!initial.initialArchive ? "后台尚未配置轨迹库" : "")
                 }
-                onExport={() => void exportPrint()}
-                onExportJson={exportPrintJson}
-                onImportJson={(file) => void importPrint(file)}
-                onRestore={restorePrint}
-                onDelete={(id) => void removePrint(id)}
-                onOpenLibrary={() => openPanel("library")}
-                onGuides={setGuides}
-                onCameraLocked={setCameraLocked}
-                onFit={() => {
-                  if (overview.query.data?.bounds)
-                    viewport.current?.fitOverview(overview.query.data.bounds);
+                onAdjustVisibility={() => {
+                  print.clearError();
+                  setDetailAction(undefined);
+                  setDetailOpen(false);
+                  setArchiveAction(undefined);
+                  setLibraryList(true);
+                  setMapScope(undefined);
+                  setBatchMode(false);
+                  setParams({ panel: "library", return: "print" });
                 }}
               />
             )}
           </SheetPanel>
           <MapViewport
             ref={viewport}
-            geolocation
-            state={state}
+            geolocation={!printMode}
+            state={print.inRange ? print.rangeState : state}
             config={config}
-            tracks={editMap?.tracks ?? emptyTracks}
+            tracks={printMode ? emptyTracks : (editMap?.tracks ?? emptyTracks)}
             overview={overview.query.data}
             overviewSelected={printMode ? "" : overview.id}
             overviewVisibility={browseVisibility}
-            hideOverview={!!editMap}
+            hideOverview={!printMode && !!editMap}
             analysisOverlay={
               panel === "library" &&
               detailOpen &&
@@ -1920,11 +1621,13 @@ function Editor({ initial }: { initial: Bootstrap }) {
                 ? analysisOverlay
                 : undefined
             }
-            print={printMode}
-            cameraLocked={(printMode && cameraLocked) || busy}
-            guides={guides}
-            highlightSegment={editMap?.segment}
-            onPointPick={editMap?.pick}
+            print={print.inRange}
+            onPrintMoveStart={print.markManual}
+            cameraLocked={
+              busy || (printMode && (!print.inRange || !!print.phase))
+            }
+            highlightSegment={printMode ? undefined : editMap?.segment}
+            onPointPick={printMode ? undefined : editMap?.pick}
             onOverviewPick={printMode ? undefined : handleOverviewPick}
             onOverviewLoading={overview.setLoading}
             onOverviewVersion={overview.published}

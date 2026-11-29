@@ -1,51 +1,41 @@
-.print-panel {
-  display: block;
-}
-.print-panel-note {
-  margin: 0 0 4px;
-  font-size: 12px;
-  color: var(--muted-foreground);
-}
-.print-panel-hint {
-  margin: 6px 0 0;
-  font-size: 12px;
-  color: var(--muted-foreground);
-}
-.print-panel-error {
-  margin: 6px 0 0;
-  font-size: 12px;
-  color: var(--destructive);
-}
-.print-panel-toggles {
+.print-template {
   display: grid;
   gap: 6px;
-  margin-top: 10px;
+  margin: 0;
+  font-weight: 600;
 }
-.print-drafts {
-  display: grid;
-  gap: 8px;
+
+.print-template img {
+  width: min(100%, 280px);
+  height: auto;
+  aspect-ratio: 4 / 3;
+  border: 1px solid var(--border);
+  border-radius: 8px;
 }
-.print-draft {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 0;
-  border-bottom: 1px solid var(--border);
-}
-.print-draft:last-child {
-  border-bottom: 0;
-}
-.print-draft strong,
-.print-draft small {
-  display: block;
-}
-.print-draft small {
-  color: var(--muted-foreground);
+
+.print-panel-hint,
+.print-panel-error {
+  margin: 6px 0;
   font-size: 12px;
 }
-.print-draft-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
+
+.print-panel-hint {
+  color: var(--muted-foreground);
+}
+
+.print-panel-error {
+  color: var(--destructive);
+}
+
+.print-result[data-slot="dialog-content"] {
+  width: min(960px, calc(100vw - 24px));
+  max-width: none;
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+}
+
+.print-result-image {
+  width: 100%;
+  max-height: 70dvh;
+  object-fit: contain;
 }

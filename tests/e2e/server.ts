@@ -75,6 +75,27 @@ app.post("/api/test/reset-display", async () => {
   return { ok: true };
 });
 let fault = "";
+app.post("/api/test/print-fixture", async () =>
+  transaction(archive, true, (db) =>
+    [
+      [
+        "上海骑行",
+        "121.41,31.22 121.45,31.23 121.47,31.20 121.52,31.24 121.54,31.21",
+      ],
+      ["京沪航线", "121.45,31.21 121.50,31.30 116.40,39.90"],
+      ["日期变更线", "179.8,35 -179.8,35.2"],
+    ].map(([name, coordinates]) =>
+      addEntry(
+        db,
+        `Default/2026-11-01 ${name}-${randomUUID()}.kml`,
+        Buffer.from(
+          `<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>${name}</name><Placemark><LineString><coordinates>${coordinates}</coordinates></LineString></Placemark></Document></kml>`,
+        ),
+        name === "京沪航线" ? "Flight" : "Default",
+      ),
+    ),
+  ),
+);
 app.post("/api/test/edit-fixture", async (request) => {
   const name = `Default/2026-10-14 编辑测试-${randomUUID()}.kml`;
   const count =

@@ -1,247 +1,185 @@
 import { useRef, useState } from "react";
-import { FileJson, FolderOpen, ImageDown, List, Trash2 } from "lucide-react";
-import type { MapState } from "../shared/map-state.js";
 import { frames, mapTitleError } from "../shared/map-state.js";
-import type { StoredPrint } from "./print-store.js";
+import { overviewPrintTemplate } from "../shared/print.js";
+import { Button, Input, InputNumber, Select } from "./components/controls.js";
 import {
-  Button,
-  Checkbox,
-  Input,
-  InputNumber,
-  Modal,
-  Select,
-} from "./components/controls.js";
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "./components/ui/dialog.js";
+import { downloadBlob } from "./lib/download.js";
+import type { usePrintSession } from "./print-session.js";
+import sample from "./assets/print-overview.webp";
 import "./print-panel.css";
 
-const widthMin = (state: MapState) =>
-  Math.max(256, Math.ceil((256 * state.frame.width) / state.frame.height));
-const widthMax = (state: MapState) =>
-  Math.min(4096, Math.floor((4096 * state.frame.width) / state.frame.height));
-
-function stamp(time: number) {
-  return new Date(time).toLocaleString("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
+const ratios = Object.keys(frames).map((value) => ({ value, label: value }));
 
 export function PrintPanel({
-  state,
-  visibleCount,
-  busy,
-  exporting,
-  error,
-  drafts,
-  guides,
-  cameraLocked,
-  onRatio,
-  onWidth,
-  onTitle,
-  onExport,
-  onExportJson,
-  onImportJson,
-  onRestore,
-  onDelete,
-  onOpenLibrary,
-  onGuides,
-  onCameraLocked,
-  onFit,
+  session,
+  unavailable,
+  onAdjustVisibility,
 }: {
-  state: MapState;
-  visibleCount: number;
-  busy: boolean;
-  exporting: boolean;
-  error: string;
-  drafts: StoredPrint[];
-  guides: boolean;
-  cameraLocked: boolean;
-  onRatio: (ratio: MapState["frame"]["ratio"]) => void;
-  onWidth: (width: number) => void;
-  onTitle: (title: string) => void;
-  onExport: () => void;
-  onExportJson: () => void;
-  onImportJson: (file: File) => void;
-  onRestore: (draft: StoredPrint) => void;
-  onDelete: (id: string) => void;
-  onOpenLibrary: () => void;
-  onGuides: (value: boolean) => void;
-  onCameraLocked: (value: boolean) => void;
-  onFit: () => void;
+  session: ReturnType<typeof usePrintSession>;
+  unavailable: string;
+  onAdjustVisibility: () => void;
 }) {
-  const file = useRef<HTMLInputElement>(null);
-  const [draftsOpen, setDraftsOpen] = useState(false);
-  const titleError = mapTitleError(state.title);
+  const [widthValid, setWidthValid] = useState(true);
+  const generateButton = useRef<HTMLButtonElement>(null);
+  const titleError = mapTitleError(session.title);
+  const { visibleCount } = session;
+  const error = session.error || session.fitError || unavailable;
+  const rendering = !!session.phase;
   return (
     <section className="print-panel" aria-label="出图设置">
-      <p className="print-panel-note">
-        蒙版框内就是成图范围。地图上显示哪些轨迹，出图就是哪些轨迹。
-      </p>
-      <label htmlFor="print-ratio">画框比例</label>
-      <Select
-        id="print-ratio"
-        aria-label="画框比例"
-        value={state.frame.ratio}
-        options={Object.keys(frames).map((value) => ({
-          value,
-          label:
-            value === "1:1"
-              ? "1:1 · 方图"
-              : Number(value.split(":")[0]) > Number(value.split(":")[1])
-                ? `${value} · 横版`
-                : `${value} · 竖版`,
-        }))}
-        onChange={(ratio: MapState["frame"]["ratio"]) => onRatio(ratio)}
-      />
-      <label htmlFor="print-width">输出宽度</label>
-      <InputNumber
-        id="print-width"
-        aria-label="输出宽度"
-        value={state.output.width}
-        min={widthMin(state)}
-        max={widthMax(state)}
-        precision={0}
-        step={1}
-        onChange={(value) => value !== null && onWidth(value)}
-      />
-      <p className="print-panel-hint">
-        {state.output.width} × {state.output.height} px
-      </p>
-      <p className="print-panel-hint">
-        当前显示 {visibleCount.toLocaleString()} 条轨迹
-        <Button size="sm" variant="link" onClick={onOpenLibrary}>
-          在轨迹库调整
-        </Button>
-      </p>
-      <label htmlFor="print-title">标题</label>
-      <Input
-        id="print-title"
-        aria-label="标题"
-        value={state.title}
-        maxLength={60}
-        placeholder="留空不显示标题"
-        aria-invalid={!!titleError}
-        onChange={(event) => onTitle(event.target.value)}
-      />
-      {titleError ? (
-        <p className="print-panel-error" role="alert">
-          {titleError}
-        </p>
-      ) : (
-        <p className="print-panel-hint">{[...state.title].length}/60 字</p>
-      )}
-      <Button
-        variant="default"
-        block
-        disabled={busy || exporting || !!titleError}
-        onClick={onExport}
-      >
-        <ImageDown aria-hidden="true" />
-        导出 PNG
-      </Button>
-      <div className="map-actions">
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy || exporting}
-          onClick={() => file.current?.click()}
-        >
-          <FolderOpen aria-hidden="true" />
-          导入 JSON
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy || exporting}
-          onClick={onExportJson}
-        >
-          <FileJson aria-hidden="true" />
-          导出 JSON
-        </Button>
-        <Button
-          size="sm"
-          variant="outline"
-          disabled={busy || exporting}
-          onClick={() => setDraftsOpen(true)}
-        >
-          <List aria-hidden="true" />
-          草稿 {drafts.length}
-        </Button>
-      </div>
-      <div className="print-panel-toggles">
-        <Checkbox checked={cameraLocked} onCheckedChange={onCameraLocked}>
-          锁定构图
-        </Checkbox>
-        <Checkbox checked={guides} onCheckedChange={onGuides}>
-          显示辅助线
-        </Checkbox>
-        <Button size="sm" variant="ghost" disabled={busy} onClick={onFit}>
-          适配全部轨迹
-        </Button>
-      </div>
-      {error && (
-        <p className="print-panel-error" role="alert">
-          {error}
-        </p>
-      )}
-      <input
-        ref={file}
-        type="file"
-        accept=".json,application/json"
-        hidden
-        onChange={(event) => {
-          const selected = event.target.files?.[0];
-          event.target.value = "";
-          if (selected) onImportJson(selected);
-        }}
-      />
-      <Modal
-        title="最近草稿"
-        open={draftsOpen}
-        onCancel={() => setDraftsOpen(false)}
-        footer={<Button onClick={() => setDraftsOpen(false)}>关闭</Button>}
-      >
-        {drafts.length ? (
-          <div className="print-drafts">
-            {drafts.map((draft) => (
-              <div className="print-draft" key={draft.id}>
-                <div>
-                  <strong>{draft.document.title || "未命名出图"}</strong>
-                  <small>
-                    {stamp(draft.updatedAt)} · {draft.document.tracks.length}{" "}
-                    条轨迹 · {draft.document.output.width} ×{" "}
-                    {draft.document.output.height}
-                  </small>
-                </div>
-                <div className="print-draft-actions">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      onRestore(draft);
-                      setDraftsOpen(false);
-                    }}
-                  >
-                    恢复
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    aria-label="删除草稿"
-                    title="删除草稿"
-                    onClick={() => onDelete(draft.id)}
-                  >
-                    <Trash2 aria-hidden="true" />
-                  </Button>
-                </div>
-              </div>
-            ))}
+      {session.step === "parameters" ? (
+        <>
+          <figure className="print-template">
+            <img
+              src={sample}
+              width="400"
+              height="300"
+              alt="带标题和署名的地图轨迹样图"
+            />
+            <figcaption>{overviewPrintTemplate.name}</figcaption>
+          </figure>
+          <label htmlFor="print-ratio">画框比例</label>
+          <Select
+            id="print-ratio"
+            value={session.ratio}
+            options={ratios}
+            onChange={session.changeRatio}
+          />
+          <label htmlFor="print-width">输出宽度（像素）</label>
+          <InputNumber
+            id="print-width"
+            value={session.output.size.width}
+            min={session.output.min}
+            max={session.output.max}
+            precision={0}
+            onValidityChange={setWidthValid}
+            onChange={(value) => {
+              if (value !== null) session.setWidth(value);
+            }}
+          />
+          <p className="print-panel-hint">
+            {session.output.size.width} × {session.output.size.height} px
+          </p>
+          <label htmlFor="print-title">标题</label>
+          <Input
+            id="print-title"
+            placeholder="可留空"
+            value={session.title}
+            aria-invalid={!!titleError}
+            onChange={(event) => session.setTitle(event.target.value)}
+          />
+          {titleError && (
+            <p role="alert" className="print-panel-error">
+              {titleError}
+            </p>
+          )}
+          <div className="map-actions">
+            <Button
+              variant="default"
+              disabled={!!titleError || !widthValid}
+              onClick={session.startRange}
+            >
+              调整取景范围
+            </Button>
           </div>
-        ) : (
-          <p>还没有草稿。调整构图或导出后会出现在这里。</p>
-        )}
-      </Modal>
+        </>
+      ) : (
+        <>
+          <h2>取景范围</h2>
+          <p className="print-panel-hint">
+            拖动、缩放地图，框内范围将用于出图。
+          </p>
+          <div className="map-actions">
+            <Button disabled={rendering} onClick={onAdjustVisibility}>
+              调整轨迹显示
+            </Button>
+            <Button disabled={rendering} onClick={session.useOrigin}>
+              使用当前视野
+            </Button>
+            <Button
+              disabled={!session.canGenerate || rendering}
+              onClick={session.autoFit}
+            >
+              适应可见轨迹
+            </Button>
+          </div>
+          {!error && (
+            <p className="print-panel-hint" aria-live="polite">
+              {visibleCount === undefined
+                ? "正在读取轨迹库…"
+                : visibleCount === 0
+                  ? "当前没有可出图的轨迹，可在轨迹列表中调整显示。"
+                  : `可见轨迹 ${visibleCount} 条 · ${session.auto ? "自动取景" : "手动取景"}${session.fitPending ? " · 正在读取轨迹范围…" : ""}`}
+            </p>
+          )}
+          <div className="map-actions">
+            <Button onClick={session.quitRange}>返回参数</Button>
+            <Button
+              ref={generateButton}
+              variant="default"
+              loading={rendering}
+              disabled={!session.canGenerate}
+              onClick={() => void session.generate()}
+            >
+              生成预览图
+            </Button>
+          </div>
+          {error && (
+            <p role="alert" className="print-panel-error">
+              {error}
+            </p>
+          )}
+          {session.fitError && (
+            <Button variant="link" onClick={session.retryFit}>
+              重试读取范围
+            </Button>
+          )}
+        </>
+      )}
+      <Dialog
+        open={!!session.result}
+        onOpenChange={(open) => {
+          if (!open) session.closePreview();
+        }}
+      >
+        <DialogContent
+          aria-describedby={undefined}
+          className="print-result"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            generateButton.current?.focus({ preventScroll: true });
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>成品预览</DialogTitle>
+          </DialogHeader>
+          {session.result && (
+            <img
+              className="print-result-image"
+              src={session.result.url}
+              alt="生成的轨迹概览 PNG"
+            />
+          )}
+          <DialogFooter>
+            <Button onClick={session.closePreview}>返回修改</Button>
+            <Button
+              variant="default"
+              onClick={() => {
+                const result = session.result;
+                if (result) downloadBlob(result.blob, result.name);
+              }}
+            >
+              下载 PNG
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

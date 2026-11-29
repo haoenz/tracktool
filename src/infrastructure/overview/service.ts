@@ -315,6 +315,32 @@ export class OverviewService {
       signal,
     );
   }
+  async selectionBounds(
+    version: string,
+    ids: string[],
+    hiddenTunnels: string[],
+  ) {
+    const manifest = await this.manifest(version);
+    if (manifest.summary.invalid) {
+      const invalid = new Set(
+        manifest.entries
+          .filter((entry) => entry.error)
+          .map((entry) => entry.id),
+      );
+      ids = ids.filter((id) => !invalid.has(id));
+    }
+    if (!ids.length) return { bounds: null, ids };
+    const bounds = await this.renderer.call<
+      [number, number, number, number] | null
+    >({
+      op: "bounds",
+      root: this.cache.root,
+      version,
+      ids,
+      hiddenTunnels,
+    });
+    return { bounds, ids: bounds ? ids : [] };
+  }
   async close() {
     this.closed = true;
     clearInterval(this.timer);

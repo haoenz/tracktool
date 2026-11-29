@@ -15,7 +15,6 @@ import { DisplayStore } from "../infrastructure/display-store.js";
 import {
   defaultMapState,
   MapStyleSchema,
-  MapTitleSchema,
   type MapState,
   type MapStyle,
 } from "../shared/map-state.js";
@@ -198,22 +197,6 @@ export function mapRoutes(
   app.post("/api/archive", async (request) =>
     service.catalog(location.parse(request.body).path),
   );
-  app.post("/api/print/check-title", async (request) => {
-    const { title } = z
-      .object({ title: z.string().max(1000) })
-      .parse(request.body);
-    const parsed = MapTitleSchema.safeParse(title);
-    if (!parsed.success)
-      return { valid: false, error: parsed.error.issues[0]!.message };
-    try {
-      (await getResources()).checkText(title);
-      return { valid: true };
-    } catch (error) {
-      if (error instanceof AppError && error.code === "USER_INPUT")
-        return { valid: false, error: error.message };
-      throw error;
-    }
-  });
   app.post("/api/print", { bodyLimit: 64 * 1024 * 1024 }, async (request) => {
     const { document } = z
       .object({ document: PrintDocumentSchema })
@@ -226,6 +209,11 @@ export function mapRoutes(
     if (!activeArchive) throw new AppError("USER_INPUT", "请先配置轨迹库");
     const catalog = await service.catalog(activeArchive);
     const { tracks, warnings } = resolvePrintTracks(document, catalog);
+    if (document.overviewVersion && warnings.length)
+      throw new AppError(
+        "USER_INPUT",
+        `${warnings.join("，")}。请刷新轨迹库后重新取景。`,
+      );
     const visible: VisibleTrack[] = tracks.map(({ id, entry }) => ({
       id,
       entry,
@@ -242,6 +230,11 @@ export function mapRoutes(
       : unconfigured(crs);
     if (visible.length && !overview.version)
       throw new AppError("USER_INPUT", "轨迹概览尚未准备好，请稍后重试");
+    if (
+      document.overviewVersion &&
+      document.overviewVersion !== overview.version
+    )
+      throw new AppError("USER_INPUT", "轨迹概览已更新，请重新确认取景范围");
     return { job: jobs.submit(resolved, visible, overview), warnings };
   });
   app.get("/api/exports", async (request) => {

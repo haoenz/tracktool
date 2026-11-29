@@ -24,7 +24,7 @@ export class MapCanvas {
   config: MapConfig;
   preset: MapPreset | undefined;
   crs: string;
-  onCamera?: (camera: MapState["camera"]) => void;
+  onCamera?: (camera: MapState["camera"], moved: boolean) => void;
   onError?: (message: string) => void;
   readonly resources: ResourceHealth;
   get errors() {
@@ -33,9 +33,8 @@ export class MapCanvas {
   displayData: TrackGeoJSON = empty;
   loadedFont: boolean;
   exportPreview: boolean;
-  printPreview: boolean;
   surround: { x: number; y: number };
-  surroundSize?: [number, number, number];
+  surroundSize?: [number, number, number, boolean];
   resizing: boolean;
   destroyed = false;
   mapElement: HTMLDivElement;
@@ -56,7 +55,7 @@ export class MapCanvas {
     frame: HTMLElement,
     state: MapState,
     config: MapConfig,
-    onCamera?: (camera: MapState["camera"]) => void,
+    onCamera?: (camera: MapState["camera"], moved: boolean) => void,
     onError?: (message: string) => void,
     handleResourceError?: (event: {
       error: Error;
@@ -75,7 +74,6 @@ export class MapCanvas {
     // Export always starts in fixed-frame mode. The editor can explicitly
     // switch to viewport-wide browsing without modifying the saved state.
     this.exportPreview = true;
-    this.printPreview = false;
     this.surround = { x: 0, y: 0 };
     this.resizing = false;
     frame.style.width = `${state.frame.width}px`;
@@ -111,6 +109,7 @@ export class MapCanvas {
       pixelRatio: devicePixelRatio,
     });
     this.map.touchZoomRotate.disableRotation();
+    this.map.keyboard.disableRotation();
     this.map.on("style.load", () => this.updateDisplaySizes());
     const notify = () => {
       const blocked = ["base", "satellite", "tracks"].find((id) =>
@@ -153,19 +152,11 @@ export class MapCanvas {
     this.map.on("render", () => this.draw());
     this.map.on("moveend", () => {
       if (this.resizing) return;
-      const c = this.map.getCenter();
-      const center = displayCoordinate([c.lng, c.lat], this.crs, true);
-      this.state.camera = {
-        center: [
-          ((((center[0] + 180) % 360) + 360) % 360) - 180,
-          Math.max(-85, Math.min(85, center[1])),
-        ],
-        zoom: this.map.getZoom(),
-      };
+      this.state.camera = this.readCamera();
       // GCJ inverse has a tiny numerical residual. Canonicalize the displayed
       // camera to the saved WGS84 camera so preview and fresh export agree.
       if (this.crs === "gcj02") this.setCamera(this.state.camera);
-      this.onCamera?.(this.state.camera);
+      this.onCamera?.(this.state.camera, true);
       if (this.surroundSize) this.setSurround(...this.surroundSize);
       this.draw();
     });
@@ -296,8 +287,19 @@ export class MapCanvas {
   }
   // In the editor the map extends beyond the export frame. Symmetric extra
   // space preserves the frame's center and logical-pixel scale. Export uses 0.
-  setSurround(width: number, height: number, scale = 1) {
-    this.surroundSize = [width, height, scale];
+  setSurround(width: number, height: number, scale = 1, preserveFrame = false) {
+    this.surroundSize = [width, height, scale, preserveFrame];
+    const center = displayCoordinate(this.state.camera.center, this.crs);
+    if (preserveFrame) {
+      // At world zoom or near a pole, the surrounding viewport can extend
+      // beyond Mercator. Limit that extra canvas before MapLibre constrains
+      // the center and zoom of the actual print frame.
+      const mercatorY =
+        Math.asinh(Math.tan((center[1] * Math.PI) / 180)) / Math.PI;
+      const worldHeight = 512 * 2 ** this.state.camera.zoom;
+      const safeHeight = Math.floor((1 - Math.abs(mercatorY)) * worldHeight);
+      height = Math.max(this.state.frame.height, Math.min(height, safeHeight));
+    }
     const x = Math.max(0, (width - this.state.frame.width) / 2);
     const y = Math.max(0, (height - this.state.frame.height) / 2);
     this.surround = { x, y };
@@ -315,7 +317,6 @@ export class MapCanvas {
       if (this.map.getPixelRatio() !== pixelRatio)
         this.map.setPixelRatio(pixelRatio);
       this.map.resize();
-      const center = displayCoordinate(this.state.camera.center, this.crs);
       this.map.jumpTo({ center, zoom: this.state.camera.zoom });
       const actual = this.map.getCenter();
       if (
@@ -324,22 +325,24 @@ export class MapCanvas {
         Math.abs(this.map.getZoom() - this.state.camera.zoom) > 1e-8
       ) {
         // Keep the document synchronized with MapLibre's world constraints.
-        this.state.camera = {
-          center: displayCoordinate([actual.lng, actual.lat], this.crs, true),
-          zoom: this.map.getZoom(),
-        };
-        this.onCamera?.(this.state.camera);
+        this.state.camera = this.readCamera();
+        this.onCamera?.(this.state.camera, false);
       }
     } finally {
       this.resizing = false;
     }
     this.draw();
   }
-  /** Draw the frame decorations (title, credit) inside the export frame. */
-  setPrintPreview(show: boolean) {
-    this.printPreview = show;
-    if (show && this.state.title) void this.ensureFont().catch(() => {});
-    this.draw();
+  private readCamera(): MapState["camera"] {
+    const c = this.map.getCenter();
+    const center = displayCoordinate([c.lng, c.lat], this.crs, true);
+    return {
+      center: [
+        ((((center[0] + 180) % 360) + 360) % 360) - 180,
+        Math.max(-85, Math.min(85, center[1])),
+      ],
+      zoom: this.map.getZoom(),
+    };
   }
   setExportPreview(show: boolean) {
     this.exportPreview = show;
@@ -535,8 +538,8 @@ export class MapCanvas {
   draw() {
     if (this.exportPreview && !this.loadedFont) return;
     const browsing = !this.exportPreview && this.surroundSize;
-    const w = browsing ? this.surroundSize![0] : this.state.frame.width;
-    const h = browsing ? this.surroundSize![1] : this.state.frame.height;
+    const w = this.state.frame.width + (browsing ? 2 * this.surround.x : 0);
+    const h = this.state.frame.height + (browsing ? 2 * this.surround.y : 0);
     const scale = browsing ? this.surroundSize![2] : 1;
     const offsetX = (w - this.state.frame.width) / 2;
     const offsetY = (h - this.state.frame.height) / 2;
@@ -564,7 +567,7 @@ export class MapCanvas {
     ctx.lineJoin = "round";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    if ((this.exportPreview || this.printPreview) && this.state.title) {
+    if (this.exportPreview && this.state.title) {
       ctx.lineWidth = 3;
       const frameWidth = this.state.frame.width;
       let size = 30;
@@ -573,8 +576,6 @@ export class MapCanvas {
         size--;
         width = this.measureText(ctx, this.state.title, size);
       }
-      // The title belongs to the exported frame, so it sits at the frame's top
-      // in both the standalone export and the on-screen composition preview.
       ctx.strokeText(this.state.title, offsetX + frameWidth / 2, offsetY + 38);
       ctx.fillText(this.state.title, offsetX + frameWidth / 2, offsetY + 38);
     }

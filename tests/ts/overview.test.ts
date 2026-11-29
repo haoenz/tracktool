@@ -270,6 +270,16 @@ it("builds a complete decodable overview, reports bad entries, and never writes 
       (f) => f.properties.trackId === "tiny" && f.properties.role === "point",
     ),
   ).toBe(true);
+  const selection = await s.selectionBounds(
+    status.version!,
+    ["seam", "broken"],
+    [],
+  );
+  expect(selection.ids).toEqual(["seam"]);
+  expect(selection.bounds![2] - selection.bounds![0]).toBeCloseTo(0.5);
+  await expect(
+    s.selectionBounds(status.version!, ["broken"], []),
+  ).resolves.toEqual({ bounds: null, ids: [] });
   const detail = (await s.detail(status.version!, "seam")) as {
     geometry: { features: { geometry: { coordinates: number[][][] } }[] };
   };

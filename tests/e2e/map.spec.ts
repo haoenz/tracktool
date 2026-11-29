@@ -129,11 +129,13 @@ test("map labels and tracks retain readable screen sizes across resizing and pri
     .toBeCloseTo(26.4, 1);
   expect((await sizes()).screenCountryMaxZoom).toBeCloseTo(4.5, 2);
   await tool(page, "出图");
-  await expect.poll(async () => (await sizes()).displayScale).toBe(1);
-  expect((await sizes()).width).toBe(3);
-  expect((await sizes()).text).toBe(22);
-  expect((await sizes()).countryMaxZoom).toBe(4.5);
-  expect((await sizes()).stateMinZoom).toBe(4);
+  await page.getByRole("button", { name: "调整取景范围" }).click();
+  await expect(page.locator(".map-stage.print")).toBeVisible();
+  await expect
+    .poll(async () => (await sizes()).screenWidth)
+    .toBeCloseTo(3.6, 1);
+  expect((await sizes()).screenText).toBeCloseTo(26.4, 1);
+  expect((await sizes()).screenCountryMaxZoom).toBeCloseTo(4.5, 2);
   await tool(page, "返回浏览");
   await expect
     .poll(async () => (await sizes()).screenWidth)
