@@ -53,6 +53,18 @@ describe("work response contracts", () => {
     const value = { ...task, status };
     expect(WorkTaskSchema.parse(value)).toEqual(value);
   });
+  it("reads historical KML tasks while refusing new submissions", () => {
+    const request = {
+      operation: "kml:set-tag",
+      inputs: ["old.kml"],
+      options: { tag: "骑行", create: true },
+    };
+    expect(
+      WorkTaskSchema.parse({ ...task, operation: request.operation, request })
+        .request,
+    ).toEqual(request);
+    expect(WorkRequestSchema.safeParse(request).success).toBe(false);
+  });
   it("rejects unknown operations in requests and responses", () => {
     const value = {
       ...task,

@@ -32,10 +32,9 @@ async function run(dir: string, args: string[]) {
 }
 it("covers the current business commands and resolves every help page", async () => {
   const names = Object.keys(COMMANDS).filter(
-    (n) =>
-      !["completion", "data:", "setup:"].some((prefix) => n.startsWith(prefix)),
+    (n) => !["completion", "setup:"].some((prefix) => n.startsWith(prefix)),
   );
-  expect(names).toHaveLength(31);
+  expect(names).toHaveLength(25);
   expect(names).toEqual(
     expect.arrayContaining([
       "track:list",
@@ -50,7 +49,11 @@ it("covers the current business commands and resolves every help page", async ()
       "track:export-display",
     ]),
   );
-  expect(names).toEqual(expect.arrayContaining(["kml:download", "kml:delete"]));
+  expect(names.filter((name) => name.startsWith("kml:")).sort()).toEqual([
+    "kml:delete",
+    "kml:download",
+    "kml:push",
+  ]);
   expect(names).toEqual(
     expect.arrayContaining(["archive:full-backup", "archive:restore-backup"]),
   );

@@ -3,17 +3,15 @@ import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { ArchiveRequest, Category } from "../domain/archive.js";
 import { CATEGORIES } from "../domain/archive.js";
-import { resolveApiKey, tagMap } from "../domain/config.js";
 import { AppError, errorInfo } from "../domain/errors.js";
 import { ArchiveClient } from "../infrastructure/archive/client.js";
 import { FileConfigStore } from "../infrastructure/config-store.js";
-import { GoogleElevation } from "../infrastructure/elevation.js";
 import {
   LocalKmlFiles,
   expandPaths,
   workspace,
 } from "../infrastructure/kml-files.js";
-import { displayPath, resolvePath } from "../infrastructure/paths.js";
+import { resolvePath } from "../infrastructure/paths.js";
 import { XmlWorkers } from "../infrastructure/xml/client.js";
 import type { Context } from "../services/context.js";
 import { createContext } from "../services/context.js";
@@ -46,15 +44,6 @@ const paths = Args.string({
   multiple: true,
   description: "KML 路径，支持最后一级通配符",
 });
-const numeric = (value: number) =>
-  Flags.custom<number>({
-    parse: async (value) => {
-      const n = Number(value);
-      if (!Number.isFinite(n) || n < 0)
-        throw new AppError("USER_INPUT", "Value must be a nonnegative number");
-      return n;
-    },
-  })({ default: value });
 export type CommonFlags = {
   config?: string;
   "dry-run": boolean;
@@ -97,15 +86,7 @@ export abstract class BusinessCommand extends Command {
           level: "DEBUG",
           message: `${this.id} (${ctx.mode})`,
         });
-      await run(
-        ctx,
-        new KmlService(
-          new LocalKmlFiles(),
-          xml,
-          archive,
-          new GoogleElevation(),
-        ),
-      );
+      await run(ctx, new KmlService(new LocalKmlFiles(), xml, archive));
     } catch (error) {
       reporter?.close();
       const info = errorInfo(error);
@@ -123,7 +104,9 @@ export abstract class BusinessCommand extends Command {
 class ArchiveInit extends BusinessCommand {
   static description = "创建 SQLite 归档";
   static args = {
-    directory: Args.string({ description: "归档目录（默认 archive_path）" }),
+    directory: Args.string({
+      description: "轨迹库文件或归档目录（默认 archive_path）",
+    }),
   };
   async run() {
     const { args, flags } = await this.parse(ArchiveInit);
@@ -247,77 +230,13 @@ class ArchiveRestoreBackup extends BusinessCommand {
     });
   }
 }
-class KmlType extends BusinessCommand {
-  static description = "读取 TrackTags 或其分类";
-  static args = { paths };
-  static flags = { raw: Flags.boolean() };
-  async run() {
-    const { args, flags } = await this.parse(KmlType);
-    await this.using(flags, async (ctx, s) => {
-      const files = expandPaths(args.paths);
-      let unknown = 0;
-      for (const file of files) {
-        const { content, category } = await s.content(ctx, file);
-        if (!category) unknown++;
-        const value = flags.raw
-          ? content.tag || "Unknown"
-          : (category ?? "Unknown");
-        this.log(files.length === 1 ? value : `${value}\t${displayPath(file)}`);
-      }
-      if (unknown && !flags.raw)
-        ctx.report({
-          type: "log",
-          level: "WARNING",
-          message: `${unknown} tracks have unknown TrackTags`,
-        });
-    });
-  }
-}
-class SetTag extends BusinessCommand {
-  static description = "设置活动标签；缺少标签时可显式创建";
-  static args = { paths };
-  static flags = {
-    tag: Flags.string({
-      required: true,
-      completion: {
-        options: async () => [
-          ...tagMap(await new FileConfigStore().load()).keys(),
-        ],
-      },
-    }),
-    "create-tag": Flags.boolean(),
-  };
-  async run() {
-    const { args, flags } = await this.parse(SetTag);
-    await this.using(flags, async (ctx, s) => {
-      if (!tagMap(ctx.config).has(flags.tag))
-        throw new AppError("USER_INPUT", `Unknown activity: ${flags.tag}`);
-      const result = await s.batch(
-        ctx,
-        expandPaths(args.paths),
-        async (file) => {
-          await s.edit(ctx, file, {
-            kind: "set-tag",
-            tag: flags.tag,
-            create: flags["create-tag"],
-          });
-        },
-      );
-      process.exitCode = result.exitCode;
-    });
-  }
-}
 class Push extends BusinessCommand {
-  static description = "整批校验并入库，默认保留源文件且不创建 Backup";
+  static description = "整批校验并入库，保留源文件";
   static args = { paths };
   static flags = {
     type: category(),
     archive,
-    keep: Flags.boolean(),
-    move: Flags.boolean({
-      description: "显式将源文件移入 Backup",
-      exclusive: ["keep"],
-    }),
+    keep: Flags.boolean({ description: "保留源文件（默认行为）" }),
   };
   async run() {
     const { args, flags } = await this.parse(Push);
@@ -327,8 +246,6 @@ class Push extends BusinessCommand {
         ctx,
         expandPaths(args.paths),
         w.database,
-        w.backup,
-        !!flags.move,
         flags.type as Category | undefined,
       );
       process.exitCode = result.exitCode;
@@ -400,124 +317,6 @@ class DeleteTrack extends BusinessCommand {
     });
   }
 }
-class Split extends BusinessCommand {
-  static description = "按时间、坐标或自动检测的记录间断拆分 gx:Track";
-  static args = {
-    path: Args.string({ required: true }),
-    points: Args.string({ multiple: true }),
-  };
-  static flags = {
-    auto: Flags.boolean(),
-    "gap-seconds": numeric(300),
-    "gap-meters": numeric(500),
-  };
-  async run() {
-    const { args, flags } = await this.parse(Split);
-    await this.using(flags, async (ctx, s) => {
-      const points = args.points ?? [];
-      if (flags.auto ? points.length : !points.length)
-        throw new AppError("USER_INPUT", "Provide points or --auto, not both");
-      const file = resolvePath(args.path);
-      await s.edit(ctx, file, {
-        kind: "split",
-        stem: path.basename(file, path.extname(file)),
-        points,
-        auto: flags.auto,
-        gapSeconds: flags["gap-seconds"],
-        gapMeters: flags["gap-meters"],
-      });
-    });
-  }
-}
-class Prune extends BusinessCommand {
-  static description = "删除指定坏点或自动检测的漂移点";
-  static args = {
-    path: Args.string({ required: true }),
-    points: Args.string({ multiple: true }),
-  };
-  static flags = {
-    auto: Flags.boolean(),
-    "speed-mps": numeric(30),
-    "jump-meters": numeric(100),
-    "return-meters": numeric(30),
-    "max-seconds": numeric(120),
-  };
-  async run() {
-    const { args, flags } = await this.parse(Prune);
-    await this.using(flags, async (ctx, s) => {
-      const points = args.points ?? [];
-      if (flags.auto ? points.length : !points.length)
-        throw new AppError("USER_INPUT", "Provide points or --auto, not both");
-      const file = resolvePath(args.path);
-      await s.edit(ctx, file, {
-        kind: "prune",
-        stem: path.basename(file, path.extname(file)),
-        points,
-        auto: flags.auto,
-        speedMps: flags["speed-mps"],
-        jumpMeters: flags["jump-meters"],
-        returnMeters: flags["return-meters"],
-        maxSeconds: flags["max-seconds"],
-      });
-    });
-  }
-}
-class Merge extends BusinessCommand {
-  static description = "合并轨迹并归档源文件";
-  static args = { paths };
-  static flags = {
-    output: Flags.string({ char: "o", required: true }),
-    connected: Flags.boolean(),
-    keep: Flags.boolean(),
-    move: Flags.boolean({
-      description: "显式将源文件移入 Backup",
-      exclusive: ["keep"],
-    }),
-  };
-  async run() {
-    const { args, flags } = await this.parse(Merge);
-    await this.using(flags, async (ctx, s) => {
-      const output = path.resolve(flags.output);
-      new LocalKmlFiles().checkOutput(output, []);
-      const w = workspace(ctx.config);
-      await s.merge(
-        ctx,
-        expandPaths(args.paths),
-        output,
-        w.database,
-        w.backup,
-        !flags.move,
-        flags.connected,
-        [
-          w.database,
-          w.bundle,
-          ...[
-            ...CATEGORIES.flatMap((c) => [`${c}.kml`, `${c}.Mobile.kml`]),
-          ].map((n) => path.join(w.directory, n)),
-        ],
-      );
-    });
-  }
-}
-class FillAltitude extends BusinessCommand {
-  static description = "使用 Google Elevation 回填无高程的 LineString";
-  static args = { path: Args.string({ required: true }) };
-  static flags = { "api-key": Flags.string() };
-  async run() {
-    const { args, flags } = await this.parse(FillAltitude);
-    await this.using(flags, async (ctx, s) => {
-      await s.fillAltitude(
-        ctx,
-        resolvePath(args.path),
-        resolveApiKey(
-          ctx.config,
-          process.env.TRACKTOOL_GOOGLE_API_KEY,
-          flags["api-key"],
-        ),
-      );
-    });
-  }
-}
 export const BUSINESS_COMMANDS: Record<string, Command.Class> = {
   "archive:init": ArchiveInit,
   "archive:import-zip": ArchiveImport,
@@ -527,13 +326,7 @@ export const BUSINESS_COMMANDS: Record<string, Command.Class> = {
   "archive:restore-backup": ArchiveRestoreBackup,
   "archive:recover": archiveCommand("recover"),
   "archive:rebuild": archiveCommand("rebuild"),
-  "kml:type": KmlType,
-  "kml:set-tag": SetTag,
   "kml:push": Push,
   "kml:download": Download,
   "kml:delete": DeleteTrack,
-  "kml:split": Split,
-  "kml:prune": Prune,
-  "kml:merge": Merge,
-  "kml:fill-altitude": FillAltitude,
 };

@@ -1,6 +1,6 @@
 # 程序接口
 
-业务命令见 [CLI 说明](cli.md)。HTTP 供本地网页工作流使用，Node 包入口和 `data` JSON 命令用于只读轨迹与归档调用。
+业务命令见 [CLI 说明](cli.md)。HTTP 供本地网页工作流使用，Node 包提供读取 KML 和 SQLite 轨迹库的接口。
 
 ## Node API
 
@@ -15,7 +15,7 @@ for (const track of data.tracks) {
     console.log(segment.longitude, segment.latitude, segment.time_us);
   }
 }
-const archive = openArchive("/数据/归档");
+const archive = openArchive("/数据/归档/archive.sqlite3");
 try {
   const entries = await archive.listEntries();
   const bytes = await archive.readBytes(entries[0].entry);
@@ -32,23 +32,13 @@ try {
 
 包只承诺根入口的这些 API；`dist/node/infrastructure/**` 属内部实现，不作为稳定调用接口。异常 `AppError` 包含 code 与业务消息；不要依赖完整消息的字面匹配。
 
-## JSON v1 / 其他语言
-
-```sh
-tracktool data track '/数据/轨迹.kml'
-tracktool data entries '/数据/归档'
-tracktool data track '/数据/归档' --entry 'Default/2026-10/2026-10-01 徒步.kml'
-```
-
-成功仅在 stdout 输出一个 JSON 对象；错误在 stderr，非零退出。`data track` 包含 `schema: 1` 和轨迹数据，归档读取额外包含同一快照的 `sha256`。`data entries` 为 `{ schema: 1, entries: [{entry,name,kind,date}] }`。
-
-`encodeTrackData()` 使用相同 JSON 格式：typed array 转普通数组，`time_us` 为十进制字符串；局部 NaN 海拔转 `null`，整个无高程/时间数组仍为 `null`。跨语言接收方必须将微秒字符串转换为任意精度/64 位整数，不要先转浮点数。
-
-Python 调用方只需用自己的 `subprocess.run([...], check=True, capture_output=True)` 调用上述命令并 `json.loads` 读取 stdout；写入操作使用业务 CLI。
+`encodeTrackData()` 将轨迹编码为 schema 1 的 JSON 对象。坐标数组转为普通数组，微秒时间转为十进制字符串，缺失高程转为 `null`。
 
 ## 本地 HTTP
 
 网页入口为 `/map`；面板通过 `panel` 查询参数选择。访问页面后，HTML 的 `meta[name="tracktool-token"]` 提供本次进程会话 token，API 请求必须带 `X-Tracktool-Token`，同源 Host/Origin 检查不变；重启后重新取 token。
+
+归档任务的 `archive` 可指定 SQLite 文件的完整路径（例如 `/数据/trips.sqlite3`），也可传入包含 `archive.sqlite3` 的目录。旧独立文件任务可按 ID 读取记录和已有结果。
 
 主要任务端点：
 
@@ -96,7 +86,7 @@ HTTP 契约面向本地单用户应用，不是公网身份认证方案。上传
 | `GET /api/tracks/edit-previews/:previewId/raw?index=0`           | 指定输出完整 KML                                                 |
 | `POST /api/tracks/edit-previews/:previewId/apply`                | 提交 EditApply，返回 202 `{task_id}`；结果与冲突通过任务状态读取 |
 
-EditRequest 为 `{schema:1,archive_id,target,sources:[],operation}`；target 含 entry_id/version_id/presentation_id/generation/sha256，额外来源固定历史引用省略 generation。operation 使用 kind 判别，支持 split_segment、prune、draw、compose、presentation、split_journey、restore_version；restore_group 使用 `{schema:1,archive_id,operation:{kind:"restore_group",operation_id,expected:[完整引用]}}`。未知字段拒绝。
+EditRequest 为 `{schema:1,archive_id,target,sources:[],operation}`；target 含 entry_id/version_id/presentation_id/generation/sha256，额外来源固定历史引用省略 generation。operation 使用 kind 判别，支持 split_segment、prune、draw、presentation、split_journey、restore_version；restore_group 使用 `{schema:1,archive_id,operation:{kind:"restore_group",operation_id,expected:[完整引用]}}`。未知字段拒绝。
 
 EditApply 只含 `{schema:1,archive_id,preview_id,preview_sha256,request_key}`，路由 ID 必须一致，不接受客户端输出 KML。预览 24 小时有效；提交后的幂等结果不随预览过期。任务错误可带 SOURCE_CHANGED、PREVIEW_EXPIRED、PREVIEW_CHANGED、IDEMPOTENCY_CONFLICT、RESTORE_DEPENDENCY_CHANGED。同步预览读取的过期为 410、冲突为 409，异步应用失败则在任务 error 中报告。
 

@@ -11,8 +11,6 @@ const source = (bytes: Uint8Array, path = "/fixture.kml"): Source => ({
   path,
   sha256: createHash("sha256").update(bytes).digest("hex"),
   name: "fixture.kml",
-  stem: "fixture",
-  directory: "/",
 });
 
 it("reuses validation and edited digests but invalidates by bytes, expiry and capacity", async () => {

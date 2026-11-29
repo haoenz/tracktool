@@ -2,7 +2,11 @@ import { z } from "zod";
 import { DeleteRequestSchema } from "./archive-actions.js";
 import { TaskEventSchema, TaskSchema } from "./contracts.js";
 import { COMPRESSION_PRESETS, EXPORT_FORMATS } from "./export-format.js";
-import { EditApplySchema, EditRequestSchema } from "./track-edit.js";
+import {
+  EditApplySchema,
+  EditRequestSchema,
+  StoredEditRequestSchema,
+} from "./track-edit.js";
 export const OPERATIONS = {
   "archive:init": "建立归档",
   "archive:import-zip": "导入 ZIP",
@@ -13,23 +17,13 @@ export const OPERATIONS = {
   "archive:backup": "导出展示压缩包",
   "archive:rebuild": "聚合导出",
   "archive:recover": "恢复中断操作",
-  "kml:type": "检查分类",
-  "kml:set-tag": "设置活动标签",
-  "kml:split": "拆分轨迹",
-  "kml:prune": "清理轨迹点",
-  "kml:merge": "合并轨迹",
   "track:preview": "轨迹编辑预览",
   "track:apply": "应用轨迹编辑",
-  "kml:fill-altitude": "补全轨迹高程",
 } as const;
 export type Operation = keyof typeof OPERATIONS;
-export const READ_OPERATIONS: readonly string[] = [
-  "archive:status",
-  "kml:type",
-];
+export const READ_OPERATIONS: readonly string[] = ["archive:status"];
 const text = z.string().max(4096),
-  finite = z.number().finite(),
-  nonnegative = finite.nonnegative();
+  nonnegative = z.number().finite().nonnegative();
 export const WorkRequestSchema = z
   .object({
     operation: z.enum(Object.keys(OPERATIONS) as [Operation, ...Operation[]]),
@@ -59,8 +53,6 @@ export const WorkRequestSchema = z
           )
           .max(500)
           .optional(),
-        tag: text.optional(),
-        create: z.boolean().optional(),
         keep: z.boolean().optional(),
         name: text.optional(),
         entries: z.array(text.min(1)).min(1).optional(),
@@ -72,15 +64,6 @@ export const WorkRequestSchema = z
           .strict()
           .optional(),
         trackApply: EditApplySchema.optional(),
-        auto: z.boolean().optional(),
-        points: z.array(text).max(1000).optional(),
-        gapSeconds: nonnegative.optional(),
-        gapMeters: nonnegative.optional(),
-        speedMps: nonnegative.optional(),
-        jumpMeters: nonnegative.optional(),
-        returnMeters: nonnegative.optional(),
-        maxSeconds: nonnegative.optional(),
-        connected: z.boolean().optional(),
       })
       .strict()
       .default({}),
@@ -106,8 +89,33 @@ export const WorkOutputSchema = z.object({
 export type WorkOutput = z.infer<typeof WorkOutputSchema>;
 // Responses must contain normalized inputs/options; request defaults must not hide omissions.
 const TaskRequestSchema = WorkRequestSchema.extend({
+  operation: z.enum([
+    ...WorkRequestSchema.shape.operation.options,
+    "kml:type",
+    "kml:set-tag",
+    "kml:split",
+    "kml:prune",
+    "kml:merge",
+    "kml:fill-altitude",
+  ] as const),
   inputs: WorkRequestSchema.shape.inputs.removeDefault(),
-  options: WorkRequestSchema.shape.options.removeDefault(),
+  options: WorkRequestSchema.shape.options.removeDefault().extend({
+    tag: text.optional(),
+    create: z.boolean().optional(),
+    trackPreview: z
+      .object({ id: z.string().uuid(), request: StoredEditRequestSchema })
+      .strict()
+      .optional(),
+    auto: z.boolean().optional(),
+    points: z.array(text).max(1000).optional(),
+    gapSeconds: nonnegative.optional(),
+    gapMeters: nonnegative.optional(),
+    speedMps: nonnegative.optional(),
+    jumpMeters: nonnegative.optional(),
+    returnMeters: nonnegative.optional(),
+    maxSeconds: nonnegative.optional(),
+    connected: z.boolean().optional(),
+  }),
 });
 export const WorkTaskSchema = TaskSchema.extend({
   uploadsCleaned: z.boolean().optional(),

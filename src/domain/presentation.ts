@@ -1,5 +1,5 @@
 import { AppError } from "./errors.js";
-import { distance, driftIndices, splitIndices } from "./kml-edit.js";
+import { distance } from "./kml-edit.js";
 import {
   validatePresentation,
   type Presentation,
@@ -124,13 +124,16 @@ export function detectSegmentGaps(
 ): number[] {
   timed(segment);
   thresholds(options);
-  return splitIndices(texts(segment), Array.from(segment.time_us!), {
-    kind: "split",
-    stem: "",
-    points: [],
-    auto: true,
-    ...options,
-  });
+  const indices: number[] = [];
+  const times = segment.time_us!;
+  for (let i = 0; i + 1 < times.length; i++) {
+    if (
+      Number(times[i + 1]! - times[i]!) / 1e6 >= options.gapSeconds &&
+      distance(point(segment, i), point(segment, i + 1)) >= options.gapMeters
+    )
+      indices.push(i);
+  }
+  return indices;
 }
 export function detectSegmentDrift(
   segment: TrackSegment,
@@ -143,29 +146,43 @@ export function detectSegmentDrift(
 ): PointRange[] {
   timed(segment);
   thresholds(options);
-  const indices = [
-      ...driftIndices(texts(segment), Array.from(segment.time_us!), {
-        kind: "prune",
-        stem: "",
-        points: [],
-        auto: true,
-        ...options,
-      }),
-    ].sort((a, b) => a - b),
-    ranges: PointRange[] = [];
-  for (const i of indices) {
-    const last = ranges.at(-1);
-    if (last?.end === i) last.end++;
-    else ranges.push({ start: i, end: i + 1 });
+  const times = segment.time_us!;
+  const ranges: PointRange[] = [];
+  for (let i = 0; i + 1 < times.length; i++) {
+    const origin = point(segment, i);
+    const meters = distance(origin, point(segment, i + 1));
+    const seconds = Number(times[i + 1]! - times[i]!) / 1e6;
+    if (
+      meters < options.jumpMeters &&
+      (seconds <= 0 || meters / seconds < options.speedMps)
+    )
+      continue;
+    for (let end = i + 1; end < times.length; end++) {
+      if (Number(times[end]! - times[i]!) / 1e6 > options.maxSeconds) break;
+      if (distance(origin, point(segment, end)) <= options.returnMeters) {
+        if (end > i + 1) {
+          ranges.push({ start: i + 1, end });
+          i = end - 1;
+        }
+        break;
+      }
+    }
   }
   return ranges;
-}
-function texts(s: TrackSegment) {
-  return Array.from(s.longitude, (lon, i) => `${lon} ${s.latitude[i]}`);
 }
 function timed(s: TrackSegment) {
   if (!s.time_us || s.time_us.length !== s.longitude.length)
     throw new AppError("USER_INPUT", "自动检测需要完整的轨迹时间戳");
+  for (let i = 0; i < s.longitude.length; i++) {
+    const [lon, lat] = point(s, i);
+    if (
+      !Number.isFinite(lon) ||
+      !Number.isFinite(lat) ||
+      Math.abs(lon) > 180 ||
+      Math.abs(lat) > 90
+    )
+      throw new AppError("USER_INPUT", "轨迹包含无效坐标");
+  }
 }
 function thresholds(options: Record<string, number>) {
   if (Object.values(options).some((n) => !Number.isFinite(n) || n < 0))

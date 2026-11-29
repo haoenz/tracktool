@@ -179,6 +179,7 @@ export class WorkFiles {
     // same-size edits even when the timestamp was restored.
     hashes = new Map<string, string>(),
     deep = false,
+    ignored: ReadonlySet<string> = new Set(),
   ): Promise<unknown> {
     checkCancelled(signal);
     let info;
@@ -191,13 +192,12 @@ export class WorkFiles {
     if (info.isSymbolicLink())
       throw new AppError("USER_INPUT", "输入或输出包含符号链接");
     if (info.isDirectory() && deep)
-      return this.directorySignature(file, signal, 0, { count: 0 });
+      return this.directorySignature(file, signal, 0, { count: 0 }, ignored);
     if (info.isDirectory()) {
       const entries = (await readdir(file))
         .filter(
           (name) =>
-            !name.startsWith(".") &&
-            !/archive\.sqlite3(?:-wal|-shm)?$/.test(name),
+            !name.startsWith(".") && !ignored.has(path.join(file, name)),
         )
         .sort();
       if (entries.length > 5000)
@@ -243,14 +243,14 @@ export class WorkFiles {
     signal: AbortSignal,
     depth: number,
     budget: { count: number },
+    ignored: ReadonlySet<string>,
   ): Promise<unknown> {
     checkCancelled(signal);
     if (depth > 8) return [path.basename(directory), "too-deep"];
     const entries = (await readdir(directory))
       .filter(
         (name) =>
-          !name.startsWith(".") &&
-          !/archive\.sqlite3(?:-wal|-shm)?$/.test(name),
+          !name.startsWith(".") && !ignored.has(path.join(directory, name)),
       )
       .sort();
     const result: unknown[] = [];
@@ -266,7 +266,13 @@ export class WorkFiles {
       else if (info.isDirectory())
         result.push([
           name,
-          await this.directorySignature(file, signal, depth + 1, budget),
+          await this.directorySignature(
+            file,
+            signal,
+            depth + 1,
+            budget,
+            ignored,
+          ),
         ]);
       else result.push([name, "file", String(info.size), String(info.mtimeNs)]);
     }

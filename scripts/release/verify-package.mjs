@@ -49,7 +49,7 @@ const cli = path.join(root, "dist/node/cli/main.js"),
   config = path.join(consumer, "config.json");
 await writeFile(config, "{}");
 function run(...args) {
-  if (!["data", "setup"].includes(args[0]) && !args.includes("--config"))
+  if (args[0] !== "setup" && !args.includes("--config"))
     args.unshift("--config", config);
   const result = spawnSync(process.execPath, [cli, ...args], {
     encoding: "utf8",
@@ -220,7 +220,6 @@ assert.deepEqual(
 assert.deepEqual(await readFile(source), original);
 const recovered = path.join(consumer, "restored");
 run("archive", "import-zip", path.join(dataArchive, "Archive.zip"), recovered);
-assert.ok(JSON.parse(run("data", "entries", recovered)).entries.length);
 const publicApi = spawnSync(
   process.execPath,
   [

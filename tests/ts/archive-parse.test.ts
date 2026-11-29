@@ -44,8 +44,6 @@ it("parses an imported document once and reuses statistics for identical content
         sha256,
       },
     ],
-    backup: path.join(directory, "Backup"),
-    move: true,
   });
   expect(xmlStats.parses).toBe(1);
 
@@ -62,8 +60,6 @@ it("parses an imported document once and reuses statistics for identical content
         sha256,
       },
     ],
-    backup: path.join(directory, "Backup"),
-    move: true,
   });
   expect(xmlStats.parses).toBe(2);
 });

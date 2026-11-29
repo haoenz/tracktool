@@ -30,7 +30,7 @@ export function entryName(name: string, category: string): string {
   const date = /\d{4}-\d{2}-\d{2}/.exec(name)?.[0];
   return memberName(`${category}/${date ? date.slice(0, 7) + "/" : ""}${name}`);
 }
-export type Content = { tag: string; description: string; segments: string[] };
+export type Content = { tag: string };
 export type ArchiveInput = {
   source: string;
   category: Category | null;
@@ -44,8 +44,6 @@ export type ArchiveRequest =
       kind: "push";
       database: string;
       entries: ArchiveInput[];
-      backup: string;
-      move: boolean;
     }
   | {
       kind: "download";

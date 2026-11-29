@@ -1,5 +1,11 @@
 /** Validate the installed track workflow and restart with Python absent from PATH. */
-import { mkdir, writeFile, symlink, readFile } from "node:fs/promises";
+import {
+  mkdir,
+  writeFile,
+  symlink,
+  readFile,
+  copyFile,
+} from "node:fs/promises";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import path from "node:path";
@@ -27,9 +33,15 @@ const main = path.join(
   "node_modules/tracktool/dist/node/server/main.js",
 );
 const config = path.join(consumer, "config.json");
+const archive = path.join(consumer, "web-smoke.sqlite3");
+await copyFile("tests/ts/fixtures/maps/archive.sqlite3", archive);
 await writeFile(
   config,
-  JSON.stringify({ google_api_key: "package-private-key" }),
+  JSON.stringify({
+    google_api_key: "package-private-key",
+    archive_path: archive,
+    auto_fill_locations: false,
+  }),
 );
 let child, address, token;
 async function start() {
@@ -119,7 +131,9 @@ try {
     '<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>网页轨迹</name><Placemark><LineString><coordinates>120,30,10 120.01,30.01,20</coordinates></LineString></Placemark></Document></kml>',
   );
   const uploadResponse = await fetch(
-    address + "/api/work/uploads?name=" + encodeURIComponent("网页轨迹.kml"),
+    address +
+      "/api/work/uploads?name=" +
+      encodeURIComponent("2026-10-01 网页轨迹.kml"),
     {
       method: "POST",
       headers: {
@@ -134,9 +148,9 @@ try {
   const preview = await done(
     (
       await api("/preview", {
-        operation: "kml:set-tag",
+        operation: "archive:push",
         inputs: uploaded.files,
-        options: { tag: "骑行", create: true },
+        options: { category: "Default" },
       })
     ).id,
   );
@@ -144,18 +158,27 @@ try {
     (await api("/tasks/" + preview.id + "/apply", {})).id,
   );
   assert.ok(!JSON.stringify(result).includes("package-private-key"));
+  const downloadPreview = await done(
+    (
+      await api("/preview", {
+        operation: "archive:download",
+        options: { name: "2026-10-01 网页轨迹.kml" },
+      })
+    ).id,
+  );
+  const download = await done(
+    (await api("/tasks/" + downloadPreview.id + "/apply", {})).id,
+  );
   const response = await fetch(
-    address + "/api/work/tasks/" + result.id + "/download?index=0",
+    address + "/api/work/tasks/" + download.id + "/download?index=0",
     { headers: { "x-tracktool-token": token } },
   );
   assert.equal(response.status, 200);
-  assert.ok((await response.arrayBuffer()).byteLength > kml.byteLength);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), kml);
   await stop();
   await start();
   assert.equal((await api("/tasks/" + result.id)).status, "succeeded");
-  assert.equal((await api("/uploads")).uploads.length, 1);
-  await api("/uploads/" + uploaded.id + "/cleanup", {});
-  assert.equal((await api("/uploads")).uploads.length, 0);
+  await assert.rejects(readFile(uploaded.files[0]), { code: "ENOENT" });
   const version = JSON.parse(
     await readFile(
       path.join(consumer, "node_modules/tracktool/package.json"),

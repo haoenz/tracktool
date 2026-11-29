@@ -51,17 +51,9 @@ it("archive API preserves original bytes, snapshot SHA and clean cancellation/cl
     await rm(dir, { recursive: true, force: true });
   }
 });
-it("data CLI emits JSON without terminal control codes and Chromium setup supports dry-run", async () => {
+it("Chromium setup supports dry-run", async () => {
   const exec = promisify(execFile),
     cli = path.resolve("dist/node/cli/main.js");
-  const { stdout } = await exec(process.execPath, [
-    cli,
-    "data",
-    "track",
-    "tests/ts/fixtures/xml/complex.kml",
-  ]);
-  expect(JSON.parse(stdout).schema).toBe(1);
-  expect(stdout).not.toContain("\u001b");
   const install = await exec(process.execPath, [
     cli,
     "setup",

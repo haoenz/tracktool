@@ -4,8 +4,8 @@ import { FileConfigStore } from "../infrastructure/config-store.js";
 import { getPublicConfig } from "../services/config.js";
 import { createContext } from "../services/context.js";
 import { BUSINESS_COMMANDS } from "./business-commands.js";
-import { CompletionTags, ZshCompletion } from "./completion.js";
-import { DATA_COMMANDS } from "./data-commands.js";
+import { ZshCompletion } from "./completion.js";
+import { SetupChromium } from "./setup-chromium.js";
 import { UTILITY_COMMANDS } from "./utility-commands.js";
 import { TRACK_COMMANDS } from "./track-commands.js";
 
@@ -48,7 +48,6 @@ export const COMMANDS: Record<string, Command.Class> = {
   ...BUSINESS_COMMANDS,
   ...TRACK_COMMANDS,
   ...UTILITY_COMMANDS,
-  ...DATA_COMMANDS,
+  "setup:chromium": SetupChromium,
   completion: ZshCompletion,
-  "completion:tags": CompletionTags,
 };

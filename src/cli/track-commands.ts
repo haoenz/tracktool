@@ -132,9 +132,15 @@ class TrackPreview extends BusinessCommand {
     await this.using(flags, async (ctx) => {
       if (statSync(args.request).size > 2 * 1024 * 1024)
         throw new AppError("USER_INPUT", "请求文件超过 2 MiB");
-      const request = EditRequestSchema.parse(
-          JSON.parse(readFileSync(args.request, "utf8")),
-        ),
+      const parsed = EditRequestSchema.safeParse(
+        JSON.parse(readFileSync(args.request, "utf8")),
+      );
+      if (!parsed.success)
+        throw new AppError(
+          "USER_INPUT",
+          parsed.error.issues.map((i) => i.message).join("；"),
+        );
+      const request = parsed.data,
         id = randomUUID();
       const store = new EditPreviews(
         flags["dry-run"] ? ":memory:" : stateFile(flags["state-dir"]),
@@ -178,6 +184,8 @@ class TrackApply extends BusinessCommand {
       try {
         if (flags["dry-run"]) {
           const p = store.get(file, args.preview);
+          if (p.operation.kind === "compose")
+            throw new AppError("USER_INPUT", "不支持组合已有片段");
           if (p.preview_sha256 !== flags.sha)
             throw new AppError("USER_INPUT", "预览哈希不匹配");
           this.log(JSON.stringify({ would_apply: p }));

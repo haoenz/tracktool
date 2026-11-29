@@ -13,7 +13,6 @@ export const DEFAULTS: ConfigData = {
   map_cache_mib: 1024,
   archive_path: "",
   auto_fill_locations: true,
-  kml_backup_dir_name: "Backup",
   google_api_key: "",
   "track_tag.Default": [
     "默认",
@@ -134,7 +133,6 @@ export function publicConfig(data: ConfigData, envKey?: string): PublicConfig {
   return PublicConfigSchema.parse({
     log_level: level.success ? level.data : "INFO",
     archive_path: String(data.archive_path || ""),
-    kml_backup_dir_name: String(data.kml_backup_dir_name || "Backup"),
     google_api_key_configured: Boolean(resolveApiKey(data, envKey)),
     "track_tag.Default": (data["track_tag.Default"] as unknown[]).map((v) =>
       String(v).trim(),
