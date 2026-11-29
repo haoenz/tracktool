@@ -1,10 +1,11 @@
 import { mkdir, readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { MapStyleSchema, type MapStyle } from "../shared/map-state.js";
+import { TRACK_STYLES } from "../shared/track-style.js";
 import { AppError } from "../domain/errors.js";
 import { replace } from "./durable-files.js";
 
-const schema = 1;
+const schema = 2;
 type StoredDisplay = { schema: number; style: unknown };
 
 /** Persists browse-map appearance preferences independently of archive/project data. */
@@ -34,9 +35,15 @@ export class DisplayStore {
     }
     if (!value || typeof value !== "object" || Array.isArray(value))
       return undefined;
-    if ((value as StoredDisplay).schema !== schema) return undefined;
-    const parsed = MapStyleSchema.safeParse((value as StoredDisplay).style);
-    return parsed.success ? parsed.data : undefined;
+    const stored = value as StoredDisplay;
+    if (stored.schema !== 1 && stored.schema !== schema) return undefined;
+    const parsed = MapStyleSchema.safeParse(stored.style);
+    if (!parsed.success) return undefined;
+    // V1 saved the full palette even when the user only changed the basemap.
+    const train = parsed.data.tracks.categories.Train;
+    if (stored.schema === 1 && train.color.toLowerCase() === "#383041")
+      train.color = TRACK_STYLES.Train.color;
+    return parsed.data;
   }
 
   save(style: MapStyle): Promise<void> {

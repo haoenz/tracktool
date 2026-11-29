@@ -29,9 +29,27 @@ test("display style round-trips and serializes queued writes", async () => {
   await Promise.all([display.save(first), display.save(second)]);
   expect(await display.load()).toEqual(second);
   expect(JSON.parse(await readFile(display.path, "utf8"))).toMatchObject({
-    schema: 1,
+    schema: 2,
     style: second,
   });
+});
+
+test("legacy display settings adopt the new train color and preserve other choices", async () => {
+  const display = await store();
+  const style = defaultMapState().style;
+  style.tracks.width = 5;
+  style.tracks.categories.Train = { color: "#383041", opacity: 0.65 };
+  await writeFile(display.path, JSON.stringify({ schema: 1, style }));
+  const expected = structuredClone(style);
+  expected.tracks.categories.Train.color = "#8564ff";
+  expect(await display.load()).toEqual(expected);
+
+  await display.save(style);
+  expect(await display.load()).toEqual(style);
+
+  style.tracks.categories.Train.color = "#123456";
+  await writeFile(display.path, JSON.stringify({ schema: 1, style }));
+  expect(await display.load()).toEqual(style);
 });
 
 test("corrupt, unknown-schema and invalid style files fall back to defaults", async () => {
