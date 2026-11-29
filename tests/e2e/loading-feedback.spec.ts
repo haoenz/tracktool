@@ -157,6 +157,7 @@ test("PNG export reports real phases without invented percentages and fails in i
 }) => {
   await ready(page);
   await tool(page, "出图");
+  await page.getByRole("button", { name: "调整取景范围" }).click();
   let phase = "resources";
   await page.route("**/api/print", (route) =>
     route.fulfill({ json: { job: "loading-test", warnings: [] } }),
@@ -170,7 +171,7 @@ test("PNG export reports real phases without invented percentages and fails in i
       },
     }),
   );
-  await page.getByRole("button", { name: "导出 PNG", exact: true }).click();
+  await page.getByRole("button", { name: "生成预览图", exact: true }).click();
   const status = page.locator(".map-status");
   await expect(status).toContainText("正在加载出图资源");
   phase = "rendering";
@@ -180,7 +181,7 @@ test("PNG export reports real phases without invented percentages and fails in i
   const panel = page.getByRole("region", { name: "出图设置" });
   await expect(panel.getByRole("alert")).toContainText("测试图片生成失败");
   await expect(
-    panel.getByRole("button", { name: "导出 PNG", exact: true }),
+    panel.getByRole("button", { name: "生成预览图", exact: true }),
   ).toBeEnabled();
   await expect(status).toHaveCount(0);
 });

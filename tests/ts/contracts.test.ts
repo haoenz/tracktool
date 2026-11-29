@@ -32,7 +32,9 @@ describe("shared contracts", () => {
     expect(MapStateSchema.parse(state).camera).toEqual(state.camera);
   });
   it.each([
-    { ...document, version: 2 },
+    { ...document, version: 1 },
+    { ...document, template: "unknown" },
+    { ...document, templateVersion: 2 },
     { ...document, title: "a\nb" },
     { ...document, title: "字".repeat(61) },
     { ...document, output: { width: 1920, height: 1000 } },

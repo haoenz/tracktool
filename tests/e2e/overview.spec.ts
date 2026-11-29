@@ -1055,7 +1055,7 @@ for (const width of [1280, 390]) {
   });
 }
 
-test("choosing PNG enters print mode without loading a separate selection", async ({
+test("choosing PNG uses library visibility independently of the batch selection", async ({
   page,
 }) => {
   await loaded(page);
@@ -1076,6 +1076,10 @@ test("choosing PNG enters print mode without loading a separate selection", asyn
   await expect(
     page.getByRole("combobox", { name: "导出类型", exact: true }),
   ).toBeHidden();
+  await page.getByRole("button", { name: "调整取景范围", exact: true }).click();
+  await expect(
+    page.getByText(/可见轨迹 (?:[2-9]|\d{2,}) 条 · 自动取景/),
+  ).toBeVisible();
 });
 
 test("category filters support multiple choices and clearing", async ({

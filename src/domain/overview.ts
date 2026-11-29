@@ -141,6 +141,11 @@ export class OverviewExtent {
   private intervals: [number, number][] = [];
   private south = Infinity;
   private north = -Infinity;
+  include(other: OverviewExtent) {
+    this.south = Math.min(this.south, other.south);
+    this.north = Math.max(this.north, other.north);
+    for (const interval of other.intervals) this.intervals.push(interval);
+  }
   add(features: DisplayFeature[]) {
     for (const f of features) {
       const coords =

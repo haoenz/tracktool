@@ -1,11 +1,12 @@
 import { AnalysisLayer } from "./analysis-layer.js";
 import type { AnalysisOverlay } from "./track-insights.js";
-import type { PaddingOptions } from "maplibre-gl";
+import { LngLat, type PaddingOptions } from "maplibre-gl";
 import {
   forwardRef,
   memo,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
 } from "react";
@@ -26,6 +27,11 @@ export interface Viewport {
   fit(tracks?: SelectedTrack[]): void;
   stage(state: MapState, overview?: OverviewStatus): Promise<boolean>;
   fitOverview(bounds: [number, number, number, number]): void;
+  printCameraForBounds(
+    bounds: [number, number, number, number],
+  ): MapState["camera"] | undefined;
+  visibleSize(): { width: number; height: number } | undefined;
+  captureCamera(): MapState["camera"] | undefined;
   retryOverview(): void;
   setAnalysisSample(sample?: AnalysisSample): void;
   cancel(): void;
@@ -37,7 +43,6 @@ type Props = {
   tracks: SelectedTrack[];
   print?: boolean;
   cameraLocked?: boolean;
-  guides?: boolean;
   geolocation?: boolean;
   overview?: OverviewStatus;
   overviewSelected?: string;
@@ -47,7 +52,8 @@ type Props = {
   onOverviewLoading?: (loading: boolean) => void;
   onOverviewVersion?: (version: string) => void;
   onOverviewError?: (message: string) => void;
-  onCamera: (camera: MapState["camera"]) => void;
+  onCamera: (camera: MapState["camera"], moved: boolean) => void;
+  onPrintMoveStart?: () => void;
   onError: (message: string) => void;
   onInitialized?: () => void;
   onPointPick?: (position: [number, number]) => void;
@@ -178,67 +184,57 @@ export const MapViewport = memo(
         locationControl.current.style.bottom = `${Math.max(32, bounds.bottom - panelTop + 8)}px`;
         locationControl.current.hidden = panelTop - bounds.top < 120;
       }
+      const print = latest.current.print;
       const rect =
-        latest.current.print && panel?.offsetParent !== null
+        print && panel?.offsetParent !== null
           ? panel?.getBoundingClientRect()
           : undefined;
-      // Reserve the same space in browse mode, so entering print or changing
-      // aspect ratio never scales the underlying map. All ratios fit a square.
       const left = mobile ? 0 : Math.min(width - 40, 396);
-      const top = mobile ? 80 : 0;
+      const top = mobile ? 64 : 0;
       const bottom = mobile ? height * 0.48 + 24 : 0;
-      const scale = Math.max(
-        0.05,
-        Math.min(
-          (width - left - 40) / 960,
-          (height - top - bottom - 40) / 960,
-          1,
-        ),
-      );
-      const shiftX =
-        latest.current.print && !mobile
-          ? ((rect?.right ?? left) - bounds.left) / 2
-          : 0;
+      const frameLeft = !mobile && rect ? rect.right - bounds.left : left;
+      const frameBottom =
+        mobile && rect ? rect.top - bounds.top : height - bottom;
+      const frameVisible = !print || frameBottom - top >= 72;
+      const shiftX = print && !mobile ? frameLeft / 2 : 0;
       const shiftY =
-        latest.current.print && mobile
-          ? (top + (rect ? rect.top - bounds.top : height - bottom) - height) /
-            2
-          : 0;
-      // Browsing sizes are screen pixels; print previews retain document pixels.
-      const displayScale = latest.current.print
-        ? 1
-        : (mobile ? 1.2 : 1) / scale;
+        print && mobile && frameVisible ? (top + frameBottom - height) / 2 : 0;
+      holder.current.dataset.frameHidden = String(!frameVisible);
       for (const map of [current.current, candidate.current]) {
         if (!map) continue;
         const { frame } = map.state;
-        // Layout zoom keeps the oversized map in the browser's layout bounds.
-        // A transformed export frame can clip its overflowing canvas on mobile.
+        const scale = Math.max(
+          0.05,
+          Math.min(
+            (width - (print ? frameLeft : left) - 40) /
+              (print ? frame.width : 960),
+            (print && frameVisible
+              ? frameBottom - top - 28
+              : height - (mobile ? 80 : 0) - bottom - 40) /
+              (print ? frame.height : 960),
+            1,
+          ),
+        );
+        const displayScale = (mobile ? 1.2 : 1) / scale;
+        // Layout zoom prevents Chromium from clipping the surrounding canvas on mobile.
         map.frame.style.zoom = mobile ? String(scale) : "";
         map.frame.style.transform = mobile ? "" : `scale(${scale})`;
-        map.setDisplayScale(displayScale, latest.current.print ? 1 : scale);
+        map.setDisplayScale(displayScale, scale);
         layers.current.get(map)?.setScale(scale, displayScale);
         analysisLayers.current.get(map)?.setScale(scale);
         if (map === current.current) {
           holder.current.style.width = `${frame.width * scale}px`;
           holder.current.style.height = `${frame.height * scale}px`;
-        }
-        if (map === current.current) {
-          // The export keeps the credit inside the frame; the composition
-          // preview shows the same strip so the frame matches the output.
-          const parent = latest.current.print ? map.frame : credit.current;
-          if (parent && map.credit.parentElement !== parent)
-            parent.append(map.credit);
-        }
-        map.setPrintPreview(!!latest.current.print);
-        map.setExportPreview(false);
-        // The map stays full screen, so the surroundings grow to cover the
-        // shift and the camera keeps pointing at the frame center.
-        if (map === current.current && holder.current)
           holder.current.style.transform = `translate(${shiftX}px, ${shiftY}px)`;
+          if (credit.current && map.credit.parentElement !== credit.current)
+            credit.current.append(map.credit);
+        }
+        map.setExportPreview(false);
         map.setSurround(
-          (width + left + 2) / scale,
-          (height + (mobile ? bottom : 0) + 2) / scale,
+          (width + Math.max(left, Math.abs(shiftX) * 2) + 2) / scale,
+          (height + Math.max(bottom, Math.abs(shiftY) * 2) + 2) / scale,
           scale,
+          !!print,
         );
         const locked = !!latest.current.cameraLocked;
         for (const handler of [
@@ -276,10 +272,10 @@ export const MapViewport = memo(
         frame,
         structuredClone(state),
         latest.current.config,
-        (camera) => {
+        (camera, moved) => {
           if (current.current === map) {
             candidate.current?.setCamera(camera);
-            latest.current.onCamera(camera);
+            latest.current.onCamera(camera, moved);
           }
         },
         (message) => {
@@ -295,6 +291,14 @@ export const MapViewport = memo(
         },
       );
       map.map.on("style.load", () => highlight(map));
+      map.map.on("movestart", (event) => {
+        if (
+          event.originalEvent &&
+          current.current === map &&
+          latest.current.print
+        )
+          latest.current.onPrintMoveStart?.();
+      });
       map.map.on("render", () => {
         if (current.current === map) updateLocation();
       });
@@ -386,7 +390,7 @@ export const MapViewport = memo(
         delete window.renderer;
       };
     }, [props.config]); // Stable bootstrap resources own the renderer lifetime.
-    useEffect(() => {
+    useLayoutEffect(() => {
       current.current?.apply(structuredClone(props.state));
       current.current?.setCamera(props.state.camera);
       if (candidate.current) {
@@ -424,12 +428,6 @@ export const MapViewport = memo(
     const fitPadding = (
       map: MapCanvas,
     ): Required<PaddingOptions> | undefined => {
-      if (latest.current.print)
-        return compositionPadding(
-          map.surround,
-          !!map.state.title,
-          map.credit.offsetHeight,
-        );
       const bounds = stage.current?.getBoundingClientRect();
       const canvas = map.mapElement.getBoundingClientRect();
       const scale = canvas.width / map.mapElement.clientWidth;
@@ -472,6 +470,51 @@ export const MapViewport = memo(
         if (!overlay) return;
         for (const layer of analysisLayers.current.values())
           layer.update({ ...overlay, sample });
+      },
+      printCameraForBounds: ([west, south, east, north]) => {
+        const map = current.current;
+        if (!map) return;
+        const camera = map.map.cameraForBounds(
+          [
+            [west, south],
+            [east, north],
+          ],
+          {
+            padding: compositionPadding(
+              map.surround,
+              !!latest.current.state.title,
+              30,
+            ),
+            maxZoom: 15,
+          },
+        );
+        if (!camera?.center || camera.zoom === undefined) return;
+        const projected = LngLat.convert(camera.center);
+        const center = displayCoordinate(
+          [projected.lng, projected.lat],
+          map.crs,
+          true,
+        );
+        return {
+          center: [
+            ((((center[0] + 180) % 360) + 360) % 360) - 180,
+            Math.max(-85, Math.min(85, center[1])),
+          ],
+          zoom: Math.max(0, camera.zoom),
+        };
+      },
+      visibleSize: () => {
+        const map = current.current;
+        const bounds = stage.current?.getBoundingClientRect();
+        const canvas = map?.mapElement.getBoundingClientRect();
+        const scale =
+          canvas && map ? canvas.width / map.mapElement.clientWidth : 0;
+        if (!bounds || !scale) return;
+        return { width: bounds.width / scale, height: bounds.height / scale };
+      },
+      captureCamera: () => {
+        current.current?.map.stop();
+        return current.current?.state.camera;
       },
       fitOverview: ([west, south, east, north]) => {
         const map = current.current;
@@ -539,11 +582,7 @@ export const MapViewport = memo(
         data-locked={props.cameraLocked || undefined}
         aria-label="地图预览"
       >
-        <div
-          className="frame-holder"
-          data-guides={props.guides || undefined}
-          ref={holder}
-        />
+        <div className="frame-holder" ref={holder} />
         <div className="viewport-credit" ref={credit} />
         {props.geolocation && !props.print && (
           <div

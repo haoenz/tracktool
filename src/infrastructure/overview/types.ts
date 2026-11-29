@@ -58,4 +58,11 @@ export type OverviewCommand =
       indexTiles: number;
     }
   | { op: "detail"; root: string; version: string; id: string }
+  | {
+      op: "bounds";
+      root: string;
+      version: string;
+      ids: string[];
+      hiddenTunnels: string[];
+    }
   | { op: "reset" };

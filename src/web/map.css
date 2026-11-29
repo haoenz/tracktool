@@ -1147,35 +1147,8 @@ button.settings-layer-toggle:focus-visible {
   box-shadow: 0 0 0 100vmax color-mix(in srgb, #0f172a 18%, transparent);
   pointer-events: none;
 }
-.map-stage.print .frame-holder[data-guides="true"]::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: 4;
-  background:
-    linear-gradient(
-      to right,
-      transparent calc(33.333% - 0.5px),
-      #2563eb99 calc(33.333% - 0.5px),
-      #2563eb99 calc(33.333% + 0.5px),
-      transparent calc(33.333% + 0.5px),
-      transparent calc(66.667% - 0.5px),
-      #2563eb99 calc(66.667% - 0.5px),
-      #2563eb99 calc(66.667% + 0.5px),
-      transparent calc(66.667% + 0.5px)
-    ),
-    linear-gradient(
-      to bottom,
-      transparent calc(33.333% - 0.5px),
-      #2563eb99 calc(33.333% - 0.5px),
-      #2563eb99 calc(33.333% + 0.5px),
-      transparent calc(33.333% + 0.5px),
-      transparent calc(66.667% - 0.5px),
-      #2563eb99 calc(66.667% - 0.5px),
-      #2563eb99 calc(66.667% + 0.5px),
-      transparent calc(66.667% + 0.5px)
-    );
-  pointer-events: none;
+.map-stage.print .frame-holder[data-frame-hidden="true"]::before {
+  display: none;
 }
 .map-stage.print[data-locked="true"] .maplibregl-canvas-container {
   cursor: default;

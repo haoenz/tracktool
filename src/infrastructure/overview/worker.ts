@@ -8,6 +8,7 @@ import { AppError, errorInfo } from "../../domain/errors.js";
 import type { TrackGeoJSON } from "../../shared/map.js";
 import {
   OVERVIEW_TILING,
+  OverviewExtent,
   splitOverviewLine,
   type DisplayFeature,
 } from "../../domain/overview.js";
@@ -18,9 +19,41 @@ import { LIMITS, type OverviewCommand, type Manifest } from "./types.js";
 let active:
   | { key: string; index: ReturnType<typeof geojsonvt>; manifest: Manifest }
   | undefined;
+let extents:
+  | {
+      key: string;
+      tracks: Map<string, { visible: OverviewExtent; tunnels: OverviewExtent }>;
+    }
+  | undefined;
+
+async function* readFeatures(root: string, manifest: Manifest) {
+  const hash = createHash("sha256");
+  const stream = createReadStream(
+    path.join(generation(root, manifest.version), "geometry.ndjson"),
+  );
+  let bytes = 0;
+  stream.on("data", (chunk) => {
+    hash.update(chunk);
+    bytes += chunk.length;
+    if (bytes > LIMITS.buildBytes)
+      stream.destroy(new AppError("TOOL", "概览几何超过读取上限"));
+  });
+  for await (const line of createInterface({
+    input: stream,
+    crlfDelay: Infinity,
+  }))
+    yield JSON.parse(line) as DisplayFeature[];
+  if (
+    bytes !== manifest.geometryBytes ||
+    hash.digest("hex") !== manifest.geometryHash
+  )
+    throw new AppError("TOOL", "概览几何缓存损坏，请重建");
+}
+
 async function run(command: OverviewCommand) {
   if (command.op === "reset") {
     active = undefined;
+    extents = undefined;
     return { ok: true };
   }
   if (command.op === "build")
@@ -32,6 +65,37 @@ async function run(command: OverviewCommand) {
     active?.key === key
       ? active.manifest
       : await readManifest(command.root, command.version);
+  if (command.op === "bounds") {
+    if (extents?.key !== key) {
+      const tracks = new Map<
+        string,
+        { visible: OverviewExtent; tunnels: OverviewExtent }
+      >();
+      for await (const row of readFeatures(command.root, manifest)) {
+        const id = row[0]?.properties.trackId;
+        if (!id) continue;
+        const visible = new OverviewExtent();
+        const tunnels = new OverviewExtent();
+        visible.add(row.filter((f) => f.properties.gapReason !== "tunnel"));
+        tunnels.add(row.filter((f) => f.properties.gapReason === "tunnel"));
+        tracks.set(id, { visible, tunnels });
+      }
+      extents = { key, tracks };
+    }
+    const hidden = new Set(command.hiddenTunnels);
+    const selected = new OverviewExtent();
+    for (const id of command.ids) {
+      const track = extents.tracks.get(id);
+      if (!track)
+        throw new AppError(
+          "USER_INPUT",
+          "部分可见轨迹已更新，请刷新轨迹库后重试",
+        );
+      selected.include(track.visible);
+      if (!hidden.has(id)) selected.include(track.tunnels);
+    }
+    return selected.bounds();
+  }
   if (command.op === "detail") {
     const entry = manifest.entries.find((e) => e.id === command.id);
     if (!entry) throw new AppError("USER_INPUT", "概览中没有该轨迹");
@@ -72,29 +136,9 @@ async function run(command: OverviewCommand) {
   }
   if (active?.key !== key) {
     active = undefined;
-    const hash = createHash("sha256"),
-      features: DisplayFeature[] = [];
-    const stream = createReadStream(
-      path.join(generation(command.root, command.version), "geometry.ndjson"),
-    );
-    let bytes = 0;
-    stream.on("data", (chunk) => {
-      hash.update(chunk);
-      bytes += chunk.length;
-      if (bytes > LIMITS.buildBytes)
-        stream.destroy(new AppError("TOOL", "概览几何超过读取上限"));
-    });
-    for await (const line of createInterface({
-      input: stream,
-      crlfDelay: Infinity,
-    }))
-      for (const feature of JSON.parse(line) as DisplayFeature[])
-        features.push(feature);
-    if (
-      bytes !== manifest.geometryBytes ||
-      hash.digest("hex") !== manifest.geometryHash
-    )
-      throw new AppError("TOOL", "概览几何缓存损坏，请重建");
+    const features: DisplayFeature[] = [];
+    for await (const row of readFeatures(command.root, manifest))
+      for (const feature of row) features.push(feature);
     active = {
       key,
       manifest,

@@ -1,4 +1,5 @@
 import { chromium, type Browser } from "playwright";
+import sharp from "sharp";
 import { randomBytes } from "node:crypto";
 import { AppError } from "../../domain/errors.js";
 import type { OverviewStatus } from "../../shared/overview.js";
@@ -157,15 +158,24 @@ export class Exports {
           "USER_INPUT",
           `导出资源失败：${failures.join("；")}`,
         );
+      const width = png.readUInt32BE(16);
+      const height = png.readUInt32BE(20);
       if (
-        png.readUInt32BE(16) !== output.width ||
-        png.readUInt32BE(20) !== output.height
+        Math.abs(width - output.width) > 1 ||
+        Math.abs(height - output.height) > 1
       )
         throw new AppError(
           "USER_INPUT",
-          "浏览器输出尺寸不符合项目尺寸，请改用 960 的整数倍长边后重试",
+          "浏览器输出尺寸与设定不符，请重新生成",
         );
-      job.png = png;
+      // Chromium may round a fractional device scale differently from the UI.
+      job.png =
+        width === output.width && height === output.height
+          ? png
+          : await sharp(png)
+              .resize(output.width, output.height, { fit: "fill" })
+              .png()
+              .toBuffer();
       job.report = {
         chromium: this.browser.version(),
         width: output.width,

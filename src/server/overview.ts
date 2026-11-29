@@ -167,6 +167,26 @@ export function overviewRoutes(
         .map((row) => row.entry),
     };
   });
+  app.post(
+    "/api/overview/selection-bounds",
+    { bodyLimit: 16 * 1024 * 1024 },
+    async (request) => {
+      const ids = z.array(z.string().min(1).max(200)).max(50_000);
+      const body = z
+        .object({
+          version: OverviewVersion,
+          ids,
+          hiddenTunnels: ids,
+        })
+        .strict()
+        .parse(request.body);
+      return (await required()).selectionBounds(
+        body.version,
+        body.ids,
+        body.hiddenTunnels,
+      );
+    },
+  );
   app.get("/api/overview/entries/:id/geometry", async (request, reply) => {
     const { id } = z
       .object({ id: z.string().min(1).max(200) })

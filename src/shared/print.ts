@@ -4,8 +4,34 @@ import {
   MapStateSchema,
   MapStyleSchema,
   MapTitleSchema,
+  frames,
   type MapState,
 } from "./map-state.js";
+import { OverviewVersion } from "./overview.js";
+
+export const overviewPrintTemplate = {
+  id: "overview",
+  name: "轨迹概览",
+  version: 1,
+  ratio: "4:3",
+  outputWidth: 1920,
+  appearance: "light",
+} as const;
+
+export function printOutput(ratio: MapState["frame"]["ratio"], width: number) {
+  const [frameWidth, frameHeight] = frames[ratio];
+  const min = Math.max(256, Math.ceil((256 * frameWidth) / frameHeight));
+  const max = Math.min(4096, Math.floor((4096 * frameWidth) / frameHeight));
+  const outputWidth = Math.max(min, Math.min(max, width));
+  return {
+    min,
+    max,
+    size: {
+      width: outputWidth,
+      height: Math.round((outputWidth * frameHeight) / frameWidth),
+    },
+  };
+}
 
 export const PrintTrackSchema = z
   .object({
@@ -17,7 +43,10 @@ export type PrintTrack = z.infer<typeof PrintTrackSchema>;
 
 export const PrintDocumentSchema = MapStateSchema.safeExtend({
   format: z.literal("tracktool-print"),
-  version: z.literal(1),
+  version: z.literal(2),
+  template: z.literal(overviewPrintTemplate.id),
+  templateVersion: z.literal(overviewPrintTemplate.version),
+  overviewVersion: OverviewVersion.optional(),
   archive: z.string().max(4096),
   title: MapTitleSchema,
   tracks: z.array(PrintTrackSchema),
@@ -34,10 +63,14 @@ export function printDocument(
   state: MapState,
   archive: string,
   tracks: PrintTrack[],
+  overviewVersion?: string,
 ): PrintDocument {
   return {
     format: "tracktool-print",
-    version: 1,
+    version: 2,
+    template: overviewPrintTemplate.id,
+    templateVersion: overviewPrintTemplate.version,
+    overviewVersion,
     archive,
     title: state.title,
     camera: { center: state.camera.center, zoom: state.camera.zoom },
@@ -77,7 +110,7 @@ export interface MapExport {
   report?: Record<string, unknown>;
 }
 
-/** Documents always resolve by entry in the active archive, including drafts. */
+/** Resolve the captured track references in the active archive. */
 export function resolvePrintTracks(document: PrintDocument, catalog: Catalog) {
   const byEntry = new Map(catalog.entries.map((entry) => [entry.entry, entry]));
   const tracks: Catalog["entries"] = [];
