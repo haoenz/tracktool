@@ -594,7 +594,7 @@ test("GCJ02 basemap switches the canvas and overview together", async ({
   ).toHaveText("未知");
 });
 
-test("default category colors and alpha match original KML while selection uses the current style", async ({
+test("overview uses default category colors and opacity while selection uses the current style", async ({
   page,
 }, info) => {
   await loaded(page);
@@ -624,7 +624,7 @@ test("default category colors and alpha match original KML while selection uses 
       "Default",
       "#ff5722",
       "Train",
-      "#383041",
+      "#8564ff",
       "Flight",
       "#00adb5",
       "#69796f",
