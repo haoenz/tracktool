@@ -10,7 +10,6 @@ import {
   Check,
   CircleAlert,
   Download,
-  FileArchive,
   FileCode,
   LoaderCircle,
 } from "lucide-react";
@@ -36,38 +35,27 @@ export function ExportOptions({
   children?: ReactNode;
 }) {
   const encoding = exportEncoding(options);
-  const Icon = zip ? FileArchive : FileCode;
   return (
     <div className="export-options">
-      <div className="export-format-note">
-        <Icon size={20} aria-hidden="true" />
-        <div>
-          <h3>{zip ? "展示 KML 打包" : "聚合导出"}</h3>
-          <p>
-            {zip
-              ? "将轨迹分别保存为展示 KML，打包为一个文件。"
-              : "将轨迹汇总为集合 KML，生成桌面和手机版本。"}
-          </p>
-          <p>使用轨迹当前的展示设置，不包含历史版本。</p>
-        </div>
-      </div>
-      {zip && (
-        <fieldset disabled={busy} className="grid min-w-0 gap-3">
+      {zip ? (
+        <fieldset disabled={busy} className="mt-3 grid min-w-0 gap-3">
           <legend className="sr-only">压缩包选项</legend>
-          <label className="grid gap-1 text-sm">
-            格式
+          <div className="export-field">
+            <label htmlFor="export-format">格式</label>
             <Select
+              id="export-format"
               aria-label="压缩包格式"
               value={encoding.format}
               options={EXPORT_FORMAT_OPTIONS}
               onChange={(format) => onOptionsChange({ ...options, format })}
             />
-          </label>
-          <div className="grid gap-1 text-sm">
+          </div>
+          <div className="export-field">
             <span>压缩程度</span>
             <RadioGroup
               aria-label="压缩程度"
               variant="segmented"
+              className="flex-nowrap"
               value={encoding.compression}
               options={COMPRESSION_OPTIONS}
               onValueChange={(compression) =>
@@ -78,22 +66,25 @@ export function ExportOptions({
               }
             />
           </div>
-          <p className="export-hint" aria-live="polite">
-            {encoding.compression === "store"
-              ? encoding.format === "tar-xz"
-                ? "不压缩，输出 TAR 文件。"
-                : "不压缩文件内容，仅打包为 ZIP。"
-              : encoding.compression === "extreme"
-                ? "使用最高预设档位，耗时和内存占用较高。"
-                : "兼顾压缩速度和文件大小。"}
-          </p>
-          {encoding.codec === "zstd" && (
-            <p className="export-hint">需要支持 Zstd ZIP 的解压工具。</p>
+          {encoding.compression !== "extreme" && (
+            <p className="export-hint" aria-live="polite">
+              {encoding.compression === "normal"
+                ? "兼顾压缩速度和文件大小。"
+                : encoding.format === "tar-xz"
+                  ? "不压缩，输出 TAR 文件。"
+                  : "不压缩文件内容，仅打包为 ZIP。"}
+            </p>
           )}
-          <p className="export-hint" aria-live="polite">
-            输出文件：{encoding.filename}
-          </p>
         </fieldset>
+      ) : (
+        <div className="export-format-note">
+          <FileCode size={20} aria-hidden="true" />
+          <div>
+            <h3>聚合导出</h3>
+            <p>将轨迹汇总为集合 KML，生成桌面和手机版本。</p>
+            <p>使用轨迹当前的展示设置，不包含历史版本。</p>
+          </div>
+        </div>
       )}
       {children}
       <div className="export-actions">
@@ -106,7 +97,6 @@ export function ExportOptions({
           <Download size={16} aria-hidden="true" />
           导出
         </Button>
-        <p className="export-hint">完成后自动下载，下载后清理临时文件。</p>
       </div>
     </div>
   );

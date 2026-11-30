@@ -22,22 +22,23 @@ async function hideAllTracks(page: Page) {
   await visibility.click();
   await expect(visibility).toHaveAttribute("data-visibility", "none");
 }
-async function showTrack(page: Page, entry: string) {
+async function selectForExport(page: Page, entry: string) {
   await page.getByLabel("筛选轨迹", { exact: true }).fill(entry);
-  const row = page.locator(".overview-row").filter({
-    has: page.getByRole("button", { name: `查看 ${entry}`, exact: true }),
-  });
-  await row.getByRole("button", { name: /^显示 / }).click();
-  await expect(row.getByRole("button", { name: /^隐藏 / })).toBeVisible();
+  await page
+    .getByRole("button", { name: `选择 ${entry}`, exact: true })
+    .click();
+  await page
+    .getByRole("region", { name: "所选轨迹操作" })
+    .getByRole("button", { name: "导出", exact: true })
+    .click();
 }
-async function showTrackFromPrint(page: Page, entry: string) {
-  await page.getByRole("button", { name: "调整轨迹显示", exact: true }).click();
-  await showTrack(page, entry);
-  await page.getByRole("button", { name: "返回出图", exact: true }).click();
+async function addTrackFromPrint(page: Page, entry: string) {
+  await page.getByRole("button", { name: "调整导出轨迹", exact: true }).click();
+  await selectForExport(page, entry);
 }
 
 for (const basemap of ["vector", "amap-road"]) {
-  test(`template prints the Shanghai extent using visible library tracks on ${basemap}`, async ({
+  test(`template prints the Shanghai extent using batch-selected tracks on ${basemap}`, async ({
     page,
     request,
   }, info) => {
@@ -68,19 +69,40 @@ for (const basemap of ["vector", "amap-road"]) {
       await page.getByLabel("标题", { exact: true }).fill("上海附近");
       await page.getByLabel("输出宽度（像素）").fill("1001");
       await range(page);
-      await expect(previewButton(page)).toBeDisabled();
-      await expect(page.getByText(/当前没有可出图的轨迹/)).toBeVisible();
+      await expect(previewButton(page)).toBeEnabled();
+      await expect(page.getByText("轨迹库中的全部轨迹")).toBeVisible();
       await expect(
         page.getByRole("region", { name: "出图设置" }).getByRole("checkbox"),
       ).toHaveCount(0);
       await expect(page.getByRole("dialog", { name: "成品预览" })).toHaveCount(
         0,
       );
-      await showTrackFromPrint(page, fixtures[0]!.path);
+      await addTrackFromPrint(page, fixtures[0]!.path);
       await expect(previewButton(page)).toBeEnabled({ timeout: 25_000 });
       await expect
         .poll(async () => (await camera(page)).center[0])
         .toBeCloseTo(121.475, 2);
+      await expect
+        .poll(() =>
+          page.evaluate(() => {
+            const map = window.renderer!.map;
+            const layers = map
+              .getStyle()
+              .layers.filter(
+                (layer) =>
+                  layer.id.startsWith("overview-") && layer.type === "line",
+              )
+              .map((layer) => layer.id);
+            return [
+              ...new Set(
+                map
+                  .queryRenderedFeatures({ layers })
+                  .map((feature) => feature.properties.trackId),
+              ),
+            ];
+          }),
+        )
+        .toEqual([fixtures[0]!.id]);
       await expect(page.locator(".viewport-credit")).toBeVisible();
 
       const box = (await page.locator(".frame-holder").boundingBox())!;
@@ -95,7 +117,7 @@ for (const basemap of ["vector", "amap-road"]) {
       await expect(page.getByText(/手动取景/)).toBeVisible();
       await page.waitForFunction(() => !window.renderer!.map.isMoving());
       const shanghai = await camera(page);
-      await showTrackFromPrint(page, fixtures[1]!.path);
+      await addTrackFromPrint(page, fixtures[1]!.path);
       await expect(previewButton(page)).toBeEnabled();
       expect(await camera(page)).toEqual(shanghai);
       const crs = basemap === "vector" ? "wgs84" : "gcj02";
@@ -187,11 +209,11 @@ for (const basemap of ["vector", "amap-road"]) {
       expect(Math.min(...red)).toBeLessThan(row[0]! - 7);
       await download.saveAs(info.outputPath("shanghai.png"));
       await dialog.getByRole("button", { name: "返回修改" }).click();
-      await expect(page.getByText(/可见轨迹 2 条 · 手动取景/)).toBeVisible();
+      await expect(page.getByText(/出图轨迹 2 条 · 手动取景/)).toBeVisible();
       expect(await camera(page)).toEqual(shanghai);
 
       await page
-        .getByRole("button", { name: "适应可见轨迹", exact: true })
+        .getByRole("button", { name: "适应导出轨迹", exact: true })
         .click();
       await expect
         .poll(async () => (await camera(page)).zoom)
@@ -202,7 +224,7 @@ for (const basemap of ["vector", "amap-road"]) {
       await expect
         .poll(async () => (await camera(page)).center[0])
         .toBeCloseTo(browsing.center[0], 6);
-      await page.getByRole("button", { name: "退出出图", exact: true }).click();
+      await page.getByRole("button", { name: "导出轨迹", exact: true }).click();
       await expect.poll(() => camera(page)).toEqual(browsing);
     } finally {
       for (const { id } of fixtures)
@@ -223,7 +245,8 @@ test("mobile range stays above the half sheet and keeps a dateline extent throug
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/map");
     await hideAllTracks(page);
-    await showTrack(page, fixtures[2]!.path);
+    await page.getByRole("button", { name: "批量操作", exact: true }).click();
+    await selectForExport(page, fixtures[2]!.path);
     await tool(page, "出图");
     await range(page);
     await expect(previewButton(page)).toBeEnabled({ timeout: 25_000 });
@@ -251,6 +274,7 @@ test("mobile range stays above the half sheet and keeps a dateline extent throug
       page.getByRole("button", { name: "调整取景范围" }),
     ).toBeVisible();
     await expect(page.locator(".map-stage.print")).toHaveCount(0);
+    await expect(page.getByText("已选择 1 条轨迹用于导出。")).toBeVisible();
   } finally {
     for (const { id } of fixtures)
       await request.post("/api/test/edit-cleanup", { headers, data: { id } });

@@ -285,30 +285,31 @@
   gap: 4px 12px;
   margin: 4px 0 20px;
 }
+.export-field {
+  display: grid;
+  grid-template-columns: minmax(4em, 1fr) max-content;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.875rem;
+}
+.export-field > label,
 .export-scope .settings-field-label {
   margin: 0;
 }
 .export-scope p {
   margin: 0;
   font-size: 13px;
+  text-align: end;
 }
-.export-hint,
-.export-scope .export-hint {
+.export-hint {
   margin: 6px 0 0;
   color: var(--muted-foreground);
   font-size: 12px;
   line-height: 1.6;
 }
-.export-empty {
-  margin-top: 12px;
-}
-.export-scope .export-hint {
-  grid-column: 1 / -1;
-  margin: 0;
-}
 .export-cancel-selection {
   grid-column: 1 / -1;
-  justify-self: start;
+  justify-self: end;
   padding-inline: 0;
   font-size: 12px;
 }
@@ -360,9 +361,6 @@
 }
 .export-actions > button {
   min-height: 40px;
-}
-.export-actions .export-hint {
-  text-align: center;
 }
 .export-result {
   min-width: 0;
@@ -857,7 +855,7 @@ button.settings-layer-toggle:focus-visible {
   cursor: pointer;
 }
 .map-controls {
-  width: 380px;
+  width: fit-content;
   flex-shrink: 0;
   overflow: auto;
   background: var(--background);
@@ -869,7 +867,7 @@ button.settings-layer-toggle:focus-visible {
   left: 16px;
   /* Height follows the content so short panels do not show dead space; the
      cap keeps long panels scrolling inside the viewport. */
-  max-width: calc(100% - 32px);
+  max-width: min(460px, calc(100% - 32px));
   max-height: calc(100% - 146px);
   border: 1px solid var(--border);
   border-radius: 14px;
@@ -877,9 +875,6 @@ button.settings-layer-toggle:focus-visible {
   scroll-padding-top: 64px;
   overscroll-behavior: contain;
   touch-action: pan-y;
-}
-.map-controls.wide {
-  width: 460px;
 }
 .map-controls:has(.track-editor:not([hidden])) {
   overflow-x: hidden;
@@ -1054,8 +1049,7 @@ button.settings-layer-toggle:focus-visible {
     padding-inline: 8px;
     font-size: 12px;
   }
-  .map-controls,
-  .map-controls.wide {
+  .map-controls {
     top: auto;
     bottom: max(24px, env(safe-area-inset-bottom));
     left: 8px;
@@ -1193,9 +1187,9 @@ button.settings-layer-toggle:focus-visible {
   flex-shrink: 0;
 }
 .list-visibility-toolbar > input {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
-  width: 0;
+  width: 12ch;
 }
 .list-sort-menu [role="radiogroup"] {
   flex-direction: column;

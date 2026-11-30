@@ -1,9 +1,15 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronRight, LogOut, Map, Route } from "lucide-react";
+import { ChevronRight, LogOut, Map, Route, Server } from "lucide-react";
 import { Button, Select } from "./components/controls.js";
 import { PanelHeader } from "./components/panel-header.js";
 import { TileCacheControl } from "./tile-cache-settings.js";
 import { useTheme } from "./theme.js";
+
+const sections = [
+  { id: "map", title: "地图设置", icon: Map },
+  { id: "tracks", title: "轨迹样式", icon: Route },
+  { id: "server", title: "服务端配置", icon: Server },
+] as const;
 
 export default function Settings({
   children,
@@ -18,13 +24,15 @@ export default function Settings({
   const canLogout =
     document.querySelector<HTMLMetaElement>('meta[name="tracktool-logout"]')
       ?.content === "/cdn-cgi/access/logout";
-  const [section, setSection] = useState<"map" | "tracks">();
+  const [section, setSection] = useState<(typeof sections)[number]>();
   const panel = useRef<HTMLDivElement>(null);
   const previousSection = useRef(section);
   useLayoutEffect(() => {
     if (previousSection.current === section) return;
     const target = panel.current?.querySelector<HTMLElement>(
-      section ? "h2" : `[data-settings-${previousSection.current}]`,
+      section
+        ? "h2"
+        : `[data-settings-section="${previousSection.current?.id}"]`,
     );
     previousSection.current = section;
     target?.focus({ preventScroll: true });
@@ -34,21 +42,17 @@ export default function Settings({
   return (
     <div className="settings-panel" ref={panel}>
       <PanelHeader
-        title={
-          section === "map"
-            ? "地图设置"
-            : section === "tracks"
-              ? "轨迹样式"
-              : "设置"
-        }
+        title={section?.title ?? "设置"}
         backLabel={section ? "返回设置" : undefined}
         onBack={section ? () => setSection(undefined) : undefined}
       />
       {status}
-      {section === "map" ? (
+      {section?.id === "map" ? (
         <>{children ?? <p>地图资源就绪后可调整地图设置。</p>}</>
-      ) : section === "tracks" ? (
+      ) : section?.id === "tracks" ? (
         <>{tracks ?? <p>地图资源就绪后可调整轨迹样式。</p>}</>
+      ) : section?.id === "server" ? (
+        <TileCacheControl />
       ) : (
         <>
           <div className="settings-appearance">
@@ -70,29 +74,22 @@ export default function Settings({
               ]}
             />
           </div>
-          <TileCacheControl />
-          <Button
-            data-settings-map
-            block
-            variant="ghost"
-            className="mt-4 h-12 justify-start"
-            onClick={() => setSection("map")}
-          >
-            <Map aria-hidden="true" />
-            地图设置
-            <ChevronRight className="ml-auto" aria-hidden="true" />
-          </Button>
-          <Button
-            data-settings-tracks
-            block
-            variant="ghost"
-            className="h-12 justify-start"
-            onClick={() => setSection("tracks")}
-          >
-            <Route aria-hidden="true" />
-            轨迹样式
-            <ChevronRight className="ml-auto" aria-hidden="true" />
-          </Button>
+          <div className="mt-4 grid">
+            {sections.map((item) => (
+              <Button
+                key={item.id}
+                data-settings-section={item.id}
+                block
+                variant="ghost"
+                className="h-12 justify-start"
+                onClick={() => setSection(item)}
+              >
+                <item.icon aria-hidden="true" />
+                {item.title}
+                <ChevronRight className="ml-auto" aria-hidden="true" />
+              </Button>
+            ))}
+          </div>
           {canLogout && (
             <Button
               block

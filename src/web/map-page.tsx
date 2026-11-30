@@ -18,7 +18,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { canvasCrs, reconcileOverlays } from "../drawing/layers.js";
 import type { MapState } from "../shared/map-state.js";
@@ -70,7 +70,6 @@ const ArchiveAction = lazy(() =>
 const panels: Record<Panel, string> = {
   library: "轨迹库",
   export: "导出",
-  print: "出图",
   settings: "设置",
 };
 const emptyTracks: SelectedTrack[] = [];
@@ -264,11 +263,19 @@ function Editor({ initial }: { initial: Bootstrap }) {
   };
   const [params, setParams] = useSearchParams();
   const rawPanel = params.get("panel") ?? "none";
-  const panel = Object.hasOwn(panels, rawPanel)
-    ? (rawPanel as Panel)
-    : undefined;
-  const printMode = panel === "print";
-  const adjustingPrintVisibility =
+  const panel =
+    rawPanel === "print"
+      ? "export"
+      : Object.hasOwn(panels, rawPanel)
+        ? (rawPanel as Panel)
+        : undefined;
+  const format = rawPanel === "print" ? "png" : params.get("format");
+  const exportKind =
+    format === "zip" || format === "kml" || format === "png"
+      ? format
+      : undefined;
+  const printMode = panel === "export" && exportKind === "png";
+  const adjustingPrintSelection =
     panel === "library" && params.get("return") === "print";
   useLayoutEffect(() => {
     if (!panel) setSheet("half");
@@ -300,8 +307,17 @@ function Editor({ initial }: { initial: Bootstrap }) {
       ? `Tracktool · ${panels[panel]}`
       : "Tracktool · 地图";
   }, [panel]);
-  const [exportEntries, setExportEntries] = useState<string[]>();
-  const [exportKind, setExportKind] = useState<"zip" | "kml" | "png">();
+  const { state: navigationState } = useLocation();
+  const exportSelection: Record<string, string> | undefined =
+    navigationState?.exportSelection;
+  const exportEntries = useMemo(
+    () => exportSelection && Object.values(exportSelection),
+    [exportSelection],
+  );
+  const printVisibility = useMemo<OverviewVisibility>(
+    () => ({ all: !exportSelection, exceptions: exportSelection ?? {} }),
+    [exportSelection],
+  );
   const openPanel = (next: Panel, task?: string) => {
     if (next === "library" && task === "imported") setLibraryList(true);
     if (task === "imported") {
@@ -316,9 +332,12 @@ function Editor({ initial }: { initial: Bootstrap }) {
     setParams(
       task
         ? { panel: next, task }
-        : next === "library" && adjustingPrintVisibility
+        : next === "library" && adjustingPrintSelection
           ? { panel: next, return: "print" }
           : { panel: next },
+      next === "library" && adjustingPrintSelection
+        ? { state: navigationState }
+        : undefined,
     );
   };
   const refreshCatalog = async (
@@ -396,12 +415,12 @@ function Editor({ initial }: { initial: Bootstrap }) {
   const overview = browseOverview;
   const print = usePrintSession({
     active: printMode,
-    adjustingVisibility: adjustingPrintVisibility,
+    adjustingSelection: adjustingPrintSelection,
     state,
     catalog,
     overview: overview.query.data,
     viewport,
-    browseVisibility,
+    selection: exportSelection,
   });
   const retryOverview = async () => {
     try {
@@ -454,9 +473,12 @@ function Editor({ initial }: { initial: Bootstrap }) {
     overview.candidates,
     overview.offset,
   ]);
-  const scrollKey = printMode
-    ? `print:${print.step}`
-    : `${panel}:${panel === "library" && detailOpen && overview.id ? overview.id : listScrollKey}:${panel === "library" ? (archiveAction ?? "list") : ""}:${panel === "library" && editing}`;
+  const scrollKey =
+    panel === "export"
+      ? print.inRange
+        ? "export:range"
+        : "export"
+      : `${panel}:${panel === "library" && detailOpen && overview.id ? overview.id : listScrollKey}:${panel === "library" ? (archiveAction ?? "list") : ""}:${panel === "library" && editing}`;
   useLayoutEffect(() => {
     const el = controls.current;
     if (el && (!listVisible || !overview.list.isFetching))
@@ -750,8 +772,10 @@ function Editor({ initial }: { initial: Bootstrap }) {
   }
   function returnFromExport(cancelSelection = false) {
     if (cancelSelection) clearBatch(true);
-    setExportEntries(undefined);
-    setExportKind(undefined);
+    else if (exportSelection) {
+      setBatch(exportSelection);
+      setBatchMode(true);
+    }
     setLibraryList(true);
     setDetailOpen(false);
     setArchiveAction(undefined);
@@ -927,7 +951,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
         )
       )
         return;
-      if (panel === "print") setParams({ panel: "none" });
+      if (printMode) setParams({ panel: "none" });
       else clearSelection();
     };
     window.addEventListener("keydown", keydown);
@@ -1039,8 +1063,6 @@ function Editor({ initial }: { initial: Bootstrap }) {
                   setParams({ panel: "none" });
                   return;
                 }
-                setExportKind(undefined);
-                setExportEntries(undefined);
                 setParams({ panel: "export" });
               }}
             >
@@ -1089,7 +1111,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
                   e.currentTarget.scrollTop,
                 );
             }}
-            className={`map-controls${panel === "library" && overview.id && detailOpen && !editing && !archiveAction ? " track-detail-panel" : ""}${listVisible ? " track-list-panel" : ""}${panel && panel === "settings" ? " wide" : ""}`}
+            className={`map-controls${panel === "library" && overview.id && detailOpen && !editing && !archiveAction ? " track-detail-panel" : ""}${listVisible ? " track-list-panel" : ""}`}
             hidden={!panel}
             aria-label="地图控制面板"
           >
@@ -1123,9 +1145,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
                         ? editing
                           ? (editorHeader?.backLabel ?? "返回详情")
                           : "返回列表"
-                        : panel === "print"
-                          ? "退出出图"
-                          : "返回轨迹库"
+                        : "返回轨迹库"
                   }
                   onBack={
                     panel === "library" && archiveAction
@@ -1146,9 +1166,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
                           }
                         : panel === "library" && libraryList
                           ? () => setLibraryList(false)
-                          : panel === "print"
-                            ? () => setParams({ panel: "none" })
-                            : undefined
+                          : undefined
                   }
                 />
               )}
@@ -1160,15 +1178,13 @@ function Editor({ initial }: { initial: Bootstrap }) {
                   onBack={exportEntries ? () => returnFromExport() : undefined}
                 />
                 <div className="export-scope">
-                  <span className="settings-field-label">
-                    压缩包和聚合 KML 的范围
-                  </span>
+                  <span className="settings-field-label">导出范围</span>
                   <p>
                     {exportEntries
                       ? `已选择 ${exportEntries.length} 条轨迹用于导出。`
                       : "轨迹库中的全部轨迹"}
                   </p>
-                  {exportEntries ? (
+                  {exportEntries && (
                     <Button
                       variant="link"
                       className="export-cancel-selection"
@@ -1176,45 +1192,34 @@ function Editor({ initial }: { initial: Bootstrap }) {
                     >
                       取消选择并返回列表
                     </Button>
-                  ) : (
-                    <p className="export-hint">
-                      如需导出部分轨迹，请先在轨迹列表中批量选择。
-                    </p>
                   )}
                 </div>
-                <label
-                  className="settings-field-label"
-                  htmlFor="track-export-kind"
-                >
-                  导出类型
-                </label>
-                <Select
-                  id="track-export-kind"
-                  aria-label="导出类型"
-                  placeholder="请选择导出类型"
-                  disabled={busy}
-                  value={exportKind}
-                  options={[
-                    { value: "zip", label: "压缩包" },
-                    { value: "kml", label: "聚合KML" },
-                    { value: "png", label: "PNG图像" },
-                  ]}
-                  onChange={(value) => {
-                    if (value === "png") {
-                      setExportKind(undefined);
-                      setMenuExpanded(false);
-                      setSheet("half");
-                      openPanel("print");
-                      return;
+                <div className="export-field">
+                  <label
+                    className="settings-field-label"
+                    htmlFor="track-export-kind"
+                  >
+                    导出类型
+                  </label>
+                  <Select
+                    id="track-export-kind"
+                    aria-label="导出类型"
+                    placeholder="请选择导出类型"
+                    disabled={busy}
+                    value={exportKind}
+                    options={[
+                      { value: "zip", label: "压缩包" },
+                      { value: "kml", label: "聚合KML" },
+                      { value: "png", label: "PNG图像" },
+                    ]}
+                    onChange={(format: string) =>
+                      setParams(
+                        { panel: "export", format },
+                        { replace: true, state: navigationState },
+                      )
                     }
-                    setExportKind(value as "zip" | "kml");
-                  }}
-                />
-                {!exportKind && (
-                  <p className="export-hint export-empty">
-                    PNG 根据轨迹列表的显示状态出图。
-                  </p>
-                )}
+                  />
+                </div>
                 {(exportKind === "zip" || exportKind === "kml") && (
                   <Suspense fallback={<PanelLoading />}>
                     <ArchiveAction
@@ -1227,6 +1232,30 @@ function Editor({ initial }: { initial: Bootstrap }) {
                       }
                     />
                   </Suspense>
+                )}
+                {printMode && (
+                  <PrintPanel
+                    session={print}
+                    unavailable={
+                      catalogError ||
+                      overviewError ||
+                      (!initial.initialArchive ? "后台尚未配置轨迹库" : "")
+                    }
+                    onAdjustSelection={() => {
+                      print.clearError();
+                      setDetailAction(undefined);
+                      setDetailOpen(false);
+                      setArchiveAction(undefined);
+                      setLibraryList(true);
+                      setMapScope(undefined);
+                      if (exportSelection) setBatch(exportSelection);
+                      setBatchMode(true);
+                      setParams(
+                        { panel: "library", return: "print" },
+                        { state: navigationState },
+                      );
+                    }}
+                  />
                 )}
               </section>
             )}
@@ -1243,14 +1272,18 @@ function Editor({ initial }: { initial: Bootstrap }) {
                   <PanelHeader
                     title="轨迹列表"
                     className={
-                      adjustingPrintVisibility
+                      adjustingPrintSelection
                         ? undefined
                         : "mobile-panel-header"
                     }
                     backLabel="返回出图"
                     onBack={
-                      adjustingPrintVisibility
-                        ? () => openPanel("print")
+                      adjustingPrintSelection
+                        ? () =>
+                            setParams(
+                              { panel: "export", format: "png" },
+                              { state: navigationState },
+                            )
                         : undefined
                     }
                   />
@@ -1373,9 +1406,12 @@ function Editor({ initial }: { initial: Bootstrap }) {
                     }
                     exportDisabled={busy || batchSelecting}
                     onExport={() => {
-                      setExportEntries(Object.values(batch));
-                      openPanel("export");
-                      setExportKind(undefined);
+                      setParams(
+                        adjustingPrintSelection
+                          ? { panel: "export", format: "png" }
+                          : { panel: "export" },
+                        { state: { exportSelection: batch } },
+                      );
                     }}
                   />
                 )}
@@ -1577,26 +1613,6 @@ function Editor({ initial }: { initial: Bootstrap }) {
                 </Suspense>
               )}
             </section>
-            {panel === "print" && (
-              <PrintPanel
-                session={print}
-                unavailable={
-                  catalogError ||
-                  overviewError ||
-                  (!initial.initialArchive ? "后台尚未配置轨迹库" : "")
-                }
-                onAdjustVisibility={() => {
-                  print.clearError();
-                  setDetailAction(undefined);
-                  setDetailOpen(false);
-                  setArchiveAction(undefined);
-                  setLibraryList(true);
-                  setMapScope(undefined);
-                  setBatchMode(false);
-                  setParams({ panel: "library", return: "print" });
-                }}
-              />
-            )}
           </SheetPanel>
           <MapViewport
             ref={viewport}
@@ -1606,7 +1622,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
             tracks={printMode ? emptyTracks : (editMap?.tracks ?? emptyTracks)}
             overview={overview.query.data}
             overviewSelected={printMode ? "" : overview.id}
-            overviewVisibility={browseVisibility}
+            overviewVisibility={printMode ? printVisibility : browseVisibility}
             hideOverview={!printMode && !!editMap}
             analysisOverlay={
               panel === "library" &&

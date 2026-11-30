@@ -654,7 +654,9 @@ export function ImportPanel() {
                     <div className="import-file-info">
                       <strong title={row.name}>{row.name}</strong>
                       <div className="import-file-meta">
-                        <span>{size(row.file.size)}</span>
+                        <span className="w-[9ch] shrink-0 text-right font-mono whitespace-nowrap">
+                          {size(row.file.size)}
+                        </span>
                         {(row.tag ?? row.result?.tag) && (
                           <span className="import-category">
                             {row.tag ?? row.result!.tag}
