@@ -1055,12 +1055,19 @@ for (const width of [1280, 390]) {
   });
 }
 
-test("choosing PNG uses library visibility independently of the batch selection", async ({
+test("PNG frames only the batch selection even when the selected track is hidden", async ({
   page,
 }) => {
   await loaded(page);
   const panel = page.getByRole("complementary", { name: "地图控制面板" });
   const entry = "Default/2026-10-01 中文.kml";
+  await panel
+    .locator(".overview-row")
+    .filter({
+      has: page.getByRole("button", { name: `查看 ${entry}`, exact: true }),
+    })
+    .getByRole("button", { name: /^隐藏 / })
+    .click();
   await panel.getByRole("button", { name: "批量操作", exact: true }).click();
   await panel
     .getByRole("button", { name: `选择 ${entry}`, exact: true })
@@ -1075,11 +1082,19 @@ test("choosing PNG uses library visibility independently of the batch selection"
   await expect(page.getByRole("region", { name: "出图设置" })).toBeVisible();
   await expect(
     page.getByRole("combobox", { name: "导出类型", exact: true }),
-  ).toBeHidden();
+  ).toContainText("PNG图像");
   await page.getByRole("button", { name: "调整取景范围", exact: true }).click();
+  await expect(page.getByText("出图轨迹 1 条 · 自动取景")).toBeVisible();
   await expect(
-    page.getByText(/可见轨迹 (?:[2-9]|\d{2,}) 条 · 自动取景/),
+    panel.getByRole("heading", { name: "导出轨迹", exact: true }),
   ).toBeVisible();
+  await panel.getByRole("combobox", { name: "导出类型" }).click();
+  await page.getByRole("option", { name: "压缩包", exact: true }).click();
+  await expect(panel.getByRole("region", { name: "出图设置" })).toHaveCount(0);
+  await expect(
+    panel.getByRole("combobox", { name: "压缩包格式" }),
+  ).toBeVisible();
+  await expect(panel).toContainText("已选择 1 条轨迹用于导出");
 });
 
 test("category filters support multiple choices and clearing", async ({

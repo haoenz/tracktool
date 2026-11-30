@@ -47,11 +47,6 @@ export async function tool(page: Page, name: string) {
     return;
   }
   if (name === "返回浏览") {
-    const exit = page.getByRole("button", { name: "退出出图", exact: true });
-    if (await exit.isVisible()) {
-      await exit.click();
-      return;
-    }
     const icon = page.locator(".app-icon");
     if ((await icon.getAttribute("aria-expanded")) === "true")
       await icon.click();

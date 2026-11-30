@@ -13,6 +13,7 @@ export function TileCacheControl() {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [retry, setRetry] = useState(0);
+  const loading = !settings && !message;
   useEffect(() => {
     const controller = new AbortController();
     setMessage("");
@@ -65,13 +66,16 @@ export function TileCacheControl() {
       <div className="flex gap-2">
         <Input
           id="tile-cache-capacity"
+          className="w-44 grow"
           type="number"
           min={1}
           max={16384}
           step={1}
           value={draft}
+          placeholder={loading ? "正在读取缓存设置…" : undefined}
+          aria-busy={loading}
           disabled={!settings || settings.readOnly || busy}
-          aria-describedby="tile-cache-help"
+          aria-describedby={settings?.readOnly ? "tile-cache-help" : undefined}
           onChange={(event) => {
             setDraft(event.target.value);
             setMessage("");
@@ -89,13 +93,11 @@ export function TileCacheControl() {
           保存
         </Button>
       </div>
-      <p id="tile-cache-help" className="text-sm text-muted-foreground">
-        {settings?.readOnly
-          ? "容量由服务端配置控制。"
-          : "范围 1–16384 MiB，1024 MiB = 1 GiB。调小后立即淘汰较久未使用的瓦片。"}
-        上限按瓦片数据计算，磁盘占用还包含数据库开销，不影响轨迹数据。
-      </p>
-      {!settings && !message && <p role="status">正在读取缓存设置…</p>}
+      {settings?.readOnly && (
+        <p id="tile-cache-help" className="text-sm text-muted-foreground">
+          容量由服务端配置控制。
+        </p>
+      )}
       {message && (
         <p role="status" className="text-sm">
           {message}

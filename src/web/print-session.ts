@@ -4,7 +4,7 @@ import type { RefObject } from "react";
 import type { Catalog } from "../shared/map.js";
 import { frames } from "../shared/map-state.js";
 import type { MapState } from "../shared/map-state.js";
-import type { OverviewStatus, OverviewVisibility } from "../shared/overview.js";
+import type { OverviewStatus } from "../shared/overview.js";
 import {
   overviewPrintTemplate,
   printDocument,
@@ -30,20 +30,20 @@ function resizeCamera(camera: Camera, scale: number): Camera {
 
 export function usePrintSession({
   active,
-  adjustingVisibility,
+  adjustingSelection,
   state,
   catalog,
   overview,
   viewport,
-  browseVisibility,
+  selection,
 }: {
   active: boolean;
-  adjustingVisibility: boolean;
+  adjustingSelection: boolean;
   state: MapState;
   catalog?: Catalog;
   overview?: OverviewStatus;
   viewport: RefObject<Viewport | null>;
-  browseVisibility: OverviewVisibility;
+  selection?: Record<string, string>;
 }) {
   const [step, setStep] = useState<"parameters" | "range">("parameters");
   const [ratio, setRatio] = useState<Ratio>(overviewPrintTemplate.ratio);
@@ -70,7 +70,7 @@ export function usePrintSession({
     };
   }, [result]);
   useEffect(() => () => pending.current?.abort(), []);
-  const sessionOpen = active || adjustingVisibility;
+  const sessionOpen = active || adjustingSelection;
   useLayoutEffect(() => {
     if (sessionOpen) {
       const size = viewport.current?.visibleSize();
@@ -114,18 +114,16 @@ export function usePrintSession({
       title,
     ],
   );
-  const visibleTracks = useMemo(
+  const exportTracks = useMemo(
     () =>
-      catalog?.entries.filter(
-        ({ id }) =>
-          browseVisibility.all !==
-          Object.hasOwn(browseVisibility.exceptions, id),
-      ) ?? [],
-    [catalog, browseVisibility],
+      (selection
+        ? catalog?.entries.filter(({ id }) => Object.hasOwn(selection, id))
+        : catalog?.entries) ?? [],
+    [catalog, selection],
   );
   const trackIds = useMemo(
-    () => visibleTracks.map(({ id }) => id),
-    [visibleTracks],
+    () => exportTracks.map(({ id }) => id),
+    [exportTracks],
   );
   const hiddenTunnels = useMemo(() => {
     const hidden = new Set(state.style.tracks.hiddenTunnelEntries);
@@ -216,7 +214,7 @@ export function usePrintSession({
           },
         },
         catalog.archive,
-        visibleTracks.filter(({ id }) => drawable.has(id)),
+        exportTracks.filter(({ id }) => drawable.has(id)),
         version,
       );
       const { job } = await api<{ job: string }>(
@@ -278,7 +276,7 @@ export function usePrintSession({
     step,
     inRange,
     rangeState,
-    visibleCount: catalog
+    trackCount: catalog
       ? (bounds.data?.ids.length ?? trackIds.length)
       : undefined,
     title,

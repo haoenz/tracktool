@@ -19,16 +19,16 @@ const ratios = Object.keys(frames).map((value) => ({ value, label: value }));
 export function PrintPanel({
   session,
   unavailable,
-  onAdjustVisibility,
+  onAdjustSelection,
 }: {
   session: ReturnType<typeof usePrintSession>;
   unavailable: string;
-  onAdjustVisibility: () => void;
+  onAdjustSelection: () => void;
 }) {
   const [widthValid, setWidthValid] = useState(true);
   const generateButton = useRef<HTMLButtonElement>(null);
   const titleError = mapTitleError(session.title);
-  const { visibleCount } = session;
+  const { trackCount } = session;
   const error = session.error || session.fitError || unavailable;
   const rendering = !!session.phase;
   return (
@@ -96,8 +96,8 @@ export function PrintPanel({
             拖动、缩放地图，框内范围将用于出图。
           </p>
           <div className="map-actions">
-            <Button disabled={rendering} onClick={onAdjustVisibility}>
-              调整轨迹显示
+            <Button disabled={rendering} onClick={onAdjustSelection}>
+              调整导出轨迹
             </Button>
             <Button disabled={rendering} onClick={session.useOrigin}>
               使用当前视野
@@ -106,16 +106,16 @@ export function PrintPanel({
               disabled={!session.canGenerate || rendering}
               onClick={session.autoFit}
             >
-              适应可见轨迹
+              适应导出轨迹
             </Button>
           </div>
           {!error && (
             <p className="print-panel-hint" aria-live="polite">
-              {visibleCount === undefined
+              {trackCount === undefined
                 ? "正在读取轨迹库…"
-                : visibleCount === 0
-                  ? "当前没有可出图的轨迹，可在轨迹列表中调整显示。"
-                  : `可见轨迹 ${visibleCount} 条 · ${session.auto ? "自动取景" : "手动取景"}${session.fitPending ? " · 正在读取轨迹范围…" : ""}`}
+                : trackCount === 0
+                  ? "当前导出范围内没有可出图的轨迹。"
+                  : `出图轨迹 ${trackCount} 条 · ${session.auto ? "自动取景" : "手动取景"}${session.fitPending ? " · 正在读取轨迹范围…" : ""}`}
             </p>
           )}
           <div className="map-actions">

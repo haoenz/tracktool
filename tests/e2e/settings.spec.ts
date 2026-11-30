@@ -7,6 +7,42 @@ test.beforeEach(async ({ request }) => {
 });
 
 for (const width of [1280, 390]) {
+  test(`settings panel fits the active view at ${width}px`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/map?panel=settings");
+    const panel = page.getByRole("complementary", { name: "地图控制面板" });
+    const panelWidth = () =>
+      panel.evaluate((node) => node.getBoundingClientRect().width);
+    const mapSettings = page.getByRole("button", {
+      name: "地图设置",
+      exact: true,
+    });
+    await expect(mapSettings).toBeVisible();
+    const homeWidth = await panelWidth();
+    await mapSettings.click();
+    await expect(
+      page.getByRole("heading", { name: "地图设置", exact: true }),
+    ).toBeFocused();
+    const mapWidth = await panelWidth();
+    await page.getByRole("button", { name: "返回设置" }).click();
+    expect(await panelWidth()).toBe(homeWidth);
+    await page.getByRole("button", { name: "服务端配置" }).click();
+    await expect(
+      page.getByRole("spinbutton", { name: "服务端瓦片缓存上限（MiB）" }),
+    ).toBeEnabled();
+    const serverWidth = await panelWidth();
+    if (width > 700) {
+      expect(homeWidth).toBeLessThan(mapWidth);
+      expect(serverWidth).toBeLessThan(mapWidth);
+    } else {
+      expect(homeWidth).toBe(width - 16);
+      expect(mapWidth).toBe(homeWidth);
+      expect(serverWidth).toBe(homeWidth);
+    }
+  });
+
   test(`track styles preview, persist and reset independently at ${width}px`, async ({
     page,
     request,
@@ -737,11 +773,42 @@ for (const width of [1280, 390]) {
       const capacity = page.getByRole("spinbutton", {
         name: "服务端瓦片缓存上限（MiB）",
       });
+      const serverSettings = page.getByRole("button", {
+        name: "服务端配置",
+        exact: true,
+      });
+      const trackStyles = page.getByRole("button", {
+        name: "轨迹样式",
+        exact: true,
+      });
+      await trackStyles.focus();
+      await page.keyboard.press("Tab");
+      await expect(serverSettings).toBeFocused();
+      await expect(capacity).toHaveCount(0);
+      await page.route(
+        "**/api/settings/tile-cache",
+        async (route) => {
+          await expect(capacity).toBeDisabled();
+          await expect(capacity).toHaveAttribute(
+            "placeholder",
+            "正在读取缓存设置…",
+          );
+          await route.continue();
+        },
+        { times: 1 },
+      );
+      await serverSettings.press("Enter");
+      await expect(
+        page.getByRole("heading", { name: "服务端配置" }),
+      ).toBeFocused();
       await expect(capacity).toBeEnabled();
       await capacity.fill("256");
       await page.getByRole("button", { name: "保存", exact: true }).click();
       await expect(page.getByText("缓存容量已保存并生效")).toBeVisible();
+      await page.getByRole("button", { name: "返回设置", exact: true }).click();
+      await expect(serverSettings).toBeFocused();
       await page.reload();
+      await serverSettings.click();
       await expect(capacity).toHaveValue("256");
       expect(
         await page.evaluate(

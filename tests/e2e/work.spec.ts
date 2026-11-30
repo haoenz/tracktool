@@ -10,6 +10,61 @@ import {
 import type { WorkTask } from "../../src/shared/work.js";
 import { filterTracks, tool } from "./map-tools.js";
 
+test("export controls align right and fit their contents on desktop and mobile", async ({
+  page,
+}) => {
+  await page.goto("/map?panel=export&format=zip");
+  const fields = page.locator(".export-field");
+  await expect(fields).toHaveCount(3);
+  await expect(
+    page.getByRole("heading", { name: "展示 KML 打包" }),
+  ).toHaveCount(0);
+
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const panel = (await page.locator(".export-panel").boundingBox())!;
+    const scopeRight = await page
+      .getByText("轨迹库中的全部轨迹", { exact: true })
+      .evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return range.getBoundingClientRect().right;
+      });
+    expect(scopeRight).toBeCloseTo(panel.x + panel.width, 0);
+    for (const field of await fields.all()) {
+      const label = (await field.locator("label, span").first().boundingBox())!;
+      const control = (await field
+        .getByRole("combobox")
+        .or(field.getByRole("radiogroup"))
+        .boundingBox())!;
+      expect(control.x).toBeGreaterThanOrEqual(label.x + label.width);
+      expect(control.x + control.width).toBeCloseTo(panel.x + panel.width, 0);
+      expect(control.x + control.width).toBeLessThanOrEqual(width);
+      expect(
+        Math.abs(control.y + control.height / 2 - label.y - label.height / 2),
+      ).toBeLessThan(1);
+    }
+    for (const select of await fields.getByRole("combobox").all()) {
+      const value = (await select
+        .locator('[data-slot="select-value"]')
+        .boundingBox())!;
+      const arrow = (await select.locator("svg").boundingBox())!;
+      const gap = await select.evaluate((element) =>
+        parseFloat(getComputedStyle(element).columnGap),
+      );
+      expect(arrow.x - (value.x + value.width)).toBeCloseTo(gap, 0);
+    }
+    const radios = await page
+      .getByRole("radiogroup", { name: "压缩程度" })
+      .getByRole("radio")
+      .all();
+    const tops = await Promise.all(
+      radios.map(async (radio) => (await radio.boundingBox())!.y),
+    );
+    expect(new Set(tops).size).toBe(1);
+  }
+});
+
 for (const format of EXPORT_FORMAT_OPTIONS) {
   test(`exports all compression profiles for ${format.label}`, async ({
     page,
@@ -33,7 +88,7 @@ for (const format of EXPORT_FORMAT_OPTIONS) {
       const encoding = exportEncoding(options);
       await expect(
         page.getByText(`输出文件：${encoding.filename}`, { exact: true }),
-      ).toBeVisible();
+      ).toHaveCount(0);
       const request = page.waitForRequest("**/api/work/preview");
       const downloading = page.waitForEvent("download");
       await page.getByRole("button", { name: "导出", exact: true }).click();
@@ -328,7 +383,10 @@ test("library entry points and favicon work on mobile", async ({
   await expect(page.getByRole("region", { name: "出图设置" })).toBeVisible();
   await expect(
     page.getByRole("combobox", { name: "导出类型", exact: true }),
-  ).toBeHidden();
+  ).toContainText("PNG图像");
+  await expect(
+    page.getByRole("heading", { name: "导出轨迹", exact: true }),
+  ).toBeVisible();
   await expect(page.getByLabel("操作", { exact: true })).toHaveCount(0);
 });
 
@@ -358,7 +416,7 @@ for (const width of [1280, 390]) {
       {
         name: "2026-10-02 损坏.kml",
         mimeType: "application/octet-stream",
-        buffer: Buffer.from("<kml>"),
+        buffer: Buffer.from("<kml>".padEnd(123 * 1024)),
       },
     ]);
     const list = page.getByRole("region", { name: "上传文件列表" });
@@ -383,6 +441,13 @@ for (const width of [1280, 390]) {
     const listBox = (await list.boundingBox())!;
     expect(summaryBox.y).toBeGreaterThanOrEqual(listBox.y + listBox.height);
     const invalid = list.getByRole("article", { name: "2026-10-02 损坏.kml" });
+    const sizeRight = (size: string) =>
+      list.getByText(size, { exact: true }).evaluate((element) => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return range.getBoundingClientRect().right;
+      });
+    expect(await sizeRight("1 KB")).toBeCloseTo(await sizeRight("123 KB"), 0);
     await expect(invalid.locator(".import-file-meta")).toContainText(
       "KML 格式或编码无效",
     );
