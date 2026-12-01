@@ -88,17 +88,29 @@ export function ExportOptions({
         collection && (
           <fieldset disabled={busy} className="mt-3 grid min-w-0 gap-3">
             <legend className="sr-only">聚合 KML 选项</legend>
-            <div className="export-field">
-              <label htmlFor="collection-single-placemark">单个Placemark</label>
+            <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1">
               <Checkbox
-                id="collection-single-placemark"
                 checked={collection.singlePlacemark}
                 onCheckedChange={(singlePlacemark) =>
                   onOptionsChange({
                     collection: { ...collection, singlePlacemark },
                   })
                 }
-              />
+              >
+                单个Placemark
+              </Checkbox>
+              {collection.singlePlacemark && (
+                <Checkbox
+                  checked={collection.includePlacemarkSamples ?? false}
+                  onCheckedChange={(includePlacemarkSamples) =>
+                    onOptionsChange({
+                      collection: { ...collection, includePlacemarkSamples },
+                    })
+                  }
+                >
+                  包含地标逐点数据
+                </Checkbox>
+              )}
             </div>
             <div className="export-field">
               <label htmlFor="collection-rdp-tolerance">

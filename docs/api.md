@@ -55,7 +55,7 @@ try {
 | `GET /api/work/tasks/:id/download?index=0`   | 下载该任务登记的结果文件；临时导出已下载或已清理后需重新导出                                                               |
 | `POST /api/work/tasks/:id/download-complete` | 浏览器完整接收临时导出后提交 `{index}`，幂等记录下载完成并删除该文件                                                       |
 
-网页的 `archive:rebuild` 任务通过 `options.collection` 选择地标组织方式和类别。例如 `{"singlePlacemark":true,"categories":["Default","Train"]}` 会生成 `Default.SinglePlacemark.kml` 和 `Train.SinglePlacemark.kml`，每个文件只有一个地标。`singlePlacemark` 为 `false` 时按年月分组，文件名为 `类别.kml`。类别须从 `Default`、`Train`、`Flight` 中至少选择一项。可选字段 `options.collection.rdpToleranceMeters` 是以米为单位的非负有限数，两种布局均支持。省略或取 0 时保留全部点，正数按水平偏差逐段简化。提供 `options.entries` 时只汇总所选条目。省略 `collection` 时生成三类的两种布局，单地标文件沿用 `.Mobile.kml` 后缀。
+网页的 `archive:rebuild` 任务通过 `options.collection` 选择地标组织方式和类别。例如 `{"singlePlacemark":true,"categories":["Default","Train"]}` 会生成 `Default.SinglePlacemark.kml` 和 `Train.SinglePlacemark.kml`，每个文件只有一个地标。单地标模式支持可选布尔值 `includePlacemarkSamples`，默认关闭。开启时，输出地标的 `ExtendedData/SchemaData` 会包含可归属到可见轨迹段的 `gx:SimpleArrayData`。同级的 `tt:sampleSource`（命名空间 `urn:tracktool:display:2`）以 `data` 和 `geometry` 两个本地片段引用关联数据与几何，区分不同轨迹的同名字段。`singlePlacemark` 为 `false` 时按年月分组，文件名为 `类别.kml`。类别须从 `Default`、`Train`、`Flight` 中至少选择一项。可选字段 `options.collection.rdpToleranceMeters` 是以米为单位的非负有限数，两种布局均支持。省略或取 0 时保留全部点，正数按水平偏差逐段简化。提供 `options.entries` 时只汇总所选条目。省略 `collection` 时生成三类的两种布局，单地标文件沿用 `.Mobile.kml` 后缀。
 
 地图样式仅包含底图、深浅配色、地图要素、叠加层和电力图层设置；轨迹样式不提供自定义配置。样式与出图文档按当前字段解析，未支持的字段不会保留到保存或导出结果中。
 
