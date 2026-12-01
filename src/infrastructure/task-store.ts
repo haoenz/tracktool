@@ -2,8 +2,9 @@ import Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { AppError } from "../domain/errors.js";
+import { AppError, errorInfo } from "../domain/errors.js";
 import { assertTransition } from "../domain/tasks.js";
+import { recoverEditReceipt } from "./archive/edit-receipt.js";
 import type { TaskStore } from "../services/ports.js";
 import type { Task, TaskEvent, TaskState } from "../shared/contracts.js";
 import type { WorkOutput, WorkRequest, WorkTask } from "../shared/work.js";
@@ -247,43 +248,100 @@ export class SqliteTasks implements TaskStore {
         owner,
       );
   }
-  recover(): number {
+  private settleExpired(
+    expired: StoredTask,
+    output?: WorkOutput,
+    error?: Task["error"],
+  ): number {
     return this.transaction(() => {
-      const rows = this.db
-        .prepare("SELECT id FROM tasks WHERE status='running' AND lease<?")
-        .all(this.now()) as { id: string }[];
-      for (const row of rows)
-        this.change(
-          row.id,
-          (task) => {
-            task.status = "interrupted";
-            task.owner = undefined;
-            task.lease = 0;
-            task.error = {
+      const current = this.readCore(expired.id);
+      if (
+        current?.status !== "running" ||
+        current.owner !== expired.owner ||
+        current.lease >= this.now()
+      )
+        return 0;
+      const message = output
+        ? "已从归档回执恢复编辑结果。"
+        : error
+          ? error.message
+          : "工作进程租约过期，任务标记为中断；不会自动重复写入。";
+      this.change(
+        expired.id,
+        (task) => {
+          task.owner = undefined;
+          task.lease = 0;
+          if (output) {
+            task.status = "succeeded";
+            task.output = output;
+          } else {
+            task.status = error ? "failed" : "interrupted";
+            task.error = error ?? {
               code: "TOOL",
               message:
                 "执行进程已中断；检查结果并重新预览。归档文件操作可使用恢复功能。",
               exitCode: 2,
             };
-          },
-          [
-            {
-              type: "log",
-              level: "WARNING",
-              message: "工作进程租约过期，任务标记为中断；不会自动重复写入。",
-            },
-          ],
-        );
-      return rows.length;
+          }
+        },
+        [{ type: "log", level: output ? "INFO" : "WARNING", message }],
+      );
+      return 1;
     });
   }
-  claim(owner: string): StoredTask | undefined {
-    return this.transaction(() => {
-      // Lease recovery does not need to run twice a second.
-      if (this.now() - this.lastRecover > 5000) {
-        this.lastRecover = this.now();
-        this.recover();
+  recover(): number {
+    const rows = this.db
+      .prepare(
+        "SELECT body,owner,lease,progress,updated_at FROM tasks WHERE status='running' AND lease<?",
+      )
+      .all(this.now()) as TaskRow[];
+    let recovered = 0;
+    for (const row of rows) {
+      const expired = decodeTask(row);
+      const { archive, options } = expired.request;
+      if (
+        expired.operation !== "track:apply" ||
+        expired.mode !== "apply" ||
+        !archive ||
+        !options.trackApply
+      ) {
+        recovered += this.settleExpired(expired);
+        continue;
       }
+      try {
+        recoverEditReceipt(archive, options.trackApply, (data) => {
+          recovered += this.settleExpired(
+            expired,
+            data && { paths: [], committed: true, data },
+          );
+        });
+      } catch (error) {
+        // A publisher may still hold the archive. The next claim will retry the receipt check.
+        if (String((error as { code?: string }).code).startsWith("SQLITE_BUSY"))
+          continue;
+        recovered += this.settleExpired(
+          expired,
+          undefined,
+          errorInfo(
+            error instanceof AppError
+              ? error
+              : new AppError(
+                  "TOOL",
+                  "无法核对编辑提交回执，请检查原轨迹库后重试",
+                ),
+          ),
+        );
+      }
+    }
+    return recovered;
+  }
+  claim(owner: string): StoredTask | undefined {
+    // Recover outside the claim transaction so settlement is durable before releasing the archive reservation.
+    if (this.now() - this.lastRecover > 5000) {
+      this.lastRecover = this.now();
+      this.recover();
+    }
+    return this.transaction(() => {
       if (this.db.prepare("SELECT 1 FROM tasks WHERE status='running'").get())
         return undefined;
       const row = this.db

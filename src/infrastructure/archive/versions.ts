@@ -637,8 +637,11 @@ export function addVersionedEntry(
 
 export class VersionStore {
   constructor(private readonly file: string) {}
-  publish(request: PublishRequest): PublishResult {
-    return transaction(this.file, true, (db) => publishVersions(db, request));
+  publish(request: PublishRequest, checkOwner?: () => void): PublishResult {
+    return transaction(this.file, true, (db) => {
+      checkOwner?.();
+      return publishVersions(db, request);
+    });
   }
   current(entryId: string): EntrySnapshot {
     return transaction(this.file, false, (db) => currentEntry(db, entryId));
@@ -849,8 +852,10 @@ export class VersionStore {
     expected: VersionRef[],
     context:
       { preview_id: string; preview_sha256: string } | undefined = undefined,
+    checkOwner?: () => void,
   ): PublishResult {
     return transaction(this.file, true, (db) => {
+      checkOwner?.();
       requireArchive(db, archive);
       const hash = hashJson({
         archive,

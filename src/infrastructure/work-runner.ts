@@ -7,13 +7,14 @@ import { AppError, checkCancelled, errorInfo } from "../domain/errors.js";
 import { createContext } from "../services/context.js";
 import { KmlService } from "../services/kml-service.js";
 import type { ConfigStore } from "../services/ports.js";
-import type { WorkRunner } from "../services/work-ports.js";
+import type { TaskLease, WorkRunner } from "../services/work-ports.js";
 import { collectionTargets } from "../shared/collection-export.js";
 import type { BatchResult, TaskEvent } from "../shared/contracts.js";
 import type { ImportItem, WorkOutput, WorkRequest } from "../shared/work.js";
 import { ArchiveClient } from "./archive/client.js";
 import { deletionReceipt } from "./archive/deletion.js";
 import { databasePath, readTransaction } from "./archive/database.js";
+import { EditError, editReceipt } from "./archive/edit-receipt.js";
 import { EditPreviews } from "./archive/edit-previews.js";
 import { fillEndpointLocations } from "./archive/endpoint-locations.js";
 import { readZip } from "./archive/zip.js";
@@ -134,6 +135,7 @@ export class BusinessRunner implements WorkRunner {
     mode: "plan" | "apply",
     signal: AbortSignal,
     report: (event: TaskEvent) => void,
+    lease?: TaskLease,
   ): Promise<{ output: WorkOutput; result?: BatchResult }> {
     if (request.operation.startsWith("track:")) {
       if (!this.edits) throw new AppError("USER_INPUT", "编辑工作流尚未初始化");
@@ -202,13 +204,23 @@ export class BusinessRunner implements WorkRunner {
           },
         };
       }
-      return {
-        output: {
-          paths: [],
-          data: this.edits.apply(file, request.options.trackApply!, signal),
-          committed: true,
-        },
-      };
+      if (!lease) throw new AppError("TOOL", "编辑提交缺少任务租约");
+      if (file !== request.archive)
+        throw new EditError("SOURCE_CHANGED", "轨迹库已切换");
+      const client = new ArchiveClient(),
+        input = request.options.trackApply!;
+      const data = await client
+        .applyEdit(file, { stateFile: this.edits.file, input, lease }, signal)
+        .finally(() => client.close())
+        .catch((error: unknown) => {
+          if (error instanceof AppError && error.code === "USER_INPUT")
+            throw error;
+          // Cancellation may terminate a worker after COMMIT but before its reply.
+          const prior = readTransaction(file, (db) => editReceipt(db, input));
+          if (!prior) throw error;
+          return prior;
+        });
+      return { output: { paths: [], committed: true, data } };
     }
     const config = await this.config.load(),
       xml = new XmlWorkers(),

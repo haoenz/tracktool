@@ -21,6 +21,8 @@ import {
   type EditRequest,
   type EntrySnapshot,
 } from "../../shared/track-edit.js";
+import type { TaskLease } from "../../services/work-ports.js";
+import { EditError, editReceipt } from "./edit-receipt.js";
 import { digest } from "../durable-files.js";
 import { XmlWorkers } from "../xml/client.js";
 import { readManifest } from "../xml/manifest.js";
@@ -81,21 +83,13 @@ function checkArtifacts(values: Artifact[]) {
 function fail(reason: string, message: string): never {
   throw new EditError(reason, message);
 }
-export class EditError extends AppError {
-  constructor(
-    readonly reason: string,
-    message: string,
-    readonly status = reason === "PREVIEW_EXPIRED" ? 410 : 409,
-  ) {
-    super("USER_INPUT", message);
-  }
-}
+export { EditError } from "./edit-receipt.js";
 
 /** Immutable, hashed preview manifests and bounded KML blobs live in the task state DB, never in the archive. */
 export class EditPreviews {
   private db: Database.Database;
   constructor(
-    file: string,
+    readonly file: string,
     private now = () => Date.now(),
     readonly = false,
   ) {
@@ -762,39 +756,15 @@ export class EditPreviews {
       await xml.close();
     }
   }
-  apply(file: string, input: EditApply, signal?: AbortSignal): PublishResult {
+  apply(
+    file: string,
+    input: EditApply,
+    signal?: AbortSignal,
+    lease?: TaskLease,
+  ): PublishResult {
     const request = EditApplySchema.parse(input);
     checkCancelled(signal);
-    // Archive receipt survives preview expiry, cleanup, restart and loss of task completion.
-    const prior = readTransaction(file, (db) => {
-      if (archiveId(db) !== request.archive_id)
-        fail("SOURCE_CHANGED", "轨迹库已切换");
-      const row = db
-        .prepare(
-          "SELECT id,params_json,result_json FROM track_operations WHERE request_key=?",
-        )
-        .get(request.request_key) as
-        { id: string; params_json: string; result_json: string } | undefined;
-      if (!row) return;
-      const params = JSON.parse(row.params_json) as {
-        preview_id?: string;
-        preview_sha256?: string;
-      };
-      if (
-        params.preview_id !== request.preview_id ||
-        params.preview_sha256 !== request.preview_sha256
-      )
-        fail("IDEMPOTENCY_CONFLICT", "请求键已用于不同的操作");
-      if (
-        db
-          .prepare(
-            "SELECT 1 FROM track_operation_deletions WHERE operation_id=?",
-          )
-          .get(row.id)
-      )
-        fail("RESTORE_DEPENDENCY_CHANGED", "操作包含已删除条目，不能回放");
-      return JSON.parse(row.result_json) as PublishResult;
-    });
+    const prior = readTransaction(file, (db) => editReceipt(db, request));
     if (prior) return prior;
     const { m } = this.read(file, request.preview_id, request.preview_sha256);
     if (m.archive_id !== request.archive_id)
@@ -809,6 +779,19 @@ export class EditPreviews {
       preview_id: request.preview_id,
       preview_sha256: request.preview_sha256,
     };
+    // Check ownership inside the archive write transaction, after any wait for a competing writer.
+    const checkOwner =
+      lease &&
+      (() => {
+        const owned = this.db
+          .prepare(
+            `SELECT 1 FROM tasks WHERE id=? AND owner=? AND status='running'
+        AND lease>=? AND json_extract(body,'$.cancelRequested')=0`,
+          )
+          .get(lease.id, lease.owner, this.now());
+        if (!owned)
+          throw new AppError("CANCELLED", "编辑任务已取消或租约已失效");
+      });
     checkCancelled(signal);
     try {
       if (m.request.operation.kind === "restore_group")
@@ -818,6 +801,7 @@ export class EditPreviews {
           request.request_key,
           m.request.operation.expected,
           context,
+          checkOwner,
         );
       if (!m.publish) throw new Error("缺少已准备的请求");
       const prepared: PublishRequest = {
@@ -830,7 +814,7 @@ export class EditPreviews {
           return { ...rest, raw: objects[object]! };
         }),
       };
-      return new VersionStore(file).publish(prepared);
+      return new VersionStore(file).publish(prepared, checkOwner);
     } catch (error) {
       if (error instanceof AppError && error.code === "USER_INPUT")
         fail("SOURCE_CHANGED", error.message);
