@@ -380,10 +380,11 @@ export class EditPreviews {
         );
         const ids = op.outputs.flatMap((o) => o.segment_ids),
           paths = op.outputs.map((o) => memberName(o.path));
+        const segmentIds = new Set(source.settings.order);
         if (
           new Set(ids).size !== ids.length ||
           ids.length !== source.segments.length ||
-          ids.some((id) => !source.settings.order.includes(id))
+          ids.some((id) => !segmentIds.has(id))
         )
           throw new AppError(
             "USER_INPUT",
@@ -414,75 +415,71 @@ export class EditPreviews {
             },
           ],
         };
-        for (const [i, out] of op.outputs.entries()) {
-          const prepared = await prepareSegmentEdit(
-            file,
+        const xml = new XmlWorkers(1, 0);
+        const { raw, ...meta } = source;
+        const { journeys } = await xml
+          .run(
+            raw,
             {
-              archive_id: request.archive_id,
-              request_key: `${id}:${i}`,
-              target: request.target,
-              operation: {
-                kind: "compose",
-                segments: out.segment_ids.map((segment_id) => ({
-                  version_id: source.version_id,
-                  segment_id,
-                })),
-              },
+              kind: "split-journey",
+              input: meta,
+              outputs: op.outputs.map((o) => o.segment_ids),
+              seed: `${request.archive_id}:${id}`,
             },
             signal,
-          );
+          )
+          .finally(() => xml.close());
+        for (const [i, out] of op.outputs.entries()) {
+          const result = journeys![i]!;
+          const selected = new Set(out.segment_ids);
           const settings = {
             ...source.settings,
             order: out.segment_ids,
-            ignored: source.settings.ignored.filter((s) =>
-              out.segment_ids.includes(s),
-            ),
+            ignored: source.settings.ignored.filter((s) => selected.has(s)),
             gaps: source.settings.gaps.filter(
-              (e) =>
-                out.segment_ids.includes(e.from) &&
-                out.segment_ids.includes(e.to),
+              (e) => selected.has(e.from) && selected.has(e.to),
             ),
           };
-          const output = prepared.publish.outputs[0]!;
-          if (output.kind !== "version") throw new Error("缺少内容输出");
           if (out.tag) {
             if (!transform)
               throw new AppError("USER_INPUT", "活动标签处理未初始化");
-            const raw = await transform(output.raw, {
+            const raw = await transform(result.raw, {
               kind: "set_tag",
               tag: out.tag,
             });
             const manifest = readManifest(
               raw,
-              (i) => prepared.result.segments[i]!.segment_id,
+              (i) => result.segments[i]!.segment_id,
             );
             if (
               manifest.status !== "ready" ||
-              manifest.segments.length !== prepared.result.segments.length ||
+              manifest.segments.length !== result.segments.length ||
               manifest.segments.some(
-                (seg, i) =>
-                  seg.point_count !== prepared.result.segments[i]!.point_count,
+                (seg, i) => seg.point_count !== result.segments[i]!.point_count,
               )
             )
               throw new AppError("USER_INPUT", "标签修改改变了轨迹片段");
-            output.raw = raw;
-            prepared.result.raw = raw;
+            result.raw = raw;
           }
-          const { entry_id: _entry, ...rest } = output;
-          void _entry;
           publish.outputs.push({
-            ...rest,
+            kind: "version",
+            raw: result.raw,
+            sources: result.sources,
+            segment_ids: result.segments.map((s) => s.segment_id),
+            source_kinds: Object.fromEntries(
+              result.segments.map((s) => [s.ordinal, s.source_kind]),
+            ),
             path: out.path,
             category: out.category,
             settings,
           });
           artifacts.push({
-            ...prepared.result,
+            ...result,
             settings,
             path: out.path,
             state: "active",
           });
-          changes.push(prepared.result.changes);
+          changes.push(result.changes);
           checkArtifacts(artifacts);
         }
       } else {

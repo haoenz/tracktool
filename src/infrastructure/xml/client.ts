@@ -180,7 +180,11 @@ export class XmlWorkers implements XmlPort {
       const worker = this.idle.pop() ?? this.spawn();
       const timer = setTimeout(
         () => this.retire(worker, new AppError("TOOL", "XML 处理超时")),
-        this.timeoutMs,
+        // A batched split performs the work formerly submitted as one job per journey.
+        this.timeoutMs *
+          (job.operation.kind === "split-journey"
+            ? Math.max(1, job.operation.outputs.length)
+            : 1),
       );
       worker.ref();
       this.busy.set(worker, { job, timer });

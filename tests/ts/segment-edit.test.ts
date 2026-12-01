@@ -5,12 +5,16 @@ import path from "node:path";
 import os from "node:os";
 import Database from "better-sqlite3";
 import {
+  xmlStats,
   withDocument,
   namespaces,
 } from "../../dist/node/infrastructure/xml/document.js";
 import { readManifest } from "../../dist/node/infrastructure/xml/manifest.js";
 import { readTrackData } from "../../dist/node/infrastructure/xml/trackdata.js";
-import { editSegments } from "../../dist/node/infrastructure/xml/segment-edit.js";
+import {
+  composeGroups,
+  editSegments,
+} from "../../dist/node/infrastructure/xml/segment-edit.js";
 import {
   bindSegments,
   evaluatePresentation,
@@ -137,6 +141,39 @@ it("keeps Placemark samples aligned on prune and refuses ambiguous ownership or 
   ).toThrow("无法唯一分配");
 });
 
+it("parses a many-segment source once across journey outputs and preserves selected order", () => {
+  const input = source(
+    encode(
+      kmlRoot(
+        "<Document>" +
+          Array.from(
+            { length: 60 },
+            (_, i) =>
+              `<Placemark><name>${i}</name>${line(`${i},0 ${i},1`)}</Placemark>`,
+          ).join("") +
+          "</Document>",
+      ),
+    ),
+  );
+  const ids = input.settings.order.toReversed();
+  const groups = [ids.slice(0, 30), ids.slice(30)].map((part, i) => ({
+    seed: String(i),
+    segments: part.map((segment_id) => ({
+      version_id: input.version_id,
+      segment_id,
+    })),
+  }));
+  const before = xmlStats.parses;
+  const results = composeGroups(input, [], groups);
+  // One source parse and two bounded output parses per journey, independent of the number of segments.
+  expect(xmlStats.parses - before).toBe(5);
+  expect(results.flatMap((r) => r.segments.map((s) => s.segment_id))).toEqual(
+    ids,
+  );
+  expect(
+    results.flatMap((r) => values(r.raw, "//kml:Placemark/kml:name")),
+  ).toEqual(Array.from({ length: 60 }, (_, i) => String(59 - i)));
+});
 it("internally splits a nested Track into one KML, preserves aligned attributes, and keeps other segment identities", () => {
   const input = source(),
     s = input.segments[1]!,

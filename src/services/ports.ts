@@ -26,6 +26,12 @@ export type XmlOperation =
       seed: string;
       additional: SegmentInput[];
     }
+  | {
+      kind: "split-journey";
+      input: Omit<SegmentInput, "raw">;
+      outputs: string[][];
+      seed: string;
+    }
   | { kind: "tracks"; source: string }
   | { kind: "analysis"; params?: AnalysisParams }
   | { kind: "inspect" }
@@ -41,6 +47,7 @@ export type XmlResult = {
   content?: Content;
   edit?: EditResult;
   segment_edit?: SegmentEditResult;
+  journeys?: SegmentEditResult[];
 };
 export interface XmlPort {
   run(
