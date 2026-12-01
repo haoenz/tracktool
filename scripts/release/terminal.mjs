@@ -100,10 +100,14 @@ try {
   await writeFile(completion, generated.stdout);
   await writeFile(path.join(dir, "唯一路线.kml"), "fixture");
   active = session("zsh -f");
+  // Ignore insecure completion directories without opening a prompt in the PTY.
   active.child.stdin.write(
-    `unsetopt ZLE_BEEP; PROMPT='PROBE> '; autoload -Uz compinit; compinit -D; source ${quote(completion)}; tracktool() { print -r -- RESULT:$*; }; print READY\n`,
+    `PROMPT='PROBE> '; autoload -Uz compinit && compinit -i -D && source ${quote(completion)} || exit 1; ` +
+      `tracktool() { print -r -- RESULT:$*; }; printf '\\nREADY\\n'\n`,
   );
-  await active.until(/READY\r?\n/);
+  // Match the output line, since the PTY also echoes the setup command.
+  const readyLine = /(?:^|\n)READY\r?\n/;
+  await active.until(readyLine);
   const trials = [
     ["tracktool kml pu\t\n", "RESULT:kml push"],
     ["tracktool kml push --dry-r\t\n", "RESULT:kml push --dry-run"],
@@ -135,9 +139,10 @@ try {
   await writeFile(bashCompletion, bashGenerated.stdout);
   active = session("bash --noprofile --norc");
   active.child.stdin.write(
-    `PS1='PROBE> '; source ${quote(bashCompletion)}; tracktool() { printf 'RESULT:%s\\n' "$*"; }; printf 'BASHREADY\\n'\n`,
+    `PS1='PROBE> '; source ${quote(bashCompletion)} || exit 1; ` +
+      `tracktool() { printf 'RESULT:%s\\n' "$*"; }; printf '\\nREADY\\n'\n`,
   );
-  await active.until(/BASHREADY\r?\n/);
+  await active.until(readyLine);
   for (const [input, wanted] of trials) {
     active.child.stdin.write(input);
     await active.until({
