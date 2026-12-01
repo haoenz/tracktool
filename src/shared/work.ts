@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { CollectionOptionsSchema } from "./collection-export.js";
 import { DeleteRequestSchema } from "./archive-actions.js";
 import { TaskEventSchema, TaskSchema } from "./contracts.js";
 import { COMPRESSION_PRESETS, EXPORT_FORMATS } from "./export-format.js";
@@ -32,6 +33,7 @@ export const WorkRequestSchema = z
     output: text.optional(),
     options: z
       .object({
+        collection: CollectionOptionsSchema.optional(),
         format: z.enum(EXPORT_FORMATS).optional(),
         compression: z.enum(COMPRESSION_PRESETS).optional(),
         category: z.enum(["Default", "Train", "Flight"]).optional(),

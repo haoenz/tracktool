@@ -32,6 +32,10 @@ import {
 } from "../../dist/node/infrastructure/archive/presentation.js";
 import { exportDisplay } from "../../dist/node/infrastructure/archive/display-export.js";
 import { readZip } from "../../dist/node/infrastructure/archive/zip.js";
+import {
+  namespaces,
+  withDocument,
+} from "../../dist/node/infrastructure/xml/document.js";
 import { XmlWorkers } from "../../dist/node/infrastructure/xml/client.js";
 import { EditPreviews } from "../../dist/node/infrastructure/archive/edit-previews.js";
 import { buildOverview } from "../../dist/node/infrastructure/overview/build.js";
@@ -250,7 +254,7 @@ it("roundtrips all-ignored empty presentation and rejects dangling export metada
     f.xml.run(broken, { kind: "tracks", source: "broken" }),
   ).rejects.toThrow(/缺失/);
 });
-it("ZIP and desktop/mobile collections use current display and preserve timed geometry", async () => {
+it("ZIP and both collection layouts use current display and preserve timed geometry", async () => {
   const f = await fixture(),
     d = trackDetail(f.file, f.id);
   f.set({ ...d.settings, ignored: [d.settings.order[1]!] });
@@ -277,6 +281,140 @@ it("ZIP and desktop/mobile collections use current display and preserve timed ge
     ).toHaveLength(2);
   }
 });
+it("collection choices intersect selected entries with categories and keep the chosen layout", async () => {
+  const f = await fixture();
+  const train = "Train/2026-11-16 train.kml";
+  const other = "Default/2026-11-17 other.kml";
+  transaction(f.file, true, (db) => {
+    addEntry(db, train, raw, "Train");
+    addEntry(db, other, raw, "Default");
+  });
+  const second = "Default/2026-11-18 second.kml";
+  transaction(f.file, true, (db) => addEntry(db, second, raw, "Default"));
+  for (const singlePlacemark of [false, true]) {
+    const output = path.join(f.dir, singlePlacemark ? "single" : "grouped");
+    const result = await f.writer.execute({
+      kind: "rebuild",
+      database: f.file,
+      output,
+      entries: [f.name, second, train],
+      collection: { singlePlacemark, categories: ["Default", "Flight"] },
+    });
+    const suffix = singlePlacemark ? ".SinglePlacemark.kml" : ".kml";
+    expect(result.paths).toEqual(
+      ["Default", "Flight"].map((category) =>
+        path.join(output, category + suffix),
+      ),
+    );
+    const bytes = readFileSync(result.paths![0]!);
+    withDocument(bytes, (doc) => {
+      const count = (xpath: string) => doc.find(xpath, namespaces).length;
+      if (singlePlacemark) {
+        expect(count("//kml:Placemark")).toBe(1);
+        expect(count("//kml:Placemark/kml:MultiGeometry/gx:Track")).toBe(2);
+        expect(count("//kml:MultiGeometry/kml:LineString")).toBe(6);
+      } else {
+        expect(
+          count("//kml:Document[kml:name='202610' or kml:name='202611']"),
+        ).toBe(2);
+        expect(count("//kml:Folder[kml:name='2026-11-18 second']")).toBe(1);
+        expect(count("//kml:Folder[kml:name='2026-11-17 other']")).toBe(0);
+      }
+    });
+    const imported = (
+      await f.xml.run(bytes, { kind: "tracks", source: "collection" })
+    ).tracks!;
+    expect(imported.tracks.flatMap((t) => t.segments)).toHaveLength(6);
+    if (singlePlacemark) {
+      expect(imported.tracks).toHaveLength(1);
+      withDocument(readFileSync(result.paths![1]!), (doc) => {
+        expect(doc.find("//kml:Placemark", namespaces)).toHaveLength(1);
+        expect(doc.find("//kml:MultiGeometry/*", namespaces)).toHaveLength(0);
+      });
+    }
+  }
+});
+it("simplifies each collection segment in meters and keeps original aligned samples in both layouts", async () => {
+  const f = await fixture();
+  const entry = "Flight/2026-11-19 crossing.kml";
+  const times = ["00", "01", "02"].map(
+    (second) => `2026-11-19T00:00:${second}.123456Z`,
+  );
+  const coords = ["179.999 0 120.10", "180 0.0001 250", "-179.999 0 340.30"];
+  const source =
+    Buffer.from(`<kml xmlns="${namespaces.kml}" xmlns:gx="${namespaces.gx}"><Document><Placemark><gx:Track>
+    ${times.map((t) => `<when>${t}</when>`).join("")}
+    ${coords.map((c) => `<gx:coord>${c}</gx:coord>`).join("")}
+    <gx:angles>1</gx:angles><gx:angles>2</gx:angles><gx:angles>3</gx:angles>
+    <ExtendedData><SchemaData><gx:SimpleArrayData name="speed"><gx:value>11</gx:value><gx:value>22</gx:value><gx:value>33</gx:value></gx:SimpleArrayData></SchemaData></ExtendedData>
+    </gx:Track></Placemark><Placemark><LineString><coordinates>2,0,9.90 3,0,44 4,0,5.50</coordinates></LineString></Placemark>
+    <Placemark><gx:Track><when>${times[0]}</when><gx:coord>4 0</gx:coord><gx:coord>5 0</gx:coord><gx:coord>6 0</gx:coord></gx:Track></Placemark>
+    </Document></kml>`);
+  transaction(f.file, true, (db) => addEntry(db, entry, source, "Flight"));
+  for (const singlePlacemark of [true, false]) {
+    for (const rdpToleranceMeters of [0, 5, 12.5]) {
+      const result = await f.writer.execute({
+        kind: "rebuild",
+        database: f.file,
+        output: path.join(f.dir, "rdp"),
+        entries: [entry],
+        collection: {
+          singlePlacemark,
+          categories: ["Flight"],
+          rdpToleranceMeters,
+        },
+      });
+      expect(result.warnings).toEqual([]);
+      withDocument(readFileSync(result.paths![0]!), (doc) => {
+        const values = (xpath: string) =>
+          doc.find(xpath, namespaces).map((node) => node.content);
+        const kept = rdpToleranceMeters > 11.2 ? [0, 2] : [0, 1, 2];
+        const first = "(//gx:Track)[1]";
+        expect(values(first + "/gx:coord")).toEqual(kept.map((i) => coords[i]));
+        expect(values(first + "/kml:when")).toEqual(kept.map((i) => times[i]));
+        expect(values(first + "/gx:angles")).toEqual(
+          kept.map((i) => String(i + 1)),
+        );
+        expect(values(first + "//gx:value")).toEqual(
+          kept.map((i) => String(11 * (i + 1))),
+        );
+        expect(values("//kml:LineString/kml:coordinates")).toEqual([
+          rdpToleranceMeters ? "2,0,9.90 4,0,5.50" : "2,0,9.90 3,0,44 4,0,5.50",
+        ]);
+        expect(values("(//gx:Track)[2]/gx:coord")).toEqual([
+          "4 0",
+          "5 0",
+          "6 0",
+        ]);
+      });
+    }
+  }
+  expect(Buffer.from(f.store.readBytes(f.file, entry))).toEqual(source);
+});
+it("exports over 1000 source placemarks as one placemark with separate lines", async () => {
+  const f = await fixture();
+  const entry = "Train/undated.kml";
+  const mark =
+    "<Placemark><LineString><coordinates>12,34 56,78</coordinates></LineString></Placemark>";
+  const folder = `<Folder>${mark.repeat(25)}</Folder>`;
+  const source = Buffer.from(
+    `<kml xmlns="${namespaces.kml}"><Document>${folder.repeat(40)}${mark}</Document></kml>`,
+  );
+  transaction(f.file, true, (db) => addEntry(db, entry, source, "Train"));
+  const result = await f.writer.execute({
+    kind: "rebuild",
+    database: f.file,
+    output: path.join(f.dir, "single"),
+    entries: [entry],
+    collection: { singlePlacemark: true, categories: ["Train"] },
+  });
+  withDocument(readFileSync(result.paths![0]!), (doc) => {
+    expect(doc.find("//kml:Placemark", namespaces)).toHaveLength(1);
+    expect(
+      doc.find("//kml:Placemark/kml:MultiGeometry/kml:LineString", namespaces),
+    ).toHaveLength(1001);
+  });
+}, 20_000);
 it("overview display caches include settings identity while raw coordinate caches and old generations remain reusable", async () => {
   const f = await fixture(),
     root = path.join(f.dir, "overview");

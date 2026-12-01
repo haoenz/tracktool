@@ -19,6 +19,7 @@ import {
   type DisplayMetadata,
 } from "./display-metadata.js";
 import { namespaces, withDocument } from "./document.js";
+import { simplifyTrack } from "./simplify-track.js";
 import { readTrackData } from "./trackdata.js";
 
 function locate(root: XmlElement, path: number[]) {
@@ -31,10 +32,11 @@ function locate(root: XmlElement, path: number[]) {
   }
   return node;
 }
-/** Keep samples, timestamps, altitude, style definitions and extension data intact. */
+/** Keep original sample values and XML references in the presentation export. */
 export function displayKml(
   input: SegmentInput,
   showTunnels = true,
+  rdpToleranceMeters = 0,
 ): Uint8Array {
   return withDocument(input.raw, (doc) => {
     const view = evaluatePresentation(
@@ -65,6 +67,14 @@ export function displayKml(
         }
         node.setAttr("id", ids.get(id)!);
       }
+    }
+    if (rdpToleranceMeters > 0) {
+      for (const segment of view.segments)
+        simplifyTrack(
+          nodes.get(segment.segment_id)!,
+          segment,
+          rdpToleranceMeters,
+        );
     }
     const used = new Set(ids.values());
     for (const node of doc.find("//*[@id]"))

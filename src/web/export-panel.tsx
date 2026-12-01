@@ -5,15 +5,18 @@ import {
   type ExportOptions as EncodingOptions,
   type CompressionPreset,
 } from "../shared/export-format.js";
+import { TRACK_KINDS, TRACK_STYLES } from "../shared/track-style.js";
+import type { CollectionOptions } from "../shared/collection-export.js";
 import type { ReactNode } from "react";
+import { Check, CircleAlert, Download, LoaderCircle } from "lucide-react";
 import {
-  Check,
-  CircleAlert,
-  Download,
-  FileCode,
-  LoaderCircle,
-} from "lucide-react";
-import { Button, Progress, Select, RadioGroup } from "./components/controls.js";
+  Button,
+  Checkbox,
+  InputNumber,
+  Progress,
+  Select,
+  RadioGroup,
+} from "./components/controls.js";
 import type { WorkTask } from "../shared/work.js";
 import { SlowLoadingHint } from "./components/loading-feedback.js";
 
@@ -24,17 +27,22 @@ export function ExportOptions({
   onExport,
   options,
   onOptionsChange,
+  onToleranceValidityChange,
   children,
 }: {
   zip: boolean;
   busy: boolean;
   disabled: boolean;
   onExport: () => void;
-  options: EncodingOptions;
-  onOptionsChange: (options: EncodingOptions) => void;
+  options: EncodingOptions & { collection?: CollectionOptions };
+  onOptionsChange: (
+    options: EncodingOptions & { collection?: CollectionOptions },
+  ) => void;
+  onToleranceValidityChange: (valid: boolean) => void;
   children?: ReactNode;
 }) {
   const encoding = exportEncoding(options);
+  const collection = options.collection;
   return (
     <div className="export-options">
       {zip ? (
@@ -77,14 +85,73 @@ export function ExportOptions({
           )}
         </fieldset>
       ) : (
-        <div className="export-format-note">
-          <FileCode size={20} aria-hidden="true" />
-          <div>
-            <h3>聚合导出</h3>
-            <p>将轨迹汇总为集合 KML，生成桌面和手机版本。</p>
-            <p>使用轨迹当前的展示设置，不包含历史版本。</p>
-          </div>
-        </div>
+        collection && (
+          <fieldset disabled={busy} className="mt-3 grid min-w-0 gap-3">
+            <legend className="sr-only">聚合 KML 选项</legend>
+            <div className="export-field">
+              <label htmlFor="collection-single-placemark">单个Placemark</label>
+              <Checkbox
+                id="collection-single-placemark"
+                checked={collection.singlePlacemark}
+                onCheckedChange={(singlePlacemark) =>
+                  onOptionsChange({
+                    collection: { ...collection, singlePlacemark },
+                  })
+                }
+              />
+            </div>
+            <div className="export-field">
+              <label htmlFor="collection-rdp-tolerance">
+                轨迹简化容差（米）
+              </label>
+              <div className="w-24">
+                <InputNumber
+                  id="collection-rdp-tolerance"
+                  min={0}
+                  value={collection.rdpToleranceMeters ?? 0}
+                  onValidityChange={onToleranceValidityChange}
+                  onChange={(value) =>
+                    onOptionsChange({
+                      collection: {
+                        ...collection,
+                        rdpToleranceMeters: value ?? 0,
+                      },
+                    })
+                  }
+                />
+              </div>
+            </div>
+            <div className="export-field export-categories">
+              <span>类别</span>
+              <div
+                role="group"
+                aria-label="类别"
+                className="flex flex-wrap justify-end gap-x-2"
+              >
+                {TRACK_KINDS.map((kind) => (
+                  <Checkbox
+                    key={kind}
+                    checked={collection.categories.includes(kind)}
+                    onCheckedChange={(checked) =>
+                      onOptionsChange({
+                        collection: {
+                          ...collection,
+                          categories: checked
+                            ? [...collection.categories, kind]
+                            : collection.categories.filter(
+                                (item) => item !== kind,
+                              ),
+                        },
+                      })
+                    }
+                  >
+                    {TRACK_STYLES[kind].label}
+                  </Checkbox>
+                ))}
+              </div>
+            </div>
+          </fieldset>
+        )
       )}
       {children}
       <div className="export-actions">

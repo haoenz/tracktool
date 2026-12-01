@@ -8,6 +8,7 @@ import { createContext } from "../services/context.js";
 import { KmlService } from "../services/kml-service.js";
 import type { ConfigStore } from "../services/ports.js";
 import type { WorkRunner } from "../services/work-ports.js";
+import { collectionTargets } from "../shared/collection-export.js";
 import type { BatchResult, TaskEvent } from "../shared/contracts.js";
 import type { ImportItem, WorkOutput, WorkRequest } from "../shared/work.js";
 import { ArchiveClient } from "./archive/client.js";
@@ -465,13 +466,13 @@ export class BusinessRunner implements WorkRunner {
           output.temporary = true;
           output.data = await kml.archiveOperation(ctx, {
             kind: "rebuild",
+            collection: o.collection,
             entries: o.entries,
             database,
             output: target,
           });
-          for (const category of ["Default", "Train", "Flight"])
-            for (const suffix of [".kml", ".Mobile.kml"])
-              paths.add(path.join(target, category + suffix));
+          for (const { name } of collectionTargets(o.collection))
+            paths.add(path.join(target, name));
         } else
           output.data = await kml.archiveOperation(ctx, {
             kind: kind as "status" | "recover",

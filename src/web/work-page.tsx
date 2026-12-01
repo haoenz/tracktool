@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import type { WorkTask } from "../shared/work.js";
+import { TRACK_KINDS } from "../shared/track-style.js";
+import type { WorkRequest, WorkTask } from "../shared/work.js";
 import {
   downloadWorkFile,
   downloadWorkFiles,
@@ -115,14 +116,19 @@ function ArchiveExport({
   entries?: string[];
 }) {
   const { archive } = useWorkspace();
-  const [options, setOptions] = useState<Record<string, unknown>>(
+  const [options, setOptions] = useState<WorkRequest["options"]>(
     operation === "archive:backup"
       ? { format: "zip-deflate", compression: "extreme" }
-      : {},
+      : {
+          collection: { singlePlacemark: false, categories: [...TRACK_KINDS] },
+        },
   );
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [task, setTask] = useState<WorkTask>();
+  const [validTolerance, setValidTolerance] = useState(true);
+  const canExport =
+    !!archive && validTolerance && options.collection?.categories.length !== 0;
   async function exportTracks() {
     setBusy(true);
     setError("");
@@ -152,16 +158,17 @@ function ArchiveExport({
     <>
       <ExportOptions
         options={options}
+        onToleranceValidityChange={setValidTolerance}
         onOptionsChange={(value) => setOptions((old) => ({ ...old, ...value }))}
         zip={operation === "archive:backup"}
         busy={busy}
-        disabled={!archive}
+        disabled={!canExport}
         onExport={() => void exportTracks()}
       >
         {error && <Alert type="error" title={error} />}
         {error && (
           <Button
-            disabled={busy || !archive}
+            disabled={busy || !canExport}
             onClick={() => void exportTracks()}
           >
             重试导出
