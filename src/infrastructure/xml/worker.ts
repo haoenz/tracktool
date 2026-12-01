@@ -1,7 +1,7 @@
 import { importLine } from "./import-line.js";
 import { analyzeTrack } from "../../domain/track-analysis.js";
 import { executeEdit, readContent } from "./edit.js";
-import { editSegments } from "./segment-edit.js";
+import { composeGroups, editSegments } from "./segment-edit.js";
 import { parentPort } from "node:worker_threads";
 import { readTrackData } from "./trackdata.js";
 import { pointCount } from "../../domain/trackdata.js";
@@ -78,6 +78,24 @@ function run(
         imported_line: importLine(bytes),
       },
     };
+  if (operation.kind === "split-journey") {
+    const input = { ...operation.input, raw: bytes };
+    const journeys = composeGroups(
+      input,
+      [],
+      operation.outputs.map((ids, index) => ({
+        segments: ids.map((segment_id) => ({
+          segment_id,
+          version_id: input.version_id,
+        })),
+        seed: `${operation.seed}:${index}`,
+      })),
+    );
+    return {
+      result: { name: "", placemarks: 0, coordinateNodes: 0, journeys },
+      transfer: journeys.map((result) => result.raw.buffer as ArrayBuffer),
+    };
+  }
   if (operation.kind === "segment-edit")
     return {
       result: {

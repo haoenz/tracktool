@@ -48,6 +48,7 @@ export function executeXml(
         | "import-summary"
         | "edit"
         | "segment-edit"
+        | "split-journey"
         | "analysis"
         | "import-line";
     }
