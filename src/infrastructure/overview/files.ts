@@ -72,7 +72,7 @@ export async function readManifest(root: string, version: string) {
       (
         await boundedRead(
           path.join(generation(root, version), "manifest.json"),
-          16 * 1024 ** 2,
+          LIMITS.buildBytes,
         )
       ).toString(),
     ),

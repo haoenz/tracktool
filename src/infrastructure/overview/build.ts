@@ -318,7 +318,10 @@ export async function buildOverview(
       },
     };
     const text = JSON.stringify(manifest);
-    account(Buffer.byteLength(text));
+    const manifestBytes = Buffer.byteLength(text);
+    if (manifestBytes > LIMITS.buildBytes)
+      throw new AppError("TOOL", "轨迹概览清单超过大小上限");
+    account(manifestBytes);
     await writeFile(path.join(stage, "manifest.json"), text, { mode: 0o600 });
     await mkdir(path.join(root, "generations"), { recursive: true });
     await rename(stage, generation(root, version));

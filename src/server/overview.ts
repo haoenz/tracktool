@@ -4,9 +4,11 @@ import os from "node:os";
 import { realpath } from "node:fs/promises";
 import { z } from "zod";
 import { AppError } from "../domain/errors.js";
+import { LruStore } from "../domain/lru.js";
 import { OVERVIEW_TILING } from "../domain/overview.js";
 import { databasePath } from "../infrastructure/archive/database.js";
 import { OverviewService } from "../infrastructure/overview/service.js";
+import { LIMITS } from "../infrastructure/overview/types.js";
 import { digest } from "../infrastructure/overview/files.js";
 import { sendCachedMapResource } from "./map-cache.js";
 import {
@@ -33,6 +35,11 @@ export function overviewRoutes(
   options: { archive: () => Promise<string>; cache?: string },
 ) {
   let current: { source: string; service: OverviewService } | undefined;
+  const lists = new LruStore<string, OverviewEntry[]>(
+    8,
+    2 * LIMITS.entries,
+    (rows) => rows.length,
+  );
   let gate: Promise<unknown> = Promise.resolve();
   const get = () => {
     const p = gate.then(async () => {
@@ -48,6 +55,7 @@ export function overviewRoutes(
       if (current?.source !== source) {
         await current?.service.close();
         current = undefined;
+        lists.clear();
         if (source)
           current = {
             source,
@@ -140,8 +148,12 @@ export function overviewRoutes(
       .strict()
       .parse(request.query);
     const m = await (await required()).manifest(query.version);
-    const text = query.q.toLocaleLowerCase(),
-      ids = query.ids ? new Set(query.ids.split(",")) : undefined,
+    const { offset, limit, ...filters } = query;
+    const key = JSON.stringify(filters);
+    let rows = lists.get(key);
+    if (!rows) {
+      const text = query.q.toLocaleLowerCase();
+      const ids = query.ids ? new Set(query.ids.split(",")) : undefined;
       rows = m.entries
         .filter(
           (e) =>
@@ -158,13 +170,14 @@ export function overviewRoutes(
           (a, b) =>
             compareOverviewSortKeys(a.key, b.key, query.sort) ||
             a.entry.id.localeCompare(b.entry.id),
-        );
+        )
+        .map((row) => row.entry);
+      lists.set(key, rows);
+    }
     return {
       version: m.version,
       total: rows.length,
-      entries: rows
-        .slice(query.offset, query.offset + query.limit)
-        .map((row) => row.entry),
+      entries: rows.slice(offset, offset + limit),
     };
   });
   app.post(
