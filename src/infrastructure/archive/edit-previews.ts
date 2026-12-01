@@ -60,6 +60,7 @@ type Manifest = Omit<EditPreview, "preview_sha256"> & {
   publish?: WirePublish;
   objects: { sha256: string; size: number }[];
 };
+const SPLIT_JOURNEY_ALGORITHM = "split-journey-v2";
 const noChanges = (): SegmentEditResult["changes"] => ({
   added_points: 0,
   removed_points: 0,
@@ -400,7 +401,7 @@ export class EditPreviews {
           archive_id: request.archive_id,
           request_key: id,
           kind: "split_journey",
-          algorithm_version: "split-journey-v1",
+          algorithm_version: SPLIT_JOURNEY_ALGORITHM,
           params: { operation: op },
           inputs: [request.target],
           outputs: [
@@ -519,14 +520,17 @@ export class EditPreviews {
       sha256: digest(a.raw),
       size: a.raw.length,
     }));
+    const objectIndices = new Map(
+      artifacts.map((artifact, index) => [artifact.raw, index]),
+    );
     const wire = publish
       ? {
           ...publish,
           outputs: publish.outputs.map((o) => {
             if (o.kind !== "version") return o;
             const { raw, ...rest } = o;
-            const object = objects.findIndex((a) => a.sha256 === digest(raw));
-            if (object < 0) throw new Error("缺少预览产物");
+            const object = objectIndices.get(raw);
+            if (object === undefined) throw new Error("缺少预览产物");
             return { ...rest, object };
           }),
         }
@@ -540,10 +544,10 @@ export class EditPreviews {
       request,
       operation: request.operation,
       before,
-      outputs: artifacts.map((a) => ({
+      outputs: artifacts.map((a, i) => ({
         path: a.path,
         state: a.state,
-        sha256: digest(a.raw),
+        sha256: objects[i]!.sha256,
         segments: a.segments,
         settings: a.settings,
       })),
@@ -622,6 +626,11 @@ export class EditPreviews {
       fail("PREVIEW_EXPIRED", "预览已过期，请重新预览");
     if (m.algorithm_version !== "edit-preview-v1")
       fail("PREVIEW_CHANGED", "预览算法版本不再支持");
+    if (
+      m.request.operation.kind === "split_journey" &&
+      m.publish?.algorithm_version !== SPLIT_JOURNEY_ALGORITHM
+    )
+      fail("PREVIEW_CHANGED", "行程拆分规则已更新，请重新预览");
     return { m, sha: row.sha256 };
   }
   get(file: string, id: string) {

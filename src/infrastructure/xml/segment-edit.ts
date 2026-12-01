@@ -24,6 +24,10 @@ import { withDocument, namespaces } from "./document.js";
 import { buildManifest, readManifest } from "./manifest.js";
 import { readTrackData } from "./trackdata.js";
 import { displayMetadata, stripDisplay } from "./display-metadata.js";
+import {
+  partitionPlacemarkSamples,
+  placemarkGeometries,
+} from "./placemark-samples.js";
 
 const elements = (nodes: XmlNode[]) =>
   nodes.filter((n): n is XmlElement => n instanceof XmlElement);
@@ -402,10 +406,7 @@ export function editSegments(
       if (
         arrays.length &&
         (op.kind === "split_segment" ||
-          placemark!.find(
-            ".//gx:Track | .//kml:LineString | .//kml:Point | .//kml:Polygon | .//kml:Model[not(ancestor::gx:Track)] | .//kml:LinearRing",
-            namespace,
-          ).length !== 1)
+          placemark!.find(placemarkGeometries, namespace).length !== 1)
       )
         fail("地标级逐点数组无法唯一分配到多个几何，不能安全编辑");
       if (op.kind === "split_segment") {
@@ -540,7 +541,7 @@ type Selection = { version_id: string; segment_id: string };
 type Fragment = { segment: SegmentManifest; xml: () => string };
 
 /** Keep the static XML between sibling features once. Each segment reuses its ancestor shells. */
-function indexFragments(input: SegmentInput) {
+function indexFragments(input: SegmentInput, selected: ReadonlySet<string>) {
   return withDocument(input.raw, (doc) => {
     const id = (i: number) => input.segments[i]?.segment_id ?? "missing";
     let manifest = buildManifest(doc, id);
@@ -561,11 +562,15 @@ function indexFragments(input: SegmentInput) {
         input.segments[s.ordinal]!,
       ]),
     );
-    const branches = new Set(
-      manifest.segments.flatMap((s) =>
-        s.locator.map((_, i) => s.locator.slice(0, i).join("/")),
-      ),
-    );
+    const branches = new Map<string, boolean>();
+    for (const s of manifest.segments) {
+      const keep = selected.has(s.segment_id);
+      let location = "";
+      for (const index of s.locator) {
+        location = location ? location + "/" + index : String(index);
+        branches.set(location, keep || branches.get(location) === true);
+      }
+    }
     const fragments = new Map<string, Fragment>();
     const namespace = ns(doc);
     const discardFeatures =
@@ -573,30 +578,42 @@ function indexFragments(input: SegmentInput) {
     function visit(
       node: XmlElement,
       location: string,
-      wrap: (xml: string) => string,
+      wrap: (xml: string, owner: string, count: number) => string,
     ) {
       const segment = byLocation.get(location);
       if (segment) {
-        const geometry = canonical(node);
+        const geometry = canonical(node),
+          owner = node.attr("id")?.content ?? "";
         fragments.set(segment.segment_id, {
           segment,
-          xml: () => wrap(geometry),
+          xml: () => wrap(geometry, owner, segment.point_count),
         });
         return;
       }
+      const samples =
+        node.name === "Placemark" && node.namespaceUri === namespace.kml
+          ? partitionPlacemarkSamples(node)
+          : undefined;
       const mark = token();
       let shell = "";
       const offsets: number[] = [];
       for (const [i, child] of elements(node.find("./*")).entries()) {
         const key = location ? location + "/" + i : String(i);
-        if (branches.has(key) || byLocation.has(key)) {
+        const selected = branches.get(key);
+        if (selected === false) {
+          child.remove();
+        } else if (selected) {
           const slot = offsets.length;
           offsets.push(0);
-          visit(child, key, (xml) =>
-            wrap(
-              shell.slice(0, offsets[slot]) + xml + shell.slice(offsets[slot]),
-            ),
-          );
+          visit(child, key, (xml, owner, count) => {
+            const fragment =
+              shell.slice(0, offsets[slot]) + xml + shell.slice(offsets[slot]);
+            return wrap(
+              samples ? samples(fragment, owner, count) : fragment,
+              owner,
+              count,
+            );
+          });
           child.prependComment(mark);
           child.remove();
         } else {
@@ -687,10 +704,20 @@ export function composeGroups(
     fail("Composition inputs exceed 128 MiB");
   if (new Set(inputs.map((s) => s.version_id)).size !== inputs.length)
     fail("Duplicate composition source version");
+  const selections = Map.groupBy(
+    groups.flatMap((g) => g.segments),
+    (s) => s.version_id,
+  );
   const lookup = new Map(
     inputs.map((input) => [
       input.version_id,
-      { input, fragments: indexFragments(input) },
+      {
+        input,
+        fragments: indexFragments(
+          input,
+          new Set(selections.get(input.version_id)?.map((s) => s.segment_id)),
+        ),
+      },
     ]),
   );
   let totalBytes = 0;
