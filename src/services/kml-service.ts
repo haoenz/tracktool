@@ -3,7 +3,6 @@ import type {
   ArchiveRequest,
   ArchiveResult,
   Category,
-  Content,
 } from "../domain/archive.js";
 import { entryName, filenameDate } from "../domain/archive.js";
 import { tagMap } from "../domain/config.js";
@@ -71,35 +70,18 @@ export class KmlService {
       this.log(ctx, warning, "WARNING");
     return result;
   }
-  async content(
-    ctx: Context,
-    file: string,
-  ): Promise<{ source: Source; content: Content; category: Category | null }> {
+  private async importContent(ctx: Context, file: string) {
     const source = await this.files.read(file);
-    const content = (
-      await this.xml.run(source.bytes, { kind: "content" }, ctx.signal)
-    ).content!;
-    return {
-      source,
-      content,
-      category:
-        (tagMap(ctx.config).get(content.tag) as Category | undefined) ?? null,
-    };
-  }
-  async importContent(ctx: Context, file: string) {
-    const value = await this.content(ctx, file);
-    const parsed = await this.xml.run(
-      value.source.bytes,
-      { kind: "tracks", source: file },
+    const summary = await this.xml.run(
+      source.bytes,
+      { kind: "import-summary", source: file },
       ctx.signal,
     );
-    if (
-      !parsed.tracks?.tracks.some((track) =>
-        track.segments.some((segment) => segment.longitude.length > 0),
-      )
-    )
-      throw new AppError("USER_INPUT", "KML 中没有有效轨迹点");
-    return value;
+    return {
+      source,
+      category: tagMap(ctx.config).get(summary.content!.tag) as
+        Category | undefined,
+    };
   }
   async batch(
     ctx: Context,
@@ -165,11 +147,18 @@ export class KmlService {
       });
     return result;
   }
-  async setImportTag(ctx: Context, file: string, tag: string): Promise<void> {
+  async setImportTag(
+    ctx: Context,
+    file: string,
+    tag: string,
+    expectedSha?: string,
+  ): Promise<void> {
     checkCancelled(ctx.signal);
     if (!tagMap(ctx.config).has(tag))
       throw new AppError("USER_INPUT", `未知活动标签：${tag}`);
     const source = await this.files.read(file);
+    if (expectedSha !== undefined && expectedSha !== source.sha256)
+      throw new AppError("USER_INPUT", "入库源文件已更改，请重新预览");
     const result = await this.xml.run(
       source.bytes,
       { kind: "edit", operation: { kind: "set-tag", tag, create: true } },

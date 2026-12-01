@@ -6,7 +6,7 @@ import { parentPort } from "node:worker_threads";
 import { readTrackData } from "./trackdata.js";
 import { pointCount } from "../../domain/trackdata.js";
 import { executeXml, withDocument } from "./document.js";
-import { errorInfo } from "../../domain/errors.js";
+import { AppError, errorInfo } from "../../domain/errors.js";
 import type { XmlOperation } from "../../services/ports.js";
 
 type Job = { id: number; bytes: Uint8Array; operation: XmlOperation };
@@ -34,6 +34,20 @@ function run(
       },
     };
   }
+  if (operation.kind === "import-summary")
+    return {
+      result: withDocument(bytes, (doc) => {
+        const data = readTrackData(doc, operation.source);
+        const points = pointCount(data);
+        if (!points) throw new AppError("USER_INPUT", "KML 中没有有效轨迹点");
+        return {
+          name: data.name,
+          placemarks: data.tracks.length,
+          coordinateNodes: points,
+          content: readContent(doc),
+        };
+      }),
+    };
   if (operation.kind === "tracks") {
     const data = withDocument(bytes, (doc) =>
       readTrackData(doc, operation.source),
