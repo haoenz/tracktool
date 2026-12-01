@@ -4,6 +4,7 @@ import type {} from "../../src/drawing/globals.js";
 
 test("visibility has no processing or export side effects", async ({
   page,
+  request,
 }) => {
   const processingRequests: string[] = [];
   page.on("request", (r) => {
@@ -13,6 +14,15 @@ test("visibility has no processing or export side effects", async ({
     )
       processingRequests.push(r.url());
   });
+  // Earlier edits can leave the shared archive rebuilding its overview.
+  await expect
+    .poll(async () => {
+      const response = await request.get("/api/overview?crs=wgs84", {
+        headers: { "X-Tracktool-Token": "e2e" },
+      });
+      return response.json();
+    })
+    .toMatchObject({ state: "ready", updating: false });
   await page.goto("/map");
   await tool(page, "轨迹库");
   await expect(

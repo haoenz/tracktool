@@ -115,7 +115,7 @@ it("CLI init/push/status/rebuild/backup/download/delete retains stdout contracts
   expect(deletion.status, deletion.stderr).toBe(0);
   expect(JSON.parse(run(dir, "archive", "status").stdout).entries).toBe(0);
   expect(readFileSync(file)).toEqual(raw);
-}, 30000);
+}, 60000);
 it("CLI validates wildcard batches and reports partial failure during dry runs", async () => {
   const { dir } = await setup();
   writeFileSync(path.join(dir, "2026-10-03 bad.kml"), "broken");

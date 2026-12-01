@@ -46,35 +46,32 @@ test("upload checks the whole batch and applies only after confirmation", async 
       })),
     );
     const row = page.getByRole("article", { name, exact: true });
+    const summary = page.locator(".import-actions").getByRole("status");
     await expect(row.getByRole("progressbar")).toBeVisible();
-    await expect(
-      page.locator(".import-actions").getByRole("status"),
-    ).toHaveText("共2个文件，正在检查…");
+    await expect(summary).toHaveText("共2个文件，正在上传…");
     await expect(row).toContainText(/上传中 \d+%/);
     await expect(
       page.getByRole("button", { name: "导入", exact: true }),
     ).toHaveCount(0);
     releaseUpload();
     await expect(row).toContainText("正在检查轨迹");
+    await expect(summary).toHaveText("共2个文件，正在检查轨迹…");
     releasePreview();
     const confirm = page.getByRole("button", {
       name: "导入",
       exact: true,
     });
     await expect(confirm).toBeEnabled();
-    await expect(
-      page.locator(".import-actions").getByRole("status"),
-    ).toHaveText("共2个文件，待导入2个。");
+    await expect(summary).toHaveText("共2个文件，待导入2个。");
     expect(previews).toEqual([2]);
     expect(applies).toEqual([]);
     await confirm.click();
-    await expect(
-      page.locator(".import-actions").getByRole("status"),
-    ).toHaveText("共2个文件，已导入2个。", { timeout: 20000 });
+    await expect(summary).toHaveText("共2个文件，已导入2个。", {
+      timeout: 20000,
+    });
     expect(applies).toHaveLength(1);
 
     const input = page.getByLabel("上传输入文件");
-    const summary = page.locator(".import-actions").getByRole("status");
     const viewImported = page.getByRole("button", {
       name: "查看已导入轨迹",
       exact: true,

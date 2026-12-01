@@ -73,6 +73,7 @@ test.describe("high-density mobile map", () => {
     page,
     request,
   }) => {
+    test.setTimeout(60000);
     await resetDisplay(request);
     await page.setViewportSize({ width: 360, height: 626 });
     await page.goto("/map?panel=none");
@@ -84,18 +85,23 @@ test.describe("high-density mobile map", () => {
       { width: 360, height: 626 },
     ]) {
       await page.setViewportSize(viewport);
-      const canvas = page.locator(".maplibregl-canvas");
-      await expect
-        .poll(async () => {
-          const bounds = (await canvas.boundingBox())!;
+      // High-density software rendering can take several frames to finish a rotation.
+      await page.waitForFunction(
+        ({ width, height }) => {
+          const bounds = document
+            .querySelector(".maplibregl-canvas")
+            ?.getBoundingClientRect();
           return (
+            bounds &&
             bounds.x <= 0 &&
             bounds.y <= 0 &&
-            bounds.x + bounds.width >= viewport.width &&
-            bounds.y + bounds.height >= viewport.height
+            bounds.right >= width &&
+            bounds.bottom >= height
           );
-        })
-        .toBe(true);
+        },
+        viewport,
+        { timeout: 15000 },
+      );
       const before = await page.evaluate(() => window.renderer!.state.camera);
       await page.mouse.move(viewport.width / 2, viewport.height / 2);
       await page.mouse.down();
