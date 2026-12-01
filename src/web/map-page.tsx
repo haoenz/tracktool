@@ -181,9 +181,6 @@ function Editor({ initial }: { initial: Bootstrap }) {
   );
   const hasDraft = Object.values(drafts).some(Boolean);
   const [editMap, setEditMap] = useState<EditMap>();
-  const cameraSave = useRef<ReturnType<typeof setTimeout> | undefined>(
-    undefined,
-  );
   const batch = browseBatch;
   const setBatch = setBrowseBatch;
   const state = mapState;
@@ -908,13 +905,8 @@ function Editor({ initial }: { initial: Bootstrap }) {
     // Initial layout may constrain the camera before overview bounds arrive.
     // Only later camera changes should cancel the first automatic fit.
     if (!starting) fitted.current = true;
-    // "moveend" fires after every pan; defer the session write so a drag does
-    // not serialize storage on each stop.
-    if (cameraSave.current) clearTimeout(cameraSave.current);
-    cameraSave.current = setTimeout(
-      () => rememberCamera(initial.initialArchive, camera),
-      400,
-    );
+    // A reload immediately after moveend must restore the finished gesture.
+    rememberCamera(initial.initialArchive, camera);
     setState((prev) => ({ ...prev, camera }));
   };
   viewportHandlers.current.error = (error) => {

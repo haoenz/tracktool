@@ -260,9 +260,19 @@ test("export apply failure leaves a retryable result instead of a pending state"
     page.getByRole("button", { name: "导出", exact: true }),
   ).toBeEnabled();
   await page.unroute("**/api/work/tasks/*/apply");
+  const receipt = Promise.withResolvers<void>();
+  await page.route("**/api/work/tasks/*/download-complete", async (route) => {
+    await receipt.promise;
+    await route.continue();
+  });
   const download = page.waitForEvent("download");
-  await page.getByRole("button", { name: "导出", exact: true }).click();
-  expect((await download).suggestedFilename()).toBe("Archive.zip");
+  try {
+    await page.getByRole("button", { name: "导出", exact: true }).click();
+    expect((await download).suggestedFilename()).toBe("Archive.zip");
+    await expect(page.getByRole("heading", { name: "导出完成" })).toBeVisible();
+  } finally {
+    receipt.resolve();
+  }
   await expect(page.getByRole("heading", { name: "下载完成" })).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
 });

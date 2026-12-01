@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { TRACK_KINDS } from "../shared/track-style.js";
 import type { WorkRequest, WorkTask } from "../shared/work.js";
@@ -116,6 +116,7 @@ function ArchiveExport({
   entries?: string[];
 }) {
   const { archive } = useWorkspace();
+  const queryClient = useQueryClient();
   const [options, setOptions] = useState<WorkRequest["options"]>(
     operation === "archive:backup"
       ? { format: "zip-deflate", compression: "extreme" }
@@ -147,7 +148,13 @@ function ArchiveExport({
         {},
       );
       setTask(applied);
-      await downloadWorkFiles(await waitForWorkTask(applied.id));
+      const completed = await waitForWorkTask(applied.id);
+      try {
+        await downloadWorkFiles(completed);
+      } finally {
+        // Polling stops at export completion, before download receipts arrive.
+        await queryClient.invalidateQueries({ queryKey: ["task", applied.id] });
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

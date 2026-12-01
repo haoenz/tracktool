@@ -70,24 +70,28 @@ for (const [width, colorScheme] of [
       await page.goto("/map");
       const startup = page.locator(".startup-screen");
       await expect(startup).toBeVisible();
-      expect(await startup.boundingBox()).toEqual({
-        x: 0,
-        y: 0,
-        width,
-        height: 800,
-      });
+      await expect
+        .poll(() => startup.boundingBox())
+        .toEqual({
+          x: 0,
+          y: 0,
+          width,
+          height: 800,
+        });
       await expect(page.locator("html")).toHaveCSS("color-scheme", colorScheme);
       releaseBootstrap();
       await expect
         .poll(() => page.evaluate(() => window.startupProbe.blocked()))
         .toBeGreaterThan(0);
       await expect(startup).toBeVisible();
-      expect(await startup.boundingBox()).toEqual({
-        x: 0,
-        y: 0,
-        width,
-        height: 800,
-      });
+      await expect
+        .poll(() => startup.boundingBox())
+        .toEqual({
+          x: 0,
+          y: 0,
+          width,
+          height: 800,
+        });
       expect(
         await page.evaluate(() =>
           document.elementFromPoint(1, 1)?.matches(".startup-screen"),

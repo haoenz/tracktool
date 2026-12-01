@@ -26,7 +26,8 @@ for (let i = 0; i < 24; i++)
 function session(command) {
   const child = spawn("script", ["-qefc", command, "/dev/null"], {
     cwd: dir,
-    env,
+    // The PTY models a user's interactive terminal even on a CI runner.
+    env: { ...env, CI: "false", CONTINUOUS_INTEGRATION: "false" },
     stdio: ["pipe", "pipe", "pipe"],
   });
   let text = "",
