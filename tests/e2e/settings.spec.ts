@@ -716,6 +716,16 @@ test("railway modes share one layer and incompatible basemaps preserve its setti
 test("map content hides inherited controls and lists every feature category", async ({
   page,
 }) => {
+  test.setTimeout(60_000);
+  const switchBasemap = async (id: string) => {
+    await pickBasemap(page, id);
+    // Controls describe the active map while its replacement loads.
+    await expect
+      .poll(() => page.evaluate(() => window.renderer?.state.style.basemap), {
+        timeout: 20_000,
+      })
+      .toBe(id);
+  };
   await page.route("**/api/bootstrap", async (route) => {
     const response = await route.fetch();
     const body = await response.json();
@@ -748,14 +758,14 @@ test("map content hides inherited controls and lists every feature category", as
   await expect(
     buildings.getByRole("radio", { name: "关闭", exact: true }),
   ).toBeChecked();
-  await pickBasemap(page, "osm-standard");
+  await switchBasemap("osm-standard");
   await expect(
     page.getByRole("radiogroup", { name: "道路", exact: true }),
   ).toHaveCount(0);
   await expect(
     page.getByRole("combobox", { name: "路网", exact: true }),
   ).toHaveCount(0);
-  await pickBasemap(page, "vector");
+  await switchBasemap("vector");
   await expect(
     buildings.getByRole("radio", { name: "关闭", exact: true }),
   ).toBeChecked();
