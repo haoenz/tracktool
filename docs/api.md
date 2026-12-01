@@ -94,7 +94,7 @@ EditApply 只含 `{schema:1,archive_id,preview_id,preview_sha256,request_key}`�
 
 ## 出图与导出
 
-`POST /api/print` 接收 `{document}`。document 为 `tracktool-print` schema 1：`archive`、`title`、`camera`、`frame`、`output`、`style` 和 `tracks:[{entry,sha256}]`。服务端按当前轨迹库解析 tracks（仅按 entry 路径匹配），缺失轨迹跳过；然后用概览矢量瓦片渲染 PNG，不再读取完整工程或完整轨迹。返回 `{job,warnings}`；轨迹缺失、更新或 archive 路径不同时返回提示，始终使用服务当前配置的轨迹库。
+`POST /api/print` 接收 `{document}`。出图文档必填 `format: "tracktool-print"`、`version: 2`、`template: "overview"`、`templateVersion: 1`，以及 `archive`、`title`、`camera`、`frame`、`output`、`style` 和 `tracks: [{entry, sha256}]`。服务端在当前配置的轨迹库中按成员路径匹配轨迹，用概览矢量瓦片渲染 PNG，成功返回 `{job,warnings}`。传入取景时的 `overviewVersion` 后，若概览版本、归档路径或选中轨迹发生变化，请求会失败，需重新取景。省略该字段时，缺失的轨迹会跳过，更新的轨迹使用当前内容，变更通过 warnings 返回。
 
 | 请求                           | 作用                                |
 | ------------------------------ | ----------------------------------- |

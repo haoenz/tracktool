@@ -84,6 +84,9 @@ const { createApp } = await import(
   { FileConfigStore } = await import(
     pathToFileURL(path.join(root, "dist/node/infrastructure/config-store.js"))
   ),
+  { printDocument } = await import(
+    pathToFileURL(path.join(root, "dist/node/shared/print.js"))
+  ),
   { MapResources } = await import(
     pathToFileURL(path.join(root, "dist/node/infrastructure/maps/resources.js"))
   );
@@ -150,24 +153,22 @@ try {
     (entry) => entry.entry === "Train/same.kml",
   );
   assert.ok(track);
-  await timed("overview_ready", async () => {
+  const version = await timed("overview_ready", async () => {
     const deadline = Date.now() + 120_000;
     while (Date.now() < deadline) {
       const overview = await (await api("/api/overview")).json();
-      if (overview.version && !overview.updating) return;
+      if (overview.version && !overview.updating) return overview.version;
       if (overview.state === "error") throw new Error(overview.error);
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
     throw new Error("轨迹概览准备超时");
   });
-  const document = {
-    ...state,
-    format: "tracktool-print",
-    version: 1,
+  const document = printDocument(
+    { ...state, title: "独立安装验收" },
     archive,
-    title: "独立安装验收",
-    tracks: [{ entry: track.entry, sha256: track.sha256 }],
-  };
+    [track],
+    version,
+  );
   const savedDocument = path.join(consumer, "map.json");
   await writeFile(savedDocument, JSON.stringify(document));
   const restored = JSON.parse(await readFile(savedDocument, "utf8"));
