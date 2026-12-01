@@ -21,6 +21,7 @@ import { FileConfigStore } from "../../dist/node/infrastructure/config-store.js"
 import { TaskQueue } from "../../dist/node/infrastructure/task-queue.js";
 import { SqliteTasks } from "../../dist/node/infrastructure/task-store.js";
 import { WorkFiles } from "../../dist/node/infrastructure/work-files.js";
+import { ArchiveClient } from "../../dist/node/infrastructure/archive/client.js";
 import { BusinessRunner } from "../../dist/node/infrastructure/work-runner.js";
 import { XmlWorkers } from "../../dist/node/infrastructure/xml/client.js";
 import { createApp } from "../../dist/node/server/app.js";
@@ -369,6 +370,64 @@ it("HTTP archive init, push, backup, download and delete call the shared service
     await readFile(source),
   );
 });
+it.each([false, true])(
+  "reports committed deletion after late cancellation, including a lost reply (%s)",
+  async (lostReply) => {
+    const { archive, call, settled } = await server();
+    const catalog = async () =>
+      (
+        await call<{ entries: { id: string }[] }>("/api/archive", {
+          path: archive,
+        })
+      ).entries;
+    const before = await catalog();
+    const target = before[0]!.id;
+    const preview = await call<WorkTask>("/api/work/preview", {
+      operation: "archive:delete",
+      archive,
+      options: { entryId: target },
+    });
+    expect((await settled(preview.id)).status).toBe("succeeded");
+    const committed = Promise.withResolvers<void>(),
+      release = Promise.withResolvers<void>();
+    const execute = ArchiveClient.prototype.execute;
+    const spy = vi
+      .spyOn(ArchiveClient.prototype, "execute")
+      .mockImplementation(async function (
+        this: ArchiveClient,
+        request,
+        signal,
+      ) {
+        const result = await execute.call(this, request, signal);
+        if (request.kind === "delete") {
+          committed.resolve();
+          await release.promise;
+          if (lostReply) throw new AppError("CANCELLED", "操作已取消");
+        }
+        return result;
+      });
+    try {
+      const task = await call<WorkTask>(
+        `/api/work/tasks/${preview.id}/apply`,
+        {},
+      );
+      await committed.promise;
+      const current = await call<WorkTask>(`/api/work/tasks/${task.id}`);
+      await call(`/api/work/tasks/${task.id}/cancel`, {
+        revision: current.revision,
+      });
+      release.resolve();
+      expect(await settled(task.id)).toMatchObject({
+        status: "succeeded",
+        output: { committed: true, data: { deletion: {} } },
+      });
+      expect((await catalog()).map((e) => e.id)).not.toContain(target);
+    } finally {
+      release.resolve();
+      spy.mockRestore();
+    }
+  },
+);
 it.each([
   { operation: "archive:backup", options: {} },
   {
