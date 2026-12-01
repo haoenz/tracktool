@@ -21,6 +21,7 @@ import {
 } from "../../dist/node/infrastructure/archive/database.js";
 import { downloadBytes } from "../../dist/node/infrastructure/archive/download.js";
 import { EditPreviews } from "../../dist/node/infrastructure/archive/edit-previews.js";
+import * as durable from "../../dist/node/infrastructure/durable-files.js";
 import {
   operationDetail,
   trackDetail,
@@ -240,12 +241,18 @@ it("splits independent journeys atomically, restores their whole group and preve
       category: "Train" as const,
       segment_ids: [s.segment_id],
     }));
+  const hashes = vi.spyOn(durable, "digest");
+  cleanup.push(() => hashes.mockRestore());
   const p = await f.previews.create(
-      f.file,
-      randomUUID(),
-      f.request({ kind: "split_journey", outputs }),
-    ),
-    result = f.previews.apply(f.file, apply(p));
+    f.file,
+    randomUUID(),
+    f.request({ kind: "split_journey", outputs }),
+  );
+  for (const output of p.outputs)
+    expect(
+      hashes.mock.results.filter((r) => r.value === output.sha256),
+    ).toHaveLength(1);
+  const result = f.previews.apply(f.file, apply(p));
   expect(result.entries.map((e) => e.state)).toEqual([
     "superseded",
     "active",
@@ -328,6 +335,38 @@ it("rejects incomplete journey partitions and handles a path conflict arising af
   transaction(f.file, true, (db) => addEntry(db, "n1.kml", raw, null));
   const before = snap(f.file);
   expect(() => f.previews.apply(f.file, apply(p))).toThrow();
+  expect(snap(f.file)).toEqual(before);
+});
+it("requires a new preview for journey splits prepared before sample ownership was checked", async () => {
+  const f = await fixture();
+  const outputs = f.detail.segments.map((s) => ({
+    path: s.segment_id + ".kml",
+    category: null,
+    segment_ids: [s.segment_id],
+  }));
+  const preview = await f.previews.create(
+    f.file,
+    randomUUID(),
+    f.request({ kind: "split_journey", outputs }),
+  );
+  const db = new Database(f.state);
+  try {
+    const { manifest } = db
+      .prepare(
+        "SELECT json_set(manifest,'$.publish.algorithm_version','split-journey-v1') manifest FROM edit_previews WHERE id=?",
+      )
+      .get(preview.preview_id) as { manifest: string };
+    preview.preview_sha256 = hashJson(JSON.parse(manifest));
+    db.prepare("UPDATE edit_previews SET manifest=?,sha256=? WHERE id=?").run(
+      manifest,
+      preview.preview_sha256,
+      preview.preview_id,
+    );
+  } finally {
+    db.close();
+  }
+  const before = snap(f.file);
+  expect(() => f.previews.apply(f.file, apply(preview))).toThrow("请重新预览");
   expect(snap(f.file)).toEqual(before);
 });
 it("restores a fixed historical version with its original IDs and settings while retaining later versions", async () => {

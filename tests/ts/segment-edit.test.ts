@@ -141,6 +141,71 @@ it("keeps Placemark samples aligned on prune and refuses ambiguous ownership or 
   ).toThrow("无法唯一分配");
 });
 
+it("partitions bound Placemark samples between journeys and rewrites both ends of each reference", () => {
+  const schema = (id: string, samples: number[]) =>
+    `<SchemaData id="${id}" schemaUrl="#fields"><gx:SimpleArrayData name="speed">${samples.map((n) => `<gx:value>${n}</gx:value>`).join("")}</gx:SimpleArrayData></SchemaData>`;
+  const binding = (data: string, geometry: string) =>
+    `<tt:sampleSource xmlns:tt="urn:tracktool:display:2" data="#${data}" geometry="#${geometry}"/>`;
+  const make = (links: string, first = [11, 12]) =>
+    source(
+      encode(
+        kmlRoot(
+          `<Document><Schema id="fields"><gx:SimpleArrayField name="speed" type="double"/></Schema><Placemark><ExtendedData><Data name="device"><value>recorder</value></Data>${schema("s1", first)}${schema("s2", [21, 22])}${links}</ExtendedData><MultiGeometry>${["a", "b"].map((id) => `<gx:Track id="${id}"><gx:coord>1 0</gx:coord><gx:coord>2 0</gx:coord></gx:Track>`).join("")}</MultiGeometry></Placemark><Placemark>${line("3,0 4,0", "other")}</Placemark></Document>`,
+        ),
+      ),
+    );
+  const split = (
+    input: SegmentInput,
+    selected = input.settings.order.slice(0, 2),
+  ) =>
+    composeGroups(
+      input,
+      [],
+      selected.map((segment_id) => ({
+        seed: segment_id,
+        segments: [{ version_id: input.version_id, segment_id }],
+      })),
+    );
+  const links = binding("s1", "a") + binding("s2", "b");
+  const outputs = split(make(links));
+  for (const [i, { raw }] of outputs.entries()) {
+    expect(values(raw, "//gx:value")).toEqual(
+      i === 0 ? ["11", "12"] : ["21", "22"],
+    );
+    expect(values(raw, "//kml:Data/kml:value")).toEqual(["recorder"]);
+    const link = "//*[local-name()='sampleSource']";
+    for (const [reference, target] of [
+      [link + "/@geometry", "//gx:Track"],
+      [link + "/@data", "//kml:SchemaData"],
+      ["//kml:SchemaData/@schemaUrl", "//kml:Schema"],
+    ] as const) {
+      const ids = values(raw, target + "/@id");
+      expect(ids).toHaveLength(1);
+      expect(values(raw, reference)).toEqual(["#" + ids[0]]);
+    }
+  }
+  const ambiguous = make("");
+  expect(() => split(ambiguous)).toThrow("无法唯一分配");
+  expect(() => split(make(links, [11]))).toThrow("长度");
+  expect(() => split(make(links + binding("missing", "a")))).toThrow(
+    "引用缺失",
+  );
+  expect(
+    values(
+      split(ambiguous, [ambiguous.settings.order[2]!])[0]!.raw,
+      "//gx:value",
+    ),
+  ).toEqual([]);
+  const implicit = source(
+    encode(
+      kmlRoot(
+        `<Placemark><ExtendedData>${schema("s", [1, 2]).replace(' schemaUrl="#fields"', "")}</ExtendedData><LineString><coordinates>1,0 2,0</coordinates></LineString></Placemark>`,
+      ),
+    ),
+  );
+  expect(values(split(implicit)[0]!.raw, "//gx:value")).toEqual(["1", "2"]);
+});
+
 it("parses a many-segment source once across journey outputs and preserves selected order", () => {
   const input = source(
     encode(
