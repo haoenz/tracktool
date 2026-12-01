@@ -465,6 +465,21 @@ export function editSegments(
       const s = input.segments[at]!,
         node = nodes[at]!,
         select = sampleTemplate(node, s.point_count);
+      const namespace = ns(doc);
+      const placemark = node.get("ancestor::kml:Placemark[1]", namespace);
+      const arrays = elements(
+        placemark?.find("./kml:ExtendedData//gx:SimpleArrayData", namespace) ??
+          [],
+      );
+      if (
+        arrays.length &&
+        (op.kind === "split_segment" ||
+          placemark!.find(
+            ".//gx:Track | .//kml:LineString | .//kml:Point | .//kml:Polygon | .//kml:Model[not(ancestor::gx:Track)] | .//kml:LinearRing",
+            namespace,
+          ).length !== 1)
+      )
+        fail("地标级逐点数组无法唯一分配到多个几何，不能安全编辑");
       if (op.kind === "split_segment") {
         const cuts = [...op.after_point_indices].sort((a, b) => a - b);
         if (
@@ -519,6 +534,17 @@ export function editSegments(
         );
       } else {
         const ranges = keptRanges(op.ranges, s.point_count);
+        for (const array of arrays) {
+          const values = elements(array.find("./gx:value", namespace));
+          if (values.length !== s.point_count)
+            fail("地标级逐点数组长度与轨迹点数不一致");
+          let range = 0;
+          for (const [i, value] of values.entries()) {
+            while (range < ranges.length && i >= ranges[range]!.end) range++;
+            if (range === ranges.length || i < ranges[range]!.start)
+              value.remove();
+          }
+        }
         const removed = settings.gaps.filter(
           (gap) =>
             (gap.from === s.segment_id &&
