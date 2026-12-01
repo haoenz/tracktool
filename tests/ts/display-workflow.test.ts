@@ -391,6 +391,104 @@ it("simplifies each collection segment in meters and keeps original aligned samp
   }
   expect(Buffer.from(f.store.readBytes(f.file, entry))).toEqual(source);
 });
+it("opts into segment-linked Placemark samples in a single Placemark and preserves them on re-export", async () => {
+  const f = await fixture();
+  const data = (speeds: number[]) =>
+    `<ExtendedData><SchemaData schemaUrl="#device"><SimpleData name="note">only samples requested</SimpleData><gx:SimpleArrayData name="speed">${speeds.map((n) => `<gx:value>${n}</gx:value>`).join("")}</gx:SimpleArrayData></SchemaData></ExtendedData>`;
+  const line =
+    "<LineString><coordinates>10,1 11,1 12,1</coordinates></LineString>";
+  const track =
+    "<gx:Track><gx:coord>20 1</gx:coord><gx:coord>21 1</gx:coord><gx:coord>22 1</gx:coord></gx:Track>";
+  const entry = "Train/2026-11-19 samples.kml";
+  const source = Buffer.from(
+    `<kml xmlns="${namespaces.kml}" xmlns:gx="${namespaces.gx}"><Document><Schema id="device"><gx:SimpleArrayField name="speed" type="double"/></Schema><Placemark>${data([10, 20, 30])}${line}</Placemark><Placemark>${data([40, 50, 60])}${track}</Placemark><Placemark>${data([99])}${line}</Placemark><Placemark>${data([7, 8, 9])}<MultiGeometry>${line}${track}</MultiGeometry></Placemark></Document></kml>`,
+  );
+  const id = transaction(
+    f.file,
+    true,
+    (db) => addEntry(db, entry, source, "Train").id,
+  );
+  const hide = (id: string, indices: number[]) => {
+    const settings = trackDetail(f.file, id).settings;
+    f.versions.publish({
+      archive_id: readTransaction(f.file, archiveId),
+      request_key: randomUUID(),
+      kind: "presentation",
+      algorithm_version: "test",
+      params: {},
+      inputs: [f.versions.current(id)],
+      outputs: [
+        {
+          kind: "presentation",
+          entry_id: id,
+          settings: {
+            ...settings,
+            ignored: indices.map((i) => settings.order[i]!),
+          },
+        },
+      ],
+    });
+  };
+  hide(id, [4]);
+  const run = async (name: string, includePlacemarkSamples?: boolean) => {
+    const r = await f.writer.execute({
+      kind: "rebuild",
+      database: f.file,
+      output: path.join(f.dir, "samples"),
+      entries: [name],
+      collection: {
+        singlePlacemark: true,
+        categories: ["Train"],
+        rdpToleranceMeters: 100,
+        includePlacemarkSamples,
+      },
+    });
+    return { raw: readFileSync(r.paths![0]!), warnings: r.warnings };
+  };
+  const inspect = (bytes: Buffer) =>
+    withDocument(bytes, (doc) => {
+      const ns = { ...namespaces, tt: "urn:tracktool:display:2" };
+      expect(doc.find("//kml:Placemark", ns)).toHaveLength(1);
+      const ids = doc.find("//*[@id]/@id").map((a) => a.content);
+      expect(new Set(ids).size).toBe(ids.length);
+      const links = doc.find("//tt:sampleSource", ns);
+      expect(
+        doc.find("//kml:ExtendedData/kml:SchemaData/gx:SimpleArrayData", ns),
+      ).toHaveLength(links.length);
+      expect(doc.find("//kml:SimpleData", ns)).toHaveLength(0);
+      return links.map((link) => {
+        const target = (attr: string) =>
+          doc.get(`//*[@id='${link.get("@" + attr)!.content.slice(1)}']`)!;
+        const schema = target("data"),
+          geometry = target("geometry");
+        expect(ids).toContain(schema.get("@schemaUrl")!.content.slice(1));
+        return [
+          geometry.get("./gx:coord | ./kml:coordinates", ns)!.content,
+          schema.find(".//gx:value", ns).map((v) => v.content),
+        ];
+      });
+    });
+  expect(inspect((await run(entry)).raw)).toEqual([]);
+  const selected = await run(entry, true);
+  expect(inspect(selected.raw), JSON.stringify(selected.warnings)).toEqual([
+    ["10,1 11,1 12,1", ["10", "20", "30"]],
+    ["20 1", ["40", "50", "60"]],
+  ]);
+  expect(selected.warnings?.join(" ")).toContain("点数不符");
+  expect(selected.warnings?.join(" ")).toContain("无法确定");
+  const again = "Train/2026-11-20 again.kml";
+  const imported = transaction(
+    f.file,
+    true,
+    (db) => addEntry(db, again, selected.raw, "Train").id,
+  );
+  hide(imported, [0]);
+  const reexport = await run(again, true);
+  expect(inspect(reexport.raw)).toEqual([["20 1", ["40", "50", "60"]]]);
+  expect(reexport.warnings).toEqual([]);
+  expect(Buffer.from(f.store.readBytes(f.file, entry))).toEqual(source);
+});
+
 it("exports over 1000 source placemarks as one placemark with separate lines", async () => {
   const f = await fixture();
   const entry = "Train/undated.kml";

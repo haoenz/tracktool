@@ -12,10 +12,18 @@ const categories = z
 
 const rdpToleranceMeters = z.number().finite().nonnegative().optional();
 
+const collectionOptions = z
+  .object({
+    singlePlacemark: z.boolean(),
+    includePlacemarkSamples: z.boolean().optional(),
+    categories,
+    rdpToleranceMeters,
+  })
+  .strict();
+export type CollectionOptions = z.infer<typeof collectionOptions>;
+
 export const CollectionOptionsSchema = z.union([
-  z
-    .object({ singlePlacemark: z.boolean(), categories, rdpToleranceMeters })
-    .strict(),
+  collectionOptions,
   // Stored task requests may still use the previous edition selector.
   z
     .object({
@@ -24,12 +32,11 @@ export const CollectionOptionsSchema = z.union([
       rdpToleranceMeters,
     })
     .strict()
-    .transform(({ edition, ...options }) => ({
+    .transform(({ edition, ...options }): CollectionOptions => ({
       singlePlacemark: edition === "mobile",
       ...options,
     })),
 ]);
-export type CollectionOptions = z.infer<typeof CollectionOptionsSchema>;
 
 export function collectionTargets(options?: CollectionOptions) {
   return TRACK_KINDS.filter(

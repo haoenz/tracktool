@@ -11,6 +11,7 @@ import { filenameDate } from "../../domain/archive.js";
 import { AppError } from "../../domain/errors.js";
 import { kmlRoot, xmlText } from "../../domain/kml-edit.js";
 import { syncDirectory, syncFile, temporary } from "../durable-files.js";
+import type { PlacemarkSamples } from "../xml/placemark-samples.js";
 import { DISPLAY_NS } from "../xml/display-metadata.js";
 import { namespaces, withDocument } from "../xml/document.js";
 import { snapshot, transaction } from "./database.js";
@@ -25,6 +26,7 @@ type CollectionParts = {
   geometries: string[];
   schemas: string[];
   metadata: string[];
+  samples: string[];
 };
 
 const serialize = (nodes: XmlNode[]) =>
@@ -65,7 +67,13 @@ export async function rebuild({
       const items = new Map<Category, CollectionParts>(
         targets.map(({ category }) => [
           category,
-          { months: new Map(), geometries: [], schemas: [], metadata: [] },
+          {
+            months: new Map(),
+            geometries: [],
+            schemas: [],
+            metadata: [],
+            samples: [],
+          },
         ]),
       );
       for (const row of rows) {
@@ -76,12 +84,17 @@ export async function rebuild({
         const group = items.get(row.category);
         if (!group) continue;
         try {
+          const samples: PlacemarkSamples | undefined =
+            collection?.singlePlacemark && collection.includePlacemarkSamples
+              ? { data: [], links: [], warnings: [] }
+              : undefined;
           const raw = exportDisplay(
             db,
             row.path,
             undefined,
             true,
             collection?.rdpToleranceMeters,
+            samples,
           );
           withDocument(raw, (doc) => {
             if (collection?.singlePlacemark !== false) {
@@ -98,6 +111,12 @@ export async function rebuild({
               group.schemas.push(
                 serialize(doc.find("//kml:Document/kml:Schema", ns)),
               );
+              if (samples) {
+                group.samples.push(samples.data.join(""));
+                group.metadata.push(samples.links.join(""));
+                for (const message of new Set(samples.warnings))
+                  warnings.push(`${row.path}：${message}`);
+              }
               group.metadata.push(serialize(doc.find("//tt:display", ns)));
             }
             if (!collection?.singlePlacemark) {
@@ -120,14 +139,15 @@ export async function rebuild({
       }
       const files: { name: string; xml: string }[] = [];
       for (const { category, singlePlacemark, name: filename } of targets) {
-        const { months, schemas, geometries, metadata } = items.get(category)!;
+        const { months, schemas, geometries, metadata, samples } =
+          items.get(category)!;
         const [name, color] = styles[category];
         const lineStyle = `<LineStyle><color>${color}</color><width>3</width></LineStyle>`;
         if (singlePlacemark) {
           files.push({
             name: filename,
             xml: kmlRoot(
-              `<Document>${schemas.join("")}<Placemark><name>${name}</name><Style>${lineStyle}</Style><ExtendedData>${metadata.join("")}</ExtendedData><MultiGeometry>${geometries.join("")}</MultiGeometry></Placemark></Document>`,
+              `<Document>${schemas.join("")}<Placemark><name>${name}</name><Style>${lineStyle}</Style><ExtendedData>${samples.join("")}${metadata.join("")}</ExtendedData><MultiGeometry>${geometries.join("")}</MultiGeometry></Placemark></Document>`,
             ),
           });
           continue;

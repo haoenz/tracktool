@@ -19,6 +19,10 @@ import {
   type DisplayMetadata,
 } from "./display-metadata.js";
 import { namespaces, withDocument } from "./document.js";
+import {
+  collectPlacemarkSamples,
+  type PlacemarkSamples,
+} from "./placemark-samples.js";
 import { simplifyTrack } from "./simplify-track.js";
 import { readTrackData } from "./trackdata.js";
 
@@ -37,6 +41,7 @@ export function displayKml(
   input: SegmentInput,
   showTunnels = true,
   rdpToleranceMeters = 0,
+  samples?: PlacemarkSamples,
 ): Uint8Array {
   return withDocument(input.raw, (doc) => {
     const view = evaluatePresentation(
@@ -57,8 +62,9 @@ export function displayKml(
         view.segments.map((s, i) => [s.segment_id, `${prefix}-s${i}`]),
       );
     const remap = new Map<string, string>();
+    const hidden: XmlElement[] = [];
     for (const [id, node] of nodes) {
-      if (!visible.has(id)) node.remove();
+      if (!visible.has(id)) hidden.push(node);
       else {
         const old = node.attr("id");
         if (old) {
@@ -68,6 +74,20 @@ export function displayKml(
         node.setAttr("id", ids.get(id)!);
       }
     }
+    const collect =
+      samples &&
+      collectPlacemarkSamples(
+        doc,
+        new Map(
+          view.segments.map((s) => [
+            ids.get(s.segment_id)!,
+            s.longitude.length,
+          ]),
+        ),
+        remap,
+        samples,
+      );
+    for (const node of hidden) node.remove();
     if (rdpToleranceMeters > 0) {
       for (const segment of view.segments)
         simplifyTrack(
@@ -159,6 +179,7 @@ export function displayKml(
     const bytes = Buffer.from(out);
     if (bytes.length > 128 * 1024 ** 2)
       throw new AppError("USER_INPUT", "展示导出超过 128 MiB");
+    collect?.();
     return bytes;
   });
 }

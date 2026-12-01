@@ -350,6 +350,8 @@ test("library entry points and favicon work on mobile", async ({
   await page.getByRole("option", { name: "聚合KML", exact: true }).click();
   const single = page.getByRole("checkbox", { name: "单个Placemark" });
   await expect(single).not.toBeChecked();
+  const samples = page.getByRole("checkbox", { name: "包含地标逐点数据" });
+  await expect(samples).toHaveCount(0);
   const categories = page.getByRole("group", { name: "类别", exact: true });
   await expect(categories.getByRole("checkbox", { checked: true })).toHaveCount(
     3,
@@ -364,6 +366,8 @@ test("library entry points and favicon work on mobile", async ({
   ).toBeDisabled();
   await tolerance.fill("12.5");
   await single.check();
+  await expect(samples).not.toBeChecked();
+  await samples.check();
   for (const choice of await categories.getByRole("checkbox").all())
     await choice.uncheck();
   await expect(
@@ -386,6 +390,7 @@ test("library entry points and favicon work on mobile", async ({
   expect((await request).postDataJSON().options.collection).toMatchObject({
     rdpToleranceMeters: 12.5,
     singlePlacemark: true,
+    includePlacemarkSamples: true,
     categories: ["Train"],
   });
   const download = await kmlDownload;
