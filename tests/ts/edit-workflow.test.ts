@@ -307,6 +307,19 @@ it("rejects incomplete journey partitions and handles a path conflict arising af
       f.request({ kind: "split_journey", outputs: [outputs[0]!, outputs[0]!] }),
     ),
   ).rejects.toThrow("只能分配");
+  await expect(
+    f.previews.create(
+      f.file,
+      randomUUID(),
+      f.request({
+        kind: "split_journey",
+        outputs: [
+          { ...outputs[0]!, path: "2025-02-29 新行程.kml" },
+          ...outputs.slice(1),
+        ],
+      }),
+    ),
+  ).rejects.toThrow("日期无效");
   const p = await f.previews.create(
     f.file,
     randomUUID(),

@@ -4,7 +4,7 @@ import type {
   ArchiveResult,
   Category,
 } from "../domain/archive.js";
-import { entryName, filenameDate } from "../domain/archive.js";
+import { entryName } from "../domain/archive.js";
 import { tagMap } from "../domain/config.js";
 import { AppError, checkCancelled, errorInfo } from "../domain/errors.js";
 import { validateExport } from "../domain/export-format.js";
@@ -129,7 +129,6 @@ export class KmlService {
           "无法识别活动标签，请设置 TrackTags 或选择活动标签",
         );
       const name = adjustment?.name ?? source.name;
-      filenameDate(name);
       entries.push({
         source: source.path,
         category: kind,

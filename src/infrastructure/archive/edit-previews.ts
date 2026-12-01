@@ -1,7 +1,7 @@
 import Database from "better-sqlite3";
 import { mkdirSync } from "node:fs";
 import path from "node:path";
-import { memberName } from "../../domain/archive.js";
+import { memberDate, memberName } from "../../domain/archive.js";
 import { AppError, checkCancelled } from "../../domain/errors.js";
 import { bindSegments } from "../../domain/presentation.js";
 import type {
@@ -390,9 +390,11 @@ export class EditPreviews {
         )
           throw new AppError("USER_INPUT", "新行程路径必须是不同的 KML 路径");
         readTransaction(file, (db) => {
-          for (const p of paths)
+          for (const p of paths) {
+            memberDate(p, true);
             if (db.prepare("SELECT 1 FROM archive_entries WHERE path=?").get(p))
               throw new AppError("USER_INPUT", `轨迹路径已存在：${p}`);
+          }
         });
         publish = {
           archive_id: request.archive_id,

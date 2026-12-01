@@ -47,6 +47,8 @@ export function importError(
     return { label: "文件名格式不正确", detail: message };
   if (message.startsWith("Filename must contain YYYY-MM-DD:"))
     return { label: "文件名缺少日期（YYYY-MM-DD）" };
+  if (message.startsWith("文件名中的日期无效："))
+    return { label: "文件名日期无效", detail: message };
   if (
     message.endsWith(": No extractable line tracks (gx:Track or LineString)") ||
     message.endsWith(": Empty line geometry; no coordinates")

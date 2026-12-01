@@ -1,7 +1,7 @@
 import type { ArchiveInput, Category } from "../domain/archive.js";
 import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
-import { entryName, filenameDate } from "../domain/archive.js";
+import { entryName } from "../domain/archive.js";
 import { parseBool, resolveApiKey, tagMap } from "../domain/config.js";
 import { AppError, checkCancelled, errorInfo } from "../domain/errors.js";
 import { createContext } from "../services/context.js";
@@ -322,12 +322,6 @@ export class BusinessRunner implements WorkRunner {
                   "无法识别活动标签，请选择活动标签",
                 );
               const name = adjustment?.name ?? source.name;
-              if (!/\d{4}-\d{2}-\d{2}/.test(name))
-                throw new AppError(
-                  "USER_INPUT",
-                  "名称需包含行程日期，例如 2026-10-01 徒步.kml",
-                );
-              filenameDate(name);
               const member = entryName(name, chosen);
               validated.set(file, {
                 source: source.path,

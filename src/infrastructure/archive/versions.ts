@@ -2,7 +2,7 @@ import { annotatedSettings } from "./gap-annotations.js";
 import type Database from "better-sqlite3";
 import { randomUUID } from "node:crypto";
 import { deflateSync } from "node:zlib";
-import { memberName, type Category } from "../../domain/archive.js";
+import { memberDate, memberName, type Category } from "../../domain/archive.js";
 import { AppError } from "../../domain/errors.js";
 import {
   validatePresentation,
@@ -467,7 +467,10 @@ export function publishVersions(
       category: output.kind === "version" ? output.category : old!.category,
       filename_date:
         output.kind === "version"
-          ? (/\d{4}-\d{2}-\d{2}/.exec(output.path)?.[0] ?? null)
+          ? memberDate(
+              output.path,
+              request.kind !== "import" && old?.path !== output.path,
+            )
           : old!.filename_date,
       sha256: output.kind === "version" ? digest(output.raw) : old!.sha256,
       state:

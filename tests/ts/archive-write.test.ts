@@ -519,6 +519,51 @@ it("direct import rejects changed or malformed input without committing earlier 
   }
 });
 
+it("validates calendar dates on push and preserves legacy ZIP paths with unknown dates", async () => {
+  const { directory, file, writer } = await initialized();
+  const input = {
+    source: fixture("2026-10-01 轨迹.kml"),
+    category: "Default" as const,
+    sha256: digest(raw),
+    member: "Default/2024-02-29.kml",
+  };
+  for (const date of ["2026-13-01", "2026-02-29", "2024-04-31"]) {
+    await expect(
+      writer.push({
+        kind: "push",
+        database: file,
+        entries: [input, { ...input, member: date + ".kml" }],
+      }),
+    ).rejects.toThrow("日期无效");
+  }
+  expect(writer.status(file).entries).toBe(0);
+  const saved = await writer.push({
+    kind: "push",
+    database: file,
+    entries: [input, input],
+  });
+  const id = saved.imported!.entries[0]!.id;
+  expect(saved.imported?.entries).toEqual([
+    { id, created: true },
+    { id, created: false },
+  ]);
+  const name = "Default/2026-13-01.kml",
+    zip = path.join(directory, "legacy.zip"),
+    dest = path.join(directory, "restored");
+  writeFileSync(zip, await zipBytes([[name, raw]]));
+  await writer.init(dest, zip);
+  const entry = transaction(path.join(dest, "archive.sqlite3"), false, (db) =>
+    db
+      .prepare("SELECT path,filename_date,sha256 FROM active_archive_entries")
+      .get(),
+  );
+  expect(entry).toEqual({
+    path: name,
+    filename_date: null,
+    sha256: digest(raw),
+  });
+});
+
 it("rolls back an import cancelled at the last pre-commit checkpoint", async () => {
   const { file } = await initialized();
   const cancel = new AbortController();
