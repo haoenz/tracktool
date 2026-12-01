@@ -214,7 +214,7 @@ pnpm cli track locations ENTRY_ID
 
 `fill-locations` 从当前活动轨迹展示快照取首末点，遵循段顺序和隐藏状态。段反转已体现在轨迹版本的坐标顺序中，连接线不作为独立端点。结果存入归档 SQLite，不改 KML 字节或 `PosStartName` / `PosEndName`。
 
-网页上传或 HTTP `archive:push` 在轨迹提交成功后会默认自动补全本批新入库轨迹的起终点行政区；配置 `auto_fill_locations=false` 可关闭。该步骤在入库提交之后尽力执行，失败只写入任务日志，不回滚已入库轨迹。`kml push` CLI 不触发自动补全，仍需显式运行 `track fill-locations`。
+网页上传或 HTTP `archive:push` 在提交成功后立即返回轨迹条目。已配置 Google API key 时，服务默认在后台补全本批新增轨迹的起终点行政区，可用 `auto_fill_locations=false` 关闭。HTTP 入库结果中的 `output.locationTaskId` 可用于查看补全结果，或单独取消、重试补全。`kml push` CLI 不触发自动补全，仍需显式运行 `track fill-locations`。
 
 支持 `--archive PATH`、`--entry ID`、`--limit N`（最多处理 N 条需要补全的轨迹）、`--language zh-CN`、`--api-key KEY`。密钥优先级仍为环境变量 `TRACKTOOL_GOOGLE_API_KEY` > 参数 > 配置。网络需要现有 HTTP/HTTPS 代理时，可用 `NODE_USE_ENV_PROXY=1 pnpm cli track fill-locations`。
 

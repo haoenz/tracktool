@@ -114,6 +114,37 @@ it("expired leases become interrupted, while queued work remains queued and live
   expect(a.read(second.id)?.status).toBe("queued");
   expect(a.claim("new")?.id).toBe(second.id);
 });
+it("persists a committed import and exactly one geocoding task before another process claims either lane", async () => {
+  const file = path.join(await tmp(), "tasks.sqlite3");
+  const store = new SqliteTasks(file);
+  const push = store.enqueue(body("archive:push"), undefined, true);
+  store.claim("importer");
+  const locations = { archiveId: "archive-one", entryIds: ["entry-one"] };
+  store.finish(push.id, "importer", "succeeded", {
+    output: { paths: [], committed: true },
+    fillLocations: locations,
+  });
+  store.close();
+  const reopened = new SqliteTasks(file),
+    competitor = new SqliteTasks(file);
+  cleanup.push(
+    () => reopened.close(),
+    () => competitor.close(),
+  );
+  const id = reopened.read(push.id)?.output?.locationTaskId;
+  expect(reopened.claim("background", "locations")).toMatchObject({
+    id,
+    request: { options: { locations } },
+  });
+  expect(competitor.claim("second-background", "locations")).toBeUndefined();
+  const next = reopened.enqueue(body("archive:status"));
+  expect(competitor.claim("foreground")?.id).toBe(next.id);
+  expect(reopened.claim("another-foreground")).toBeUndefined();
+  const queue = new TaskQueue(reopened, fake());
+  await expect(queue.preview(body("archive:fill-locations"))).rejects.toThrow(
+    "由成功的入库任务创建",
+  );
+});
 it("queue previews without writes, applies once, and rejects expired or changed plans", async () => {
   const d = await tmp();
   let fingerprint = "before",
@@ -1015,7 +1046,7 @@ it("per-file import names and activity tags match preview and atomic publication
     ).rejects.toThrow();
 });
 
-it("import automatically fills endpoint administrative locations when enabled", async () => {
+it("commits the import before geocoding, lets other tasks run, and independently cancels and retries the lookup", async () => {
   const { dir, config, call, settled } = await server();
   const archive = path.join(dir, "locations-archive");
   const source = path.join(dir, "2026-10-01 自动位置.kml");
@@ -1042,67 +1073,133 @@ it("import automatically fills endpoint administrative locations when enabled", 
   await run({ operation: "archive:init", archive });
   const realFetch = globalThis.fetch;
   const requested: string[] = [];
-  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
-    const url =
-      typeof input === "string"
-        ? input
-        : input instanceof URL
-          ? input.href
-          : input.url;
-    if (!url.startsWith("https://maps.googleapis.com/maps/api/geocode/json"))
-      return realFetch(input, init);
-    requested.push(url);
-    return Promise.resolve(
-      new Response(
-        JSON.stringify({
-          status: "OK",
-          results: [
-            {
-              address_components: [
-                {
-                  long_name: "中国",
-                  short_name: "CN",
-                  types: ["country", "political"],
-                },
-                {
-                  long_name: "浙江省",
-                  short_name: "ZJ",
-                  types: ["administrative_area_level_1", "political"],
-                },
-                {
-                  long_name: "杭州市",
-                  short_name: "HZ",
-                  types: ["locality", "political"],
-                },
-                {
-                  long_name: "西湖区",
-                  short_name: "XH",
-                  types: ["administrative_area_level_3", "political"],
-                },
-              ],
-              types: ["locality", "political"],
-              place_id: "test-place",
-            },
-          ],
-        }),
-        { status: 200, headers: { "content-type": "application/json" } },
-      ),
-    );
-  });
+  vi.stubGlobal(
+    "fetch",
+    async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url;
+      if (!url.startsWith("https://maps.googleapis.com/maps/api/geocode/json"))
+        return realFetch(input, init);
+      requested.push(url);
+      // The first endpoint was saved; keep the second pending until its task is cancelled.
+      if (requested.length === 2)
+        await delay(30_000, undefined, { signal: init!.signal! });
+      return Promise.resolve(
+        new Response(
+          JSON.stringify({
+            status: "OK",
+            results: [
+              {
+                address_components: [
+                  {
+                    long_name: "中国",
+                    short_name: "CN",
+                    types: ["country", "political"],
+                  },
+                  {
+                    long_name: "浙江省",
+                    short_name: "ZJ",
+                    types: ["administrative_area_level_1", "political"],
+                  },
+                  {
+                    long_name: "杭州市",
+                    short_name: "HZ",
+                    types: ["locality", "political"],
+                  },
+                  {
+                    long_name: "西湖区",
+                    short_name: "XH",
+                    types: ["administrative_area_level_3", "political"],
+                  },
+                ],
+                types: ["locality", "political"],
+                place_id: "test-place",
+              },
+            ],
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+    },
+  );
   const imported = await run({
     operation: "archive:push",
     archive,
     inputs: [source],
     options: { keep: true },
   });
-  expect(imported.output?.data).toMatchObject({
-    import_items: [{ tag: "火车", status: "new" }],
+  expect(imported.output).toMatchObject({
+    committed: true,
+    data: {
+      import_items: [
+        { tag: "火车", status: "new", entryId: expect.any(String) },
+      ],
+    },
   });
-  expect(requested).toHaveLength(2);
+  const id = imported.output!.locationTaskId!;
+  expect(id).toBeTruthy();
+  await until(
+    () => requested.length,
+    (n) => n === 2,
+  );
+  const status = await call<WorkTask>("/api/work/preview", {
+    operation: "archive:status",
+    archive,
+  });
+  expect((await settled(status.id)).status).toBe("succeeded");
+  const duplicatePlan = await call<WorkTask>("/api/work/preview", {
+    operation: "archive:push",
+    archive,
+    inputs: [source],
+  });
+  expect((await settled(duplicatePlan.id)).status).toBe("succeeded");
+  const child = await call<WorkTask>(`/api/work/tasks/${id}`);
+  expect(child.status).toBe("running");
+  await call(`/api/work/tasks/${id}/cancel`, { revision: child.revision });
+  expect((await settled(id)).status).toBe("cancelled");
+  const same = await call<WorkTask>(
+    `/api/work/tasks/${imported.previewId}/apply`,
+    {},
+  );
+  expect(same).toMatchObject({
+    id: imported.id,
+    status: "succeeded",
+    output: { locationTaskId: id },
+  });
   const db = new Database(path.join(archive, "archive.sqlite3"), {
     readonly: true,
   });
   try {
+    expect(db.prepare("SELECT id FROM active_archive_entries").all()).toEqual([
+      {
+        id: (imported.output!.data as { import_items: { entryId: string }[] })
+          .import_items[0]!.entryId,
+      },
+    ]);
+    expect(
+      db.prepare("SELECT count(*) n FROM track_endpoint_locations").get(),
+    ).toEqual({ n: 1 });
+    const retry = await call<WorkTask>(`/api/work/tasks/${id}/retry`, {});
+    expect(await settled(retry.id)).toMatchObject({
+      status: "succeeded",
+      output: { data: { saved: 1 } },
+    });
+    expect(requested).toHaveLength(3);
+    expect(requested[2]).toBe(requested[1]);
+    const duplicate = await call<WorkTask>(
+      `/api/work/tasks/${duplicatePlan.id}/apply`,
+      {},
+    );
+    const completed = await settled(duplicate.id);
+    expect(completed).toMatchObject({
+      status: "succeeded",
+      output: { data: { import_items: [{ status: "duplicate" }] } },
+    });
+    expect(completed.output?.locationTaskId).toBeUndefined();
     const rows = db
       .prepare(
         "SELECT endpoint,status,json_extract(location_json,'$.province') province FROM track_endpoint_locations ORDER BY endpoint",
@@ -1114,6 +1211,64 @@ it("import automatically fills endpoint administrative locations when enabled", 
     ]);
   } finally {
     db.close();
+  }
+});
+
+it("returns committed import IDs when a cancellation arrives between the archive commit and task settlement", async () => {
+  const { dir, archive, call, settled } = await server();
+  const source = path.join(dir, "2024-02-29 晚取消.kml");
+  await copyFile("tests/ts/fixtures/m4/2026-10-01 轨迹.kml", source);
+  const preview = await call<WorkTask>("/api/work/preview", {
+    operation: "archive:push",
+    archive,
+    inputs: [source],
+  });
+  expect((await settled(preview.id)).status).toBe("succeeded");
+  const execute = ArchiveClient.prototype.execute;
+  const committed = Promise.withResolvers<void>(),
+    reply = Promise.withResolvers<void>();
+  let signalAfterCommit: AbortSignal | undefined;
+  const spy = vi
+    .spyOn(ArchiveClient.prototype, "execute")
+    .mockImplementation(async function (this: ArchiveClient, req, signal) {
+      const result = await execute.call(this, req, signal);
+      if (req.kind === "push") {
+        signalAfterCommit = signal;
+        committed.resolve();
+        await reply.promise;
+      }
+      return result;
+    });
+  try {
+    const task = await call<WorkTask>(
+      `/api/work/tasks/${preview.id}/apply`,
+      {},
+    );
+    await committed.promise;
+    const current = await call<WorkTask>(`/api/work/tasks/${task.id}`);
+    await call(`/api/work/tasks/${task.id}/cancel`, {
+      revision: current.revision,
+    });
+    await until(() => signalAfterCommit?.aborted, Boolean);
+    reply.resolve();
+    const saved = await settled(task.id);
+    const catalog = await call<{ entries: { id: string; name: string }[] }>(
+      "/api/archive",
+      { path: archive },
+    );
+    const entry = catalog.entries.find((e) => e.name === path.basename(source));
+    expect(entry).toBeDefined();
+    expect(saved).toMatchObject({
+      status: "succeeded",
+      output: {
+        committed: true,
+        data: { import_items: [{ entryId: entry!.id, status: "new" }] },
+      },
+    });
+    expect(saved.output?.locationTaskId).toBeUndefined();
+  } finally {
+    reply.resolve();
+    spy.mockRestore();
   }
 });
 

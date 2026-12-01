@@ -604,7 +604,7 @@ export function addVersionedEntry(
   raw: Uint8Array,
   category: Category | null,
   location?: SourceLocation,
-): { id: string; path: string; sha256: string } {
+): { id: string; path: string; sha256: string; created: boolean } {
   const found = db
     .prepare("SELECT id,state FROM archive_entries WHERE path=?")
     .get(name) as { id: string; state: EntryState } | undefined;
@@ -612,7 +612,12 @@ export function addVersionedEntry(
     const old = currentEntry(db, found.id);
     if (old.sha256 !== digest(raw) || old.state !== "active")
       throw new AppError("USER_INPUT", `轨迹路径冲突；源文件已保留：${name}`);
-    return { id: old.entry_id, path: old.path, sha256: old.sha256 };
+    return {
+      id: old.entry_id,
+      path: old.path,
+      sha256: old.sha256,
+      created: false,
+    };
   }
   const entry = publishVersions(db, {
     archive_id: archiveId(db),
@@ -632,7 +637,12 @@ export function addVersionedEntry(
       },
     ],
   }).entries[0]!;
-  return { id: entry.entry_id, path: entry.path, sha256: entry.sha256 };
+  return {
+    id: entry.entry_id,
+    path: entry.path,
+    sha256: entry.sha256,
+    created: true,
+  };
 }
 
 export class VersionStore {

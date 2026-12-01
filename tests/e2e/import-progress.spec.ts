@@ -128,8 +128,9 @@ test("stopping precheck never imports and retry still requires confirmation", as
     if (request.url().endsWith("/apply")) applies.push(request.url());
   });
   const name = `2026-10-01 取消检查-${Date.now()}.kml`;
-  await page.clock.install();
-  await page.clock.pauseAt(new Date());
+  const now = Date.now();
+  await page.clock.install({ time: new Date(now - 60_000) });
+  await page.clock.pauseAt(now);
   try {
     await page.getByLabel("上传输入文件").setInputFiles({
       name,

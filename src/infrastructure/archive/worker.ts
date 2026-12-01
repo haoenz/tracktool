@@ -3,7 +3,7 @@ import { ArchiveWriter } from "./writer.js";
 import type { ArchiveRequest } from "../../domain/archive.js";
 import { parentPort } from "node:worker_threads";
 import { ArchiveStore } from "./store.js";
-import { errorInfo } from "../../domain/errors.js";
+import { AppError, errorInfo } from "../../domain/errors.js";
 import { xmlStats } from "../xml/document.js";
 import {
   databaseStats,
@@ -22,6 +22,7 @@ parentPort!.on(
     op: string;
     request?: ArchiveRequest;
     edit?: QueuedEdit;
+    cancelPush?: Int32Array<SharedArrayBuffer>;
     path: string;
     entries?: string[];
     name?: string;
@@ -60,7 +61,13 @@ parentPort!.on(
           result = await store.readTrackData(m.path, m.name!);
           break;
         case "write":
-          result = await writer.execute(m.request!, controller?.signal);
+          if (m.request?.kind === "push" && m.cancelPush) {
+            const flag = m.cancelPush;
+            result = await writer.push(m.request, () => {
+              if (Atomics.load(flag, 0))
+                throw new AppError("CANCELLED", "操作已取消");
+            });
+          } else result = await writer.execute(m.request!, controller?.signal);
           break;
         case "catalog":
           result = store.catalog(m.path);

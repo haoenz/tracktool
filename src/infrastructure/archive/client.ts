@@ -15,6 +15,7 @@ export type QueuedEdit = {
 };
 type Request = {
   edit?: QueuedEdit;
+  cancelPush?: Int32Array<SharedArrayBuffer>;
   op: string;
   request?: ArchiveRequest;
   path?: string;
@@ -56,6 +57,11 @@ export class ArchiveClient implements MapStore {
       };
       job.abort = () => {
         if (this.active === job) {
+          // Let the transaction report which side of COMMIT won the race.
+          if (job.request.cancelPush) {
+            Atomics.store(job.request.cancelPush, 0, 1);
+            return;
+          }
           if (
             job.request.op === "write" &&
             job.request.request?.kind === "backup"
@@ -141,7 +147,14 @@ export class ArchiveClient implements MapStore {
     return this.call<PublishResult>({ op: "edit-apply", path, edit }, signal);
   }
   execute(request: ArchiveRequest, signal?: AbortSignal) {
-    return this.call<ArchiveResult>({ op: "write", request }, signal);
+    const cancelPush =
+      request.kind === "push"
+        ? new Int32Array(new SharedArrayBuffer(4))
+        : undefined;
+    return this.call<ArchiveResult>(
+      { op: "write", request, cancelPush },
+      signal,
+    );
   }
   catalog(path: string) {
     return this.call<Catalog>({ op: "catalog", path });
@@ -170,7 +183,11 @@ export class ArchiveClient implements MapStore {
   async close() {
     this.closed = true;
     for (const job of [...this.queue]) job.abort();
-    if (this.active?.request.request?.kind === "backup" && this.worker) {
+    if (
+      (this.active?.request.request?.kind === "backup" ||
+        this.active?.request.cancelPush) &&
+      this.worker
+    ) {
       const worker = this.worker;
       const done = new Promise<void>((resolve) => {
         const complete = () => {
