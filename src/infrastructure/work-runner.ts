@@ -1,4 +1,4 @@
-import Database from "better-sqlite3";
+import type { ArchiveInput, Category } from "../domain/archive.js";
 import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
 import { entryName, filenameDate } from "../domain/archive.js";
@@ -12,7 +12,7 @@ import { collectionTargets } from "../shared/collection-export.js";
 import type { BatchResult, TaskEvent } from "../shared/contracts.js";
 import type { ImportItem, WorkOutput, WorkRequest } from "../shared/work.js";
 import { ArchiveClient } from "./archive/client.js";
-import { databasePath } from "./archive/database.js";
+import { databasePath, readTransaction } from "./archive/database.js";
 import { EditPreviews } from "./archive/edit-previews.js";
 import { fillEndpointLocations } from "./archive/endpoint-locations.js";
 import { readZip } from "./archive/zip.js";
@@ -23,6 +23,22 @@ import { LocalKmlFiles } from "./kml-files.js";
 import { WorkFiles } from "./work-files.js";
 import { WorkRequestInspector } from "./work-request.js";
 import { XmlWorkers } from "./xml/client.js";
+function importEntries(database: string, candidates: ArchiveInput[]) {
+  return readTransaction(database, (db) => {
+    // Start with the batch so SQLite probes the unique path index even in a large active archive.
+    const rows = db
+      .prepare(
+        `SELECT e.path,e.sha256,e.id FROM json_each(?) AS candidates
+         CROSS JOIN active_archive_entries AS e WHERE e.path=candidates.value`,
+      )
+      .all(JSON.stringify([...new Set(candidates.map((e) => e.member))])) as {
+      path: string;
+      sha256: string;
+      id: string;
+    }[];
+    return new Map(rows.map((row) => [row.path, row]));
+  });
+}
 class ScopedKmlFiles extends LocalKmlFiles {
   constructor(private readonly policy: WorkFiles) {
     super();
@@ -197,7 +213,8 @@ export class BusinessRunner implements WorkRunner {
       xml = new XmlWorkers(),
       archive = new ArchiveClient();
     const ctx = createContext({ config, mode, signal, report, xml }),
-      kml = new KmlService(new ScopedKmlFiles(this.files), xml, archive);
+      kmlFiles = new ScopedKmlFiles(this.files),
+      kml = new KmlService(kmlFiles, xml, archive);
     const o = request.options,
       input = request.inputs,
       first = input[0]!,
@@ -231,19 +248,10 @@ export class BusinessRunner implements WorkRunner {
       if (request.operation.startsWith("archive:")) {
         const kind = request.operation.slice(8);
         if (kind === "push") {
-          const files = await kmlInputs();
-          const db = new Database(database, {
-            readonly: true,
-            fileMustExist: true,
-          });
-          const existing = new Map(
-            (
-              db
-                .prepare(`SELECT path,sha256 FROM active_archive_entries`)
-                .all() as { path: string; sha256: string }[]
-            ).map((e) => [e.path, e.sha256]),
-          );
-          db.close();
+          const files = [...new Set(await kmlInputs())];
+          const validated = new Map<string, ArchiveInput>();
+          const tagChanges: { path: string; tag: string; sha256: string }[] =
+            [];
           const items: ImportItem[] = [];
           const failures = new Map<string, ReturnType<typeof errorInfo>>();
           const adjustments = new Map(
@@ -256,38 +264,19 @@ export class BusinessRunner implements WorkRunner {
             try {
               const adjustment = adjustments.get(file);
               const tag = adjustment?.tag;
-              const readPreview = async () => {
-                const source = await new ScopedKmlFiles(this.files).read(file);
-                const cached = await this.importPreviews.inspect(
-                  source,
-                  xml,
-                  tag,
-                  signal,
-                );
-                return {
-                  source: { ...source, sha256: cached.sha256 },
-                  content: { tag: cached.tag },
-                  category: (tags.get(cached.tag) ?? null) as
-                    "Default" | "Train" | "Flight" | null,
-                };
-              };
-              let { source, content, category } =
-                mode === "plan"
-                  ? await readPreview()
-                  : await kml.importContent(ctx, file);
-              sourceTag = content.tag || undefined;
-              if (tag !== undefined) {
-                category = (tags.get(tag) ?? null) as typeof category;
-                if (content.tag !== tag && mode === "apply") {
-                  await kml.setImportTag(ctx, file, tag);
-                  ({ source, content, category } = await kml.importContent(
-                    ctx,
-                    file,
-                  ));
-                  category = (tags.get(tag) ?? null) as typeof category;
-                }
-              }
-              const chosen = category ?? o.category;
+              const source = await kmlFiles.read(file);
+              const summary = await this.importPreviews.inspect(
+                source,
+                xml,
+                tag,
+                signal,
+              );
+              sourceTag = summary.tag || undefined;
+              if (tag !== undefined && !tags.has(tag))
+                throw new AppError("USER_INPUT", `未知活动标签：${tag}`);
+              const chosen = ((tag !== undefined ? tags.get(tag) : undefined) ??
+                o.category ??
+                tags.get(summary.tag)) as Category | undefined;
               if (!chosen)
                 throw new AppError(
                   "USER_INPUT",
@@ -300,28 +289,24 @@ export class BusinessRunner implements WorkRunner {
                   "名称需包含行程日期，例如 2026-10-01 徒步.kml",
                 );
               filenameDate(name);
-              const member = entryName(name, chosen),
-                sha = existing.get(member);
-              const status = !sha
-                ? "new"
-                : sha === source.sha256
-                  ? "duplicate"
-                  : "conflict";
+              const member = entryName(name, chosen);
+              validated.set(file, {
+                source: source.path,
+                member,
+                category: chosen,
+                sha256: summary.sha256,
+              });
+              if (tag !== undefined && tag !== summary.tag)
+                tagChanges.push({ path: file, tag, sha256: source.sha256 });
               items.push({
                 path: file,
                 member,
                 category: chosen,
-                tag: tag ?? (content.tag || undefined),
+                tag: tag ?? sourceTag,
                 sourceTag,
-                status,
-                reason:
-                  status === "new"
-                    ? "新增轨迹"
-                    : status === "duplicate"
-                      ? "与已有轨迹或本批次文件重复，将跳过"
-                      : "已有同名轨迹，但内容不同；请修改名称或移除此文件",
+                status: "new",
+                reason: "新增轨迹",
               });
-              if (!sha) existing.set(member, source.sha256);
             } catch (e) {
               if (e instanceof AppError && e.code === "CANCELLED") throw e;
               failures.set(file, errorInfo(e));
@@ -333,12 +318,31 @@ export class BusinessRunner implements WorkRunner {
                 reason: e instanceof Error ? e.message : String(e),
               });
             }
-            if (mode === "plan")
-              report({
-                type: "progress",
-                completed: items.length,
-                total: files.length,
-              });
+            report({
+              type: "progress",
+              completed: items.length,
+              total: files.length,
+            });
+          }
+          const candidates = [...validated.values()];
+          const existing = new Map(
+            [...importEntries(database, candidates)].map(([member, row]) => [
+              member,
+              row.sha256,
+            ]),
+          );
+          for (const item of items) {
+            if (item.status === "invalid") continue;
+            const { member, sha256 } = validated.get(item.path)!;
+            const prior = existing.get(member);
+            if (!prior) existing.set(member, sha256);
+            else if (prior === sha256) {
+              item.status = "duplicate";
+              item.reason = "与已有轨迹或本批次文件重复，将跳过";
+            } else {
+              item.status = "conflict";
+              item.reason = "已有同名轨迹，但内容不同；请修改名称或移除此文件";
+            }
           }
           output.data = { import_items: items };
           if (
@@ -351,10 +355,7 @@ export class BusinessRunner implements WorkRunner {
             );
           // Preview already validated every file; do not parse the batch a second time.
           // Conflicts retain their existing successful-plan status and are blocked by apply.
-          if (
-            mode === "plan" &&
-            !items.some((item) => item.status === "conflict")
-          ) {
+          if (!items.some((item) => item.status === "conflict")) {
             result = {
               items: items.map((item) =>
                 item.status === "invalid"
@@ -368,30 +369,24 @@ export class BusinessRunner implements WorkRunner {
               exitCode: items.some((item) => item.status === "invalid") ? 3 : 0,
             };
           }
-          if (mode === "apply")
-            result = await kml.push(
-              ctx,
-              files,
-              database,
-              o.category,
-              o.importFiles,
-            );
           if (mode === "apply") {
+            for (const change of tagChanges)
+              await kml.setImportTag(
+                ctx,
+                change.path,
+                change.tag,
+                change.sha256,
+              );
+            if (candidates.length)
+              await kml.archiveOperation(ctx, {
+                kind: "push",
+                database,
+                entries: candidates,
+              });
             output.committed = true;
-            const imported = new Database(database, {
-              readonly: true,
-              fileMustExist: true,
-            });
-            try {
-              for (const item of items) {
-                const entry = imported
-                  .prepare(`SELECT id FROM active_archive_entries WHERE path=?`)
-                  .get(item.member) as { id: string } | undefined;
-                item.entryId = entry?.id;
-              }
-            } finally {
-              imported.close();
-            }
+            const imported = importEntries(database, candidates);
+            for (const item of items)
+              item.entryId = imported.get(item.member!)?.id;
             if (parseBool(config.auto_fill_locations) ?? true)
               await this.fillImportedLocations(
                 database,

@@ -317,11 +317,20 @@ it("HTTP archive init, push, backup, download and delete call the shared service
     return value;
   }
   await run({ operation: "archive:init", archive });
-  await run({
+  const pushed = await run({
     operation: "archive:push",
     archive,
     inputs: [source],
     options: { category: "Default", keep: true },
+  });
+  expect(pushed.output?.data).toMatchObject({
+    import_items: [
+      {
+        category: "Default",
+        member: "Default/2026-10/2026-10-01 轨迹.kml",
+        entryId: expect.any(String),
+      },
+    ],
   });
   expect(
     (
@@ -1143,20 +1152,18 @@ it("incremental import previews reuse parsing while refreshing config, archive a
     const first = await preview();
     expect(first.status).toBe("succeeded");
     expect(xml.mock.calls.map((call) => call[1].kind)).toEqual([
-      "content",
-      "tracks",
-      "content",
-      "tracks",
+      "import-summary",
+      "import-summary",
     ]);
     overrides[0]!.name = "2026-10-02 改名.kml";
     await preview();
-    expect(xml).toHaveBeenCalledTimes(4);
+    expect(xml).toHaveBeenCalledTimes(2);
     overrides[0]!.tag = "徒步";
     await preview();
-    expect(xml).toHaveBeenCalledTimes(5);
-    expect(xml.mock.calls[4]![1].kind).toBe("edit");
+    expect(xml).toHaveBeenCalledTimes(3);
+    expect(xml.mock.calls[2]![1].kind).toBe("edit");
     await preview();
-    expect(xml).toHaveBeenCalledTimes(5);
+    expect(xml).toHaveBeenCalledTimes(3);
     const previousStat = await stat(files[1]!);
     const changed = Buffer.from(bytes.toString().replace("火车", "飞机"));
     expect(changed.length).toBe(bytes.length);
@@ -1176,7 +1183,7 @@ it("incremental import previews reuse parsing while refreshing config, archive a
         },
       ]),
     });
-    expect(xml).toHaveBeenCalledTimes(7);
+    expect(xml).toHaveBeenCalledTimes(4);
     const settings = await new FileConfigStore({ path: config }).load();
     settings["track_tag.Flight"] = (
       settings["track_tag.Flight"] as string[]
@@ -1195,7 +1202,7 @@ it("incremental import previews reuse parsing while refreshing config, archive a
         expect.objectContaining({ path: files[1], category: "Train" }),
       ]),
     });
-    expect(xml).toHaveBeenCalledTimes(7);
+    expect(xml).toHaveBeenCalledTimes(4);
     const copy = path.join(dir, "2026-10-01 另一个来源.kml");
     await writeFile(copy, changed);
     const other = await settled(
@@ -1208,8 +1215,12 @@ it("incremental import previews reuse parsing while refreshing config, archive a
         })
       ).id,
     );
+    xml.mockClear();
     const apply = await call<WorkTask>(`/api/work/tasks/${other.id}/apply`, {});
     expect((await settled(apply.id)).status).toBe("succeeded");
+    expect(
+      xml.mock.calls.filter((call) => call[1].kind === "import-summary"),
+    ).toHaveLength(0);
     await expect(
       call(`/api/work/tasks/${recategorized.id}/apply`, {}),
     ).rejects.toThrow();

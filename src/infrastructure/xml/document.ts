@@ -45,6 +45,7 @@ export function executeXml(
       kind:
         | "tracks"
         | "content"
+        | "import-summary"
         | "edit"
         | "segment-edit"
         | "analysis"

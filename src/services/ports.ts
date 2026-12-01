@@ -17,6 +17,7 @@ export interface ConfigStore {
 export type XmlOperation =
   | { kind: "import-line" }
   | { kind: "content" }
+  | { kind: "import-summary"; source: string }
   | { kind: "edit"; operation: EditOperation }
   | {
       kind: "segment-edit";

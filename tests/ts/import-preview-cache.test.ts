@@ -24,11 +24,10 @@ it("reuses validation and edited digests but invalidates by bytes, expiry and ca
     const first = await cache.inspect(input, { run });
     expect(first).toEqual({ tag: "火车", sha256: input.sha256 });
     expect(run.mock.calls.map((call) => call[1].kind)).toEqual([
-      "content",
-      "tracks",
+      "import-summary",
     ]);
     await cache.inspect({ ...input, name: "renamed.kml" }, { run });
-    expect(run).toHaveBeenCalledTimes(2);
+    expect(run).toHaveBeenCalledTimes(1);
     const changed = await cache.inspect(input, { run }, "徒步");
     const actual = await workers.run(bytes, {
       kind: "edit",
@@ -39,25 +38,25 @@ it("reuses validation and edited digests but invalidates by bytes, expiry and ca
     );
     expect(changed.tag).toBe("火车");
     await cache.inspect(input, { run }, "徒步");
-    expect(run).toHaveBeenCalledTimes(3);
+    expect(run).toHaveBeenCalledTimes(2);
     const edited = source(
       Buffer.from(bytes.toString().replace("火车", "飞机")),
     );
     expect((await cache.inspect(edited, { run })).tag).toBe("飞机");
-    expect(run).toHaveBeenCalledTimes(5);
+    expect(run).toHaveBeenCalledTimes(3);
     now = 101;
     await cache.inspect(input, { run });
-    expect(run).toHaveBeenCalledTimes(7);
+    expect(run).toHaveBeenCalledTimes(4);
     await cache.inspect(source(bytes, "/second.kml"), { run });
     await cache.inspect(source(bytes, "/third.kml"), { run });
     await cache.inspect(input, { run });
-    expect(run).toHaveBeenCalledTimes(13);
+    expect(run).toHaveBeenCalledTimes(7);
     const aborted = new AbortController();
     aborted.abort();
     await expect(
       cache.inspect(input, { run }, undefined, aborted.signal),
     ).rejects.toMatchObject({ code: "CANCELLED" });
-    expect(run).toHaveBeenCalledTimes(13);
+    expect(run).toHaveBeenCalledTimes(7);
   } finally {
     await workers.close();
   }

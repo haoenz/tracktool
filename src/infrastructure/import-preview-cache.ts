@@ -36,19 +36,12 @@ export class ImportPreviewCache {
       entry = { expires: now + this.ttl, edits: new Map() };
       try {
         entry.tag = (
-          await xml.run(source.bytes, { kind: "content" }, signal)
-        ).content!.tag;
-        const parsed = await xml.run(
-          source.bytes,
-          { kind: "tracks", source: source.path },
-          signal,
-        );
-        if (
-          !parsed.tracks?.tracks.some((track) =>
-            track.segments.some((segment) => segment.longitude.length > 0),
+          await xml.run(
+            source.bytes,
+            { kind: "import-summary", source: source.path },
+            signal,
           )
-        )
-          throw new AppError("USER_INPUT", "KML 中没有有效轨迹点");
+        ).content!.tag;
         checkCancelled(signal);
       } catch (error) {
         // Cancellation, worker failures and I/O failures must remain retryable.
