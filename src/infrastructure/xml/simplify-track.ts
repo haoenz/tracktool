@@ -11,9 +11,6 @@ export function simplifyTrack(
   const count = segment.longitude.length;
   if (count <= 2) return;
   const ns = { ...namespaces, kml: node.doc.root.namespaceUri };
-  const keep = rdpSamples(segment.longitude, segment.latitude, toleranceMeters);
-  if (!keep.includes(0)) return;
-
   // Preserve the whole segment when extensions cannot be mapped to samples unambiguously.
   if (
     node.get(
@@ -35,6 +32,8 @@ export function simplifyTrack(
     }
   }
   if (groups.some((group) => group.length && group.length !== count)) return;
+  const keep = rdpSamples(segment.longitude, segment.latitude, toleranceMeters);
+  if (!keep.includes(0)) return;
   if (segment.kind === "LineString") {
     const coordinates = node.get("./kml:coordinates", ns);
     if (!(coordinates instanceof XmlElement)) return;
