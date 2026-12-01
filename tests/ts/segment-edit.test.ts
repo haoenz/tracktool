@@ -101,6 +101,42 @@ function unchanged(raw: Uint8Array) {
   );
 }
 
+it("keeps Placemark samples aligned on prune and refuses ambiguous ownership or lengths", () => {
+  const make = (geometry: string, speeds: number[]) =>
+    source(
+      encode(
+        kmlRoot(
+          `<Placemark><ExtendedData><Data name="device"><value>recorder</value></Data><SchemaData><gx:SimpleArrayData name="speed">${speeds.map((n) => `<gx:value>${n}</gx:value>`).join("")}</gx:SimpleArrayData></SchemaData></ExtendedData>${geometry}</Placemark>`,
+        ),
+      ),
+    );
+  const geometry =
+    "<gx:Track><gx:coord>1 0</gx:coord><gx:coord>2 0</gx:coord><gx:coord>3 0</gx:coord></gx:Track>";
+  const prune = (input: SegmentInput) =>
+    editSegments(
+      input,
+      {
+        kind: "prune",
+        segment_id: input.segments[0]!.segment_id,
+        ranges: [{ start: 1, end: 2 }],
+      },
+      "prune",
+    );
+  const result = prune(make(geometry, [10, 20, 30]));
+  expect(values(result.raw, "//gx:coord")).toEqual(["1 0", "3 0"]);
+  expect(values(result.raw, "//gx:value")).toEqual(["10", "30"]);
+  expect(values(result.raw, "//kml:Data/kml:value")).toEqual(["recorder"]);
+  expect(() => prune(make(geometry, [10, 20]))).toThrow("长度");
+  expect(() =>
+    prune(
+      make(
+        `<MultiGeometry>${geometry}${geometry}</MultiGeometry>`,
+        [10, 20, 30],
+      ),
+    ),
+  ).toThrow("无法唯一分配");
+});
+
 it("internally splits a nested Track into one KML, preserves aligned attributes, and keeps other segment identities", () => {
   const input = source(),
     s = input.segments[1]!,
