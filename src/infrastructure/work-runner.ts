@@ -12,6 +12,7 @@ import { collectionTargets } from "../shared/collection-export.js";
 import type { BatchResult, TaskEvent } from "../shared/contracts.js";
 import type { ImportItem, WorkOutput, WorkRequest } from "../shared/work.js";
 import { ArchiveClient } from "./archive/client.js";
+import { deletionReceipt } from "./archive/deletion.js";
 import { databasePath, readTransaction } from "./archive/database.js";
 import { EditPreviews } from "./archive/edit-previews.js";
 import { fillEndpointLocations } from "./archive/endpoint-locations.js";
@@ -430,16 +431,34 @@ export class BusinessRunner implements WorkRunner {
         } else if (kind === "delete") {
           if (!o.deletion)
             throw new AppError("USER_INPUT", "删除需要固定的预览引用");
-          output.data = await kml.archiveOperation(
-            ctx,
-            mode === "plan"
-              ? {
-                  kind: "delete-preview",
-                  database,
-                  entry_id: o.deletion.expected.entry_id,
-                }
-              : { kind: "delete", database, request: o.deletion },
-          );
+          const deletion = o.deletion;
+          if (mode === "plan") {
+            output.data = await kml.archiveOperation(ctx, {
+              kind: "delete-preview",
+              database,
+              entry_id: deletion.expected.entry_id,
+            });
+          } else {
+            try {
+              output.data = await kml.archiveOperation(ctx, {
+                kind: "delete",
+                database,
+                request: deletion,
+              });
+            } catch (error) {
+              // A terminated worker may already have committed. Wait for it before reading the receipt.
+              await archive.close();
+              const receipt = readTransaction(database, (db) =>
+                deletionReceipt(db, deletion),
+              );
+              if (!receipt) throw error;
+              output.data = {
+                message: "Track and its history deleted",
+                deletion: receipt,
+              };
+            }
+            output.committed = true;
+          }
         } else if (kind === "backup") {
           const target = request.output!;
           if (!this.files.exportDirectory(target))

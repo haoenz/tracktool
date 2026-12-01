@@ -77,6 +77,24 @@ export function previewDeletion(
     return previewIn(db, selectEntry(db, selector).id);
   });
 }
+export function deletionReceipt(
+  db: Database.Database,
+  request: DeleteRequest,
+): DeleteResult | undefined {
+  if (archiveId(db) !== request.archive_id)
+    throw new AppError("USER_INPUT", "轨迹库已切换");
+  const prior = db
+    .prepare(
+      "SELECT request_sha256,result_json FROM track_deletions WHERE request_key=?",
+    )
+    .get(request.request_key) as
+    { request_sha256: string; result_json: string } | undefined;
+  if (prior) {
+    if (prior.request_sha256 !== hashJson(request))
+      throw new AppError("USER_INPUT", "幂等标识已用于不同的删除请求");
+    return JSON.parse(prior.result_json) as DeleteResult;
+  }
+}
 export type DeleteFault = (
   point: "delete-history" | "delete-before-commit",
 ) => void;
@@ -101,19 +119,8 @@ export function deleteEntryInTransaction(
   const request = parsed.data,
     hash = hashJson(request);
   {
-    if (archiveId(db) !== request.archive_id)
-      throw new AppError("USER_INPUT", "轨迹库已切换");
-    const prior = db
-      .prepare(
-        "SELECT request_sha256,result_json FROM track_deletions WHERE request_key=?",
-      )
-      .get(request.request_key) as
-      { request_sha256: string; result_json: string } | undefined;
-    if (prior) {
-      if (prior.request_sha256 !== hash)
-        throw new AppError("USER_INPUT", "幂等标识已用于不同的删除请求");
-      return JSON.parse(prior.result_json) as DeleteResult;
-    }
+    const prior = deletionReceipt(db, request);
+    if (prior) return prior;
     checkRef(db, request.expected, true);
     const plan = previewIn(db, request.expected.entry_id);
     if (plan.dependencies.length)
