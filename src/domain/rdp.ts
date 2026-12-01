@@ -37,9 +37,18 @@ export function rdpSamples(
   keep[0] = keep[count - 1] = 1;
   const tolerance = toleranceMeters / earthRadiusMeters;
   const stack: [number, number][] = [[0, count - 1]];
+  // Balanced splits visit each sample about log2(count) times. Bound skewed
+  // splits without exceeding the tolerance: unexamined intervals stay intact.
+  let remaining = count * (1 + Math.ceil(Math.log2(count)));
   while (stack.length) {
     const [first, last] = stack.pop()!;
     if (last - first < 2) continue;
+    const visits = last - first - 1;
+    if (visits > remaining) {
+      keep.fill(1, first, last + 1);
+      continue;
+    }
+    remaining -= visits;
     const a = points[first]!,
       b = points[last]!;
     const normal = cross(a, b);

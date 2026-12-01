@@ -1,4 +1,8 @@
 import { it, expect, afterEach } from "vitest";
+import type { XmlElement } from "libxml2-wasm";
+import { rdpSamples } from "../../dist/node/domain/rdp.js";
+import { simplifyTrack } from "../../dist/node/infrastructure/xml/simplify-track.js";
+import { readTrackData } from "../../dist/node/infrastructure/xml/trackdata.js";
 import {
   mkdtempSync,
   rmSync,
@@ -334,6 +338,41 @@ it("collection choices intersect selected entries with categories and keep the c
     }
   }
 });
+it("bounds distance evaluations on a long zigzag and skips them for unmappable extensions", () => {
+  const n = 2048;
+  const latitude = Float64Array.from({ length: n }, (_, i) => 35 + i * 0.0001);
+  const longitude = Float64Array.from(latitude, (_, i) =>
+    i % 2 ? 0.001 : -0.001,
+  );
+  const asin = Math.asin;
+  let visits = 0;
+  Math.asin = (value) => {
+    visits++;
+    return asin(value);
+  };
+  try {
+    const keep = rdpSamples(longitude, latitude, 1);
+    expect(visits).toBeGreaterThan(n);
+    expect(visits).toBeLessThanOrEqual(n * (1 + Math.ceil(Math.log2(n))));
+    expect(keep.includes(0)).toBe(false);
+    const raw = Buffer.from(
+      '<kml xmlns="http://www.opengis.net/kml/2.2"><Placemark><LineString><coordinates>179,0 180,0 -179,0</coordinates><x:samples xmlns:x="urn:vendor">a b c</x:samples></LineString></Placemark></kml>',
+    );
+    withDocument(raw, (doc) => {
+      const segment = readTrackData(doc).tracks[0]!.segments[0]!;
+      const node = doc.get("//kml:LineString", namespaces) as XmlElement;
+      visits = 0;
+      simplifyTrack(node, segment, 100);
+      expect(visits).toBe(0);
+      expect(node.get("kml:coordinates", namespaces)?.content).toBe(
+        "179,0 180,0 -179,0",
+      );
+    });
+  } finally {
+    Math.asin = asin;
+  }
+});
+
 it("simplifies each collection segment in meters and keeps original aligned samples in both layouts", async () => {
   const f = await fixture();
   const entry = "Flight/2026-11-19 crossing.kml";
