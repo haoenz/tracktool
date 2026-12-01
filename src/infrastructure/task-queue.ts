@@ -153,6 +153,7 @@ export class TaskQueue {
           task.mode,
           controller.signal,
           () => {},
+          { id, owner: this.owner },
         );
         if (!result.output.committed) checkCancelled(controller.signal);
         this.store.finish(id, this.owner, "succeeded", result);

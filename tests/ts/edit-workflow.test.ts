@@ -12,7 +12,8 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
+import { AppError } from "../../dist/node/domain/errors.js";
 import { DEFAULTS } from "../../dist/node/domain/config.js";
 import {
   readTransaction,
@@ -31,6 +32,9 @@ import {
   ArchiveWriter,
   addEntry,
 } from "../../dist/node/infrastructure/archive/writer.js";
+import { ArchiveClient } from "../../dist/node/infrastructure/archive/client.js";
+import { BusinessRunner } from "../../dist/node/infrastructure/work-runner.js";
+import { WorkFiles } from "../../dist/node/infrastructure/work-files.js";
 import { TaskQueue } from "../../dist/node/infrastructure/task-queue.js";
 import { SqliteTasks } from "../../dist/node/infrastructure/task-store.js";
 import { XmlWorkers } from "../../dist/node/infrastructure/xml/client.js";
@@ -411,6 +415,229 @@ it("task queue forbids apply-as-preview and committed results survive late cance
     (t) => t.status !== "running" && t.status !== "queued",
   );
   expect(store.read(task.id)!.status).toBe("succeeded");
+});
+it("renews the task lease while the edit worker waits for the archive writer and publishes once", async () => {
+  const f = await fixture();
+  const preview = await f.previews.create(f.file, randomUUID(), f.split());
+  const start = Date.now();
+  let now = start;
+  const store = new SqliteTasks(f.state, () => now);
+  const runner = new BusinessRunner(
+    new WorkFiles(path.join(f.dir, "web"), [f.dir]),
+    { load: async () => DEFAULTS },
+    undefined,
+    f.file,
+    f.previews,
+  );
+  const queue = new TaskQueue(store, runner);
+  cleanup.push(() => queue.close());
+  const blocker = new Database(f.file);
+  let id: string;
+  try {
+    blocker.exec("BEGIN IMMEDIATE");
+    id = (await queue.applyEdit(apply(preview))).id;
+    // Advance the task clock across the original lease in steps serviced by real heartbeats.
+    for (let i = 0; i < 4; i++) {
+      now += 4000;
+      await until(
+        () => store.read(id!)!,
+        (task) => task.lease >= now + 15000,
+      );
+    }
+    expect(store.read(id)!.status).toBe("running");
+    expect(store.recover()).toBe(0);
+  } finally {
+    blocker.close();
+  }
+  const done = await until(
+    () => store.read(id)!,
+    (task) => task.status !== "running",
+  );
+  expect(done).toMatchObject({
+    status: "succeeded",
+    output: { committed: true },
+  });
+  expect(f.version.history(f.id)).toHaveLength(2);
+});
+
+it("returns a committed edit receipt after cancellation races the worker reply and preserves conflict reasons", async () => {
+  const f = await fixture(),
+    p = await f.previews.create(f.file, randomUUID(), f.split()),
+    input = apply(p);
+  const store = new SqliteTasks(f.state);
+  const runner = new BusinessRunner(
+    new WorkFiles(path.join(f.dir, "web"), [f.dir]),
+    { load: async () => DEFAULTS },
+    undefined,
+    f.file,
+    f.previews,
+  );
+  const queue = new TaskQueue(store, runner);
+  cleanup.push(() => queue.close());
+  const send = ArchiveClient.prototype.applyEdit;
+  const spy = vi
+    .spyOn(ArchiveClient.prototype, "applyEdit")
+    .mockImplementationOnce(async function (
+      this: ArchiveClient,
+      file,
+      edit,
+      signal,
+    ) {
+      await send.call(this, file, edit, signal);
+      const task = store.read(edit.lease.id)!;
+      store.cancel(task.id, task.revision);
+      throw new AppError("CANCELLED", "操作已取消");
+    });
+  try {
+    const applied = await queue.applyEdit(input);
+    expect(
+      await until(
+        () => store.read(applied.id)!,
+        (t) => t.status !== "running",
+      ),
+    ).toMatchObject({
+      status: "succeeded",
+      cancelRequested: true,
+      output: { committed: true },
+    });
+    const conflicting = await queue.applyEdit({
+      ...input,
+      preview_sha256: "0".repeat(64),
+    });
+    expect(
+      await until(
+        () => store.read(conflicting.id)!,
+        (t) => t.status !== "running",
+      ),
+    ).toMatchObject({
+      status: "failed",
+      error: { reason: "IDEMPOTENCY_CONFLICT" },
+    });
+    expect(f.version.history(f.id)).toHaveLength(2);
+  } finally {
+    spy.mockRestore();
+  }
+});
+it("recovers the original edit task after the queue process dies between archive commit and task finish", async () => {
+  const f = await fixture();
+  const p = await f.previews.create(f.file, randomUUID(), f.split());
+  const input = apply(p);
+  const request = WorkRequestSchema.parse({
+    operation: "track:apply",
+    archive: f.file,
+    options: { trackApply: input },
+  });
+  const original = new SqliteTasks(f.state);
+  const task = original.enqueue(request, undefined, true);
+  original.close();
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import path from "node:path";
+    import { SqliteTasks } from "./dist/node/infrastructure/task-store.js";
+    import { TaskQueue } from "./dist/node/infrastructure/task-queue.js";
+    import { BusinessRunner } from "./dist/node/infrastructure/work-runner.js";
+    import { WorkFiles } from "./dist/node/infrastructure/work-files.js";
+    import { EditPreviews } from "./dist/node/infrastructure/archive/edit-previews.js";
+    const [state, archive] = process.argv.slice(1);
+    const store = new SqliteTasks(state);
+    store.finish = (_id, _owner, _status, values) => {
+      if (values.output?.committed) process.kill(process.pid, "SIGKILL");
+      throw Error(JSON.stringify(values));
+    };
+    new TaskQueue(store, new BusinessRunner(new WorkFiles(path.join(path.dirname(state),"web"), [path.dirname(archive)]), {load:async()=>({})}, undefined, archive, new EditPreviews(state))).start();
+  `,
+      f.state,
+      f.file,
+    ],
+    { encoding: "utf8", timeout: 15000 },
+  );
+  expect(child.signal, child.stderr).toBe("SIGKILL");
+  let now = Date.now() + 16000;
+  const restarted = new SqliteTasks(f.state, () => now);
+  cleanup.push(() => restarted.close());
+  const receipt = readTransaction(
+    f.file,
+    (db) =>
+      db
+        .prepare("SELECT result_json FROM track_operations WHERE request_key=?")
+        .get(input.request_key) as { result_json: string },
+  );
+  const result = JSON.parse(receipt.result_json);
+  expect(f.version.history(f.id)).toHaveLength(2);
+  expect(restarted.read(task.id)!.status).toBe("running");
+  // Recovery only needs the archive receipt, even after preview cleanup.
+  restarted.db
+    .prepare("DELETE FROM edit_previews WHERE id=?")
+    .run(p.preview_id);
+  expect(restarted.recover()).toBe(1);
+  expect(restarted.read(task.id)).toMatchObject({
+    status: "succeeded",
+    output: { paths: [], committed: true, data: result },
+  });
+  expect(restarted.recover()).toBe(0);
+  expect(f.version.history(f.id)).toHaveLength(2);
+  const conflicting = restarted.enqueue(
+    {
+      ...request,
+      options: { trackApply: { ...input, preview_sha256: "0".repeat(64) } },
+    },
+    undefined,
+    true,
+  );
+  restarted.claim("other");
+  now += 16000;
+  expect(restarted.recover()).toBe(1);
+  expect(restarted.read(conflicting.id)).toMatchObject({
+    status: "failed",
+    error: { reason: "IDEMPOTENCY_CONFLICT" },
+  });
+});
+
+it("waits for competing archive writes before recovering an uncommitted edit and fences the old worker", async () => {
+  const f = await fixture(),
+    p = await f.previews.create(f.file, randomUUID(), f.split()),
+    input = apply(p);
+  let now = Date.now();
+  const store = new SqliteTasks(f.state, () => now);
+  cleanup.push(() => store.close());
+  const task = store.enqueue(
+    WorkRequestSchema.parse({
+      operation: "track:apply",
+      archive: f.file,
+      options: { trackApply: input },
+    }),
+    undefined,
+    true,
+  );
+  store.claim("expired");
+  now += 16000;
+  const blocker = new Database(f.file);
+  try {
+    blocker.exec("BEGIN IMMEDIATE");
+    expect(store.recover()).toBe(0);
+    expect(store.read(task.id)!.status).toBe("running");
+  } finally {
+    blocker.close();
+  }
+  expect(store.recover()).toBe(1);
+  expect(store.read(task.id)!.status).toBe("interrupted");
+  const client = new ArchiveClient();
+  try {
+    await expect(
+      client.applyEdit(
+        f.file,
+        { stateFile: f.state, input, lease: { id: task.id, owner: "expired" } },
+        new AbortController().signal,
+      ),
+    ).rejects.toMatchObject({ code: "CANCELLED" });
+  } finally {
+    await client.close();
+  }
+  expect(f.version.history(f.id)).toHaveLength(1);
 });
 async function until<T>(
   read: () => T | Promise<T>,

@@ -1,3 +1,4 @@
+import type { QueuedEdit } from "./client.js";
 import { ArchiveWriter } from "./writer.js";
 import type { ArchiveRequest } from "../../domain/archive.js";
 import { parentPort } from "node:worker_threads";
@@ -20,6 +21,7 @@ parentPort!.on(
     id: number;
     op: string;
     request?: ArchiveRequest;
+    edit?: QueuedEdit;
     path: string;
     entries?: string[];
     name?: string;
@@ -37,6 +39,17 @@ parentPort!.on(
     try {
       let result: unknown;
       switch (m.op) {
+        case "edit-apply": {
+          const { EditPreviews } = await import("./edit-previews.js");
+          const { stateFile, input, lease } = m.edit!;
+          const previews = new EditPreviews(stateFile, undefined, true);
+          try {
+            result = previews.apply(m.path, input, undefined, lease);
+          } finally {
+            previews.close();
+          }
+          break;
+        }
         case "bytes":
           result = store.readBytes(m.path, m.name!);
           break;
@@ -68,7 +81,7 @@ parentPort!.on(
     } finally {
       exportsInProgress.delete(m.id);
       // Restores and inits may replace the database file under the session.
-      if (m.op === "write") resetSharedConnections();
+      if (m.op === "write" || m.op === "edit-apply") resetSharedConnections();
     }
   },
 );

@@ -222,11 +222,12 @@ export async function snapshot<T>(
 export function readTransaction<T>(
   file: string,
   run: (db: Database.Database) => T,
+  timeout = 30_000,
 ): T {
   const db = new Database(file, {
     readonly: true,
     fileMustExist: true,
-    timeout: 30000,
+    timeout,
   });
   try {
     if (schemaVersion(db) !== SCHEMA_VERSION)

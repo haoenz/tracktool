@@ -5,7 +5,16 @@ import type { MapStore } from "../../services/map-service.js";
 import type { Catalog } from "../../shared/map.js";
 import type { ErrorInfo } from "../../shared/contracts.js";
 import { AppError, checkCancelled } from "../../domain/errors.js";
+import type { EditApply } from "../../shared/track-edit.js";
+import type { TaskLease } from "../../services/work-ports.js";
+import type { PublishResult } from "./versions.js";
+export type QueuedEdit = {
+  stateFile: string;
+  input: EditApply;
+  lease: TaskLease;
+};
 type Request = {
+  edit?: QueuedEdit;
   op: string;
   request?: ArchiveRequest;
   path?: string;
@@ -91,7 +100,11 @@ export class ArchiveClient implements MapStore {
         (m: { id: number; result?: unknown; error?: ErrorInfo }) => {
           if (this.worker !== worker || m.id !== this.active?.id) return;
           this.finish(
-            m.error ? new AppError(m.error.code, m.error.message) : undefined,
+            m.error
+              ? Object.assign(new AppError(m.error.code, m.error.message), {
+                  reason: m.error.reason,
+                })
+              : undefined,
             m.result,
           );
         },
@@ -107,7 +120,10 @@ export class ArchiveClient implements MapStore {
     this.active = this.queue.shift()!;
     const current = this.active;
     // High-ratio exports can take minutes; cooperative cancellation also reaps XZ children.
-    if (current.request.request?.kind !== "backup")
+    if (
+      current.request.op !== "edit-apply" &&
+      current.request.request?.kind !== "backup"
+    )
       current.timer = setTimeout(() => current.abort(), 120_000);
     this.worker.postMessage({ id: current.id, ...current.request });
   }
@@ -120,6 +136,9 @@ export class ArchiveClient implements MapStore {
     if (error) job.reject(error);
     else job.resolve(value);
     if (drain) this.drain();
+  }
+  applyEdit(path: string, edit: QueuedEdit, signal: AbortSignal) {
+    return this.call<PublishResult>({ op: "edit-apply", path, edit }, signal);
   }
   execute(request: ArchiveRequest, signal?: AbortSignal) {
     return this.call<ArchiveResult>({ op: "write", request }, signal);
