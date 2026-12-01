@@ -198,7 +198,7 @@ tracktool archive backup --format tar-xz --compression store --output ./tracks.t
 
 两种 ZIP 在仅打包时使用相同的 ZIP Store 格式。Zstd ZIP 需要支持该方法的解压工具，可用 `archive import-zip` 导入；TAR/TAR.XZ 请先解包，再导入 KML。TAR.XZ 需要系统安装 `xz` 并加入 PATH；仅生成 TAR 不需要 XZ。极致使用最高预设，耗时和内存占用较高，不保证每份数据都比正常档更小；资源不足时会失败，不自动降低档位。XZ 极致压缩单线程约需 674 MiB 内存。导出期间可以取消，未完成的临时包会清理，已有目标保留。
 
-`archive backup` 保留原命令名，用于当前库默认展示压缩包；`archive rebuild` 生成桌面和手机集合。两者不套用任何出图私有覆盖。导出的 Tracktool 元数据记录来源种类、段顺序和显式连线；再次导入时连接线不会成为实测采样，也不会重复补线。
+`archive backup` 保留原命令名，用于当前库默认展示压缩包；`archive rebuild` 按类别生成按年月分组的集合和单地标集合（`.Mobile.kml`）。两者不套用任何出图私有覆盖。导出的 Tracktool 元数据记录来源种类、段顺序和显式连线；再次导入时连接线不会成为实测采样，也不会重复补线。
 
 ## 轨迹起终点行政区
 

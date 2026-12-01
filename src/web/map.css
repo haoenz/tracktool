@@ -313,31 +313,17 @@
   padding-inline: 0;
   font-size: 12px;
 }
-.export-format-note {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  margin: 16px 0;
-  padding: 14px 12px;
-  border-radius: var(--radius);
-  background: var(--muted);
+.export-categories {
+  grid-template-columns: 4em minmax(0, 1fr);
 }
-.export-format-note > svg {
-  flex-shrink: 0;
-  margin-top: 2px;
-  color: var(--muted-foreground);
+.export-categories .ui-checkbox label {
+  margin: 0;
+  white-space: nowrap;
 }
-.map-controls .export-format-note h3,
 .map-controls .export-result h3 {
   margin: 0;
   font-size: 13px;
   font-weight: 600;
-}
-.export-format-note p {
-  margin: 5px 0 0;
-  color: var(--muted-foreground);
-  font-size: 12px;
-  line-height: 1.6;
 }
 .export-details {
   margin: 16px 0;

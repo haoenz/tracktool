@@ -5,6 +5,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   rm,
   stat,
   symlink,
@@ -374,6 +375,16 @@ it.each([
     options: { format: "tar-xz", compression: "store" },
   },
   { operation: "archive:rebuild", options: {} },
+  {
+    operation: "archive:rebuild",
+    options: {
+      collection: { singlePlacemark: false, categories: ["Default", "Flight"] },
+    },
+  },
+  {
+    operation: "archive:rebuild",
+    options: { collection: { singlePlacemark: true, categories: ["Train"] } },
+  },
 ] as const)(
   "HTTP $operation $options uses isolated downloads, acknowledges completion and preserves archive export metadata",
   async ({ operation, options }) => {
@@ -421,7 +432,14 @@ it.each([
       expect(path.basename(paths[0]!)).toBe(exportEncoding(options).filename);
       expect(task.request.options).toMatchObject(options);
     }
-    expect(paths).toHaveLength(operation === "archive:backup" ? 1 : 6);
+    if (options.collection) {
+      const expected = options.collection.singlePlacemark
+        ? ["Train.SinglePlacemark.kml"]
+        : ["Default.kml", "Flight.kml"];
+      expect(paths.map((file) => path.basename(file))).toEqual(expected);
+      expect((await readdir(task.request.output!)).sort()).toEqual(expected);
+      expect((await settled(first.id)).output?.paths).toEqual(paths);
+    } else expect(paths).toHaveLength(operation === "archive:backup" ? 1 : 6);
     const headers = { "X-Tracktool-Token": "work-test" };
     const url = (index: number) =>
       address + `/api/work/tasks/${task.id}/download?index=${index}`;
@@ -466,6 +484,26 @@ it.each([
     expect(await readFile(permanent, "utf8")).toBe("permanent file");
   },
 );
+it("rejects empty, duplicate and unknown collection choices", () => {
+  for (const collection of [
+    { singlePlacemark: true, categories: [] },
+    { singlePlacemark: true, categories: ["Train", "Train"] },
+    { singlePlacemark: false, categories: ["unknown"] },
+    { singlePlacemark: "true", categories: ["Train"] },
+    ...[-1, NaN, Infinity, "10"].map((rdpToleranceMeters) => ({
+      singlePlacemark: true,
+      categories: ["Train"],
+      rdpToleranceMeters,
+    })),
+  ]) {
+    expect(
+      WorkRequestSchema.safeParse({
+        operation: "archive:rebuild",
+        options: { collection },
+      }).success,
+    ).toBe(false);
+  }
+});
 it("HTTP rejects stale file/config previews, unknown paths, symlink aliases and unauthenticated uploads", async () => {
   const { dir, config, address, call, settled } = await server(),
     source = path.join(dir, "2026-10-01 a.kml");

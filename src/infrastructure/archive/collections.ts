@@ -1,11 +1,18 @@
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type { ArchiveResult, Category } from "../../domain/archive.js";
-import { CATEGORIES, filenameDate } from "../../domain/archive.js";
+import type { XmlNode } from "libxml2-wasm";
+import type {
+  ArchiveRequest,
+  ArchiveResult,
+  Category,
+} from "../../domain/archive.js";
+import { collectionTargets } from "../../shared/collection-export.js";
+import { filenameDate } from "../../domain/archive.js";
 import { AppError } from "../../domain/errors.js";
 import { kmlRoot, xmlText } from "../../domain/kml-edit.js";
 import { syncDirectory, syncFile, temporary } from "../durable-files.js";
-import { withDocument } from "../xml/document.js";
+import { DISPLAY_NS } from "../xml/display-metadata.js";
+import { namespaces, withDocument } from "../xml/document.js";
 import { snapshot, transaction } from "./database.js";
 import { exportDisplay } from "./display-export.js";
 const styles: Record<Category, [string, string]> = {
@@ -13,11 +20,24 @@ const styles: Record<Category, [string, string]> = {
   Train: ["火车行程", "ff413830"],
   Flight: ["飞机行程", "1ab5ad00"],
 };
-export async function rebuild(
-  file: string,
-  output: string,
-  selected?: string[],
-): Promise<ArchiveResult> {
+type CollectionParts = {
+  months: Map<string, string[]>;
+  geometries: string[];
+  schemas: string[];
+  metadata: string[];
+};
+
+const serialize = (nodes: XmlNode[]) =>
+  nodes
+    .map((node) => node.canonicalizeToString({ withComments: true }))
+    .join("");
+
+export async function rebuild({
+  database: file,
+  output,
+  entries: selected,
+  collection,
+}: Extract<ArchiveRequest, { kind: "rebuild" }>): Promise<ArchiveResult> {
   const warnings: string[] = [];
   const staged: { stage: string; target: string }[] = [];
   try {
@@ -41,28 +61,56 @@ export async function rebuild(
             "部分所选轨迹已不存在，请返回列表重新选择",
           );
       }
-      const items = new Map<
-        Category,
-        { name: string; date: string; display: string }[]
-      >(CATEGORIES.map((c) => [c, []]));
+      const targets = collectionTargets(collection);
+      const items = new Map<Category, CollectionParts>(
+        targets.map(({ category }) => [
+          category,
+          { months: new Map(), geometries: [], schemas: [], metadata: [] },
+        ]),
+      );
       for (const row of rows) {
         if (!row.category) {
           warnings.push(`Unclassified entry omitted: ${row.path}`);
           continue;
         }
+        const group = items.get(row.category);
+        if (!group) continue;
         try {
-          const date = filenameDate(path.basename(row.path));
-          const raw = exportDisplay(db, row.path);
-          const display = withDocument(raw, (doc) =>
-            doc.root
-              .find("./*")
-              .map((n) => n.canonicalizeToString({ withComments: true }))
-              .join(""),
+          const raw = exportDisplay(
+            db,
+            row.path,
+            undefined,
+            true,
+            collection?.rdpToleranceMeters,
           );
-          items.get(row.category)!.push({
-            name: path.basename(row.path, path.extname(row.path)),
-            date,
-            display,
+          withDocument(raw, (doc) => {
+            if (collection?.singlePlacemark !== false) {
+              const ns = {
+                ...namespaces,
+                kml: doc.root.namespaceUri,
+                tt: DISPLAY_NS,
+              };
+              const geometries = doc.find(
+                "//kml:Placemark/*[self::kml:LineString or self::gx:Track or self::gx:MultiTrack or self::kml:MultiGeometry or self::kml:Point or self::kml:Polygon or self::kml:LinearRing or self::kml:Model]",
+                ns,
+              );
+              group.geometries.push(serialize(geometries));
+              group.schemas.push(
+                serialize(doc.find("//kml:Document/kml:Schema", ns)),
+              );
+              group.metadata.push(serialize(doc.find("//tt:display", ns)));
+            }
+            if (!collection?.singlePlacemark) {
+              const date = filenameDate(path.basename(row.path));
+              const month = date.slice(0, 7).replace("-", "");
+              const name = path.basename(row.path, path.extname(row.path));
+              if (!group.months.has(month)) group.months.set(month, []);
+              group.months
+                .get(month)!
+                .push(
+                  `<Folder><name>${xmlText(name)}</name>${serialize(doc.root.find("./*"))}</Folder>`,
+                );
+            }
           });
         } catch (error) {
           if (!(error instanceof AppError) || error.code !== "USER_INPUT")
@@ -71,15 +119,18 @@ export async function rebuild(
         }
       }
       const files: { name: string; xml: string }[] = [];
-      for (const category of CATEGORIES) {
-        const months = new Map<string, string[]>(),
-          mobile: string[] = [];
-        for (const item of items.get(category)!) {
-          const month = item.date.slice(0, 7).replace("-", "");
-          if (!months.has(month)) months.set(month, []);
-          const fragment = `<Folder><name>${xmlText(item.name)}</name>${item.display}</Folder>`;
-          months.get(month)!.push(fragment);
-          mobile.push(fragment);
+      for (const { category, singlePlacemark, name: filename } of targets) {
+        const { months, schemas, geometries, metadata } = items.get(category)!;
+        const [name, color] = styles[category];
+        const lineStyle = `<LineStyle><color>${color}</color><width>3</width></LineStyle>`;
+        if (singlePlacemark) {
+          files.push({
+            name: filename,
+            xml: kmlRoot(
+              `<Document>${schemas.join("")}<Placemark><name>${name}</name><Style>${lineStyle}</Style><ExtendedData>${metadata.join("")}</ExtendedData><MultiGeometry>${geometries.join("")}</MultiGeometry></Placemark></Document>`,
+            ),
+          });
+          continue;
         }
         const years = new Map<string, string[]>();
         for (const [month, marks] of months) {
@@ -91,25 +142,18 @@ export async function rebuild(
               `<Document><name>${month}</name>${marks.join("")}</Document>`,
             );
         }
-        const [name, color] = styles[category];
         const folders = [...years]
           .map(
             ([year, months]) =>
               `<Folder><name>${year}</name>${months.join("")}</Folder>`,
           )
           .join("");
-        files.push(
-          {
-            name: `${category}.kml`,
-            xml: kmlRoot(
-              `<Folder><name>${name}</name><Style id="${category}"><LineStyle><color>${color}</color><width>3</width></LineStyle></Style>${folders}</Folder>`,
-            ),
-          },
-          {
-            name: `${category}.Mobile.kml`,
-            xml: kmlRoot(`<Document>${mobile.join("")}</Document>`),
-          },
-        );
+        files.push({
+          name: filename,
+          xml: kmlRoot(
+            `<Folder><name>${name}</name><Style id="${category}">${lineStyle}</Style>${folders}</Folder>`,
+          ),
+        });
       }
       return { revision, files };
     });
@@ -138,7 +182,7 @@ export async function rebuild(
         );
       for (const f of staged) renameSync(f.stage, f.target);
       syncDirectory(output);
-      if (!selected && output === path.dirname(file))
+      if (!selected && !collection && output === path.dirname(file))
         db.prepare("UPDATE archive_meta SET views_revision=?").run(revision);
     });
     return {

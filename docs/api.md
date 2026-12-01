@@ -55,6 +55,8 @@ try {
 | `GET /api/work/tasks/:id/download?index=0`   | 下载该任务登记的结果文件；临时导出已下载或已清理后需重新导出                                                               |
 | `POST /api/work/tasks/:id/download-complete` | 浏览器完整接收临时导出后提交 `{index}`，幂等记录下载完成并删除该文件                                                       |
 
+网页的 `archive:rebuild` 任务通过 `options.collection` 选择地标组织方式和类别。例如 `{"singlePlacemark":true,"categories":["Default","Train"]}` 会生成 `Default.SinglePlacemark.kml` 和 `Train.SinglePlacemark.kml`，每个文件只有一个地标。`singlePlacemark` 为 `false` 时按年月分组，文件名为 `类别.kml`。类别须从 `Default`、`Train`、`Flight` 中至少选择一项。可选字段 `options.collection.rdpToleranceMeters` 是以米为单位的非负有限数，两种布局均支持。省略或取 0 时保留全部点，正数按水平偏差逐段简化。提供 `options.entries` 时只汇总所选条目。省略 `collection` 时生成三类的两种布局，单地标文件沿用 `.Mobile.kml` 后缀。
+
 地图样式仅包含底图、深浅配色、地图要素、叠加层和电力图层设置；轨迹样式不提供自定义配置。样式与出图文档按当前字段解析，未支持的字段不会保留到保存或导出结果中。
 
 `archive:push` 支持 `options.importFiles: [{path, tag?, name?}]`：每个 `path` 必须唯一且属于本次 `inputs`，名称必须为不含路径分隔符的 KML 文件名，`tag` 必须是配置中已有的活动标签。逐文件标签会写入该文件的 `TrackTags`（网页上传场景即其暂存副本），并据此推导 `Default`、`Train` 或 `Flight` 分类；未指定时沿用文件原有标签。校验和实际导入使用同一设置。提交成功后，若 `auto_fill_locations` 未关闭且已配置 Google API key，会自动补全本批新入库轨迹的起终点行政区；该步骤不阻塞提交结果，失败只记录任务日志。导入结果的 `import_items` 包含 `entryId`，可直接打开轨迹详情。同一个入库预览重复调用 `apply` 会返回原提交任务，便于网络中断后查询结果。

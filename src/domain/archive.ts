@@ -3,6 +3,7 @@ import type {
   DeleteRequest,
   DeleteResult,
 } from "../shared/archive-actions.js";
+import type { CollectionOptions } from "../shared/collection-export.js";
 import type { ExportOptions } from "../shared/export-format.js";
 import { AppError } from "./errors.js";
 export type Category = "Default" | "Train" | "Flight";
@@ -73,7 +74,13 @@ export type ArchiveRequest =
     }
   | { kind: "full-backup"; database: string; output: string }
   | { kind: "restore-backup"; backup: string; directory: string }
-  | { kind: "rebuild"; database: string; output: string; entries?: string[] };
+  | {
+      kind: "rebuild";
+      database: string;
+      output: string;
+      entries?: string[];
+      collection?: CollectionOptions;
+    };
 export type ArchiveStatus = {
   schema: number;
   storage_revision: number;

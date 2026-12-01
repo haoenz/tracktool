@@ -8,6 +8,7 @@ export function exportDisplay(
   entry: string,
   ref?: TrackReference,
   showTunnels = true,
+  rdpToleranceMeters = 0,
 ): Uint8Array {
   const reference = resolveTrack(db, ref ?? { entry });
   const { segments, settings } = readPresentation(db, reference);
@@ -19,5 +20,6 @@ export function exportDisplay(
       settings,
     },
     showTunnels,
+    rdpToleranceMeters,
   );
 }

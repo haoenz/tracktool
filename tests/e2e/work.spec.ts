@@ -348,9 +348,28 @@ test("library entry points and favicon work on mobile", async ({
   await page.getByRole("button", { name: "导出轨迹", exact: true }).click();
   await page.getByRole("combobox", { name: "导出类型", exact: true }).click();
   await page.getByRole("option", { name: "聚合KML", exact: true }).click();
+  const single = page.getByRole("checkbox", { name: "单个Placemark" });
+  await expect(single).not.toBeChecked();
+  const categories = page.getByRole("group", { name: "类别", exact: true });
+  await expect(categories.getByRole("checkbox", { checked: true })).toHaveCount(
+    3,
+  );
+  const tolerance = page.getByRole("spinbutton", {
+    name: "轨迹简化容差（米）",
+  });
+  await expect(tolerance).toHaveValue("0");
+  await tolerance.fill("-1");
   await expect(
-    page.getByRole("region", { name: "轨迹导出类型" }),
-  ).toContainText("聚合导出");
+    page.getByRole("button", { name: "导出", exact: true }),
+  ).toBeDisabled();
+  await tolerance.fill("12.5");
+  await single.check();
+  for (const choice of await categories.getByRole("checkbox").all())
+    await choice.uncheck();
+  await expect(
+    page.getByRole("button", { name: "导出", exact: true }),
+  ).toBeDisabled();
+  await categories.getByRole("checkbox", { name: "火车行程" }).check();
   await expect(page.getByLabel("服务端输出目录（可选）")).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "导出", exact: true }),
@@ -361,9 +380,26 @@ test("library entry points and favicon work on mobile", async ({
   await page.screenshot({
     path: info.outputPath("export-kml-mobile-dark.png"),
   });
+  const request = page.waitForRequest("**/api/work/preview");
   const kmlDownload = page.waitForEvent("download");
   await page.getByRole("button", { name: "导出", exact: true }).click();
-  expect((await kmlDownload).suggestedFilename()).toMatch(/\.kml$/i);
+  expect((await request).postDataJSON().options.collection).toMatchObject({
+    rdpToleranceMeters: 12.5,
+    singlePlacemark: true,
+    categories: ["Train"],
+  });
+  const download = await kmlDownload;
+  expect(download.suggestedFilename()).toBe("Train.SinglePlacemark.kml");
+  const xml = await readFile((await download.path())!, "utf8");
+  expect(
+    await page.evaluate((xml) => {
+      const doc = new DOMParser().parseFromString(xml, "application/xml");
+      return {
+        marks: doc.getElementsByTagNameNS("*", "Placemark").length,
+        timedTrack: doc.getElementsByTagNameNS("*", "Track").length > 0,
+      };
+    }, xml),
+  ).toEqual({ marks: 1, timedTrack: true });
   await expect(
     page.getByRole("button", { name: "导出", exact: true }),
   ).toBeEnabled();

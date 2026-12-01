@@ -33,7 +33,7 @@ tracktool archive backup                         # 默认写归档目录 / Archi
 tracktool archive backup --output /backup/Archive.zip
 tracktool archive full-backup --output /backup/tracks-2026-10-14.sqlite3
 tracktool archive restore-backup /backup/tracks-2026-10-14.sqlite3 /fresh/restored
-tracktool archive rebuild                        # SQLite → 桌面/手机聚合 KML
+tracktool archive rebuild                        # SQLite → 按年月分组及单地标聚合 KML
 tracktool archive recover                        # 完成上次中断的文件操作
 ```
 
@@ -53,7 +53,7 @@ ZIP、TAR 和 TAR.XZ 均从同一个读事务快照生成；每个成员解压�
 
 完整备份保留库身份、所有版本及展示状态，按 `storage_revision` 记录快照。备份完成后可复制到异地；配置及瓦片不在数据库备份中。push/delete 不自动刷新任何导出。
 
-聚合 KML 按原分类、文件名年月及名称组织；桌面保留年/月层次，手机版按成员分组。两者使用同一展示规则并保留混合 gx:Track / LineString、时间、高程、样式及扩展字段；跨成员 XML ID 加前缀并同步引用。逐成员解析校验后组合，全集可以大于单文件读取上限；单次再导入仍受 128 MiB 限制。未分类、无文件名日期及无法生成展示的成员明确警告，保留在数据库中。展示 KML 无法恢复被隐藏的段和版本历史。
+聚合 KML 按类别分别生成。默认布局按文件名年月和行程名称分组，保留成员样式。单地标布局将同类轨迹的几何放进一个 Placemark 的 MultiGeometry 中，统一使用类别线型。两者使用同一展示规则，保留混合 gx:Track / LineString、时间、高程和段间连接；跨成员 XML ID 加前缀并同步引用。逐成员解析校验后组合，全集可以大于单文件读取上限；单次再导入仍受 128 MiB 限制。未分类及无法生成展示的成员会产生警告。文件名缺少日期的成员可纳入单地标集合，按年月分组时会跳过并警告。展示 KML 无法恢复被隐藏的段和版本历史。
 
 所有聚合文件先从一个数据库快照构建，再逐文件原子替换。六个 KML 不是跨文件原子事务；发布中断可能留下不同批次的导出，修订记录不会提前更新，重跑 rebuild 即可。新旧快照并行 rebuild 后记录的是最后发布的快照，可能仍过期。
 

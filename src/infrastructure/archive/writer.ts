@@ -117,7 +117,7 @@ export class ArchiveWriter {
           signal,
         );
       case "rebuild":
-        return rebuild(request.database, request.output, request.entries);
+        return rebuild(request);
       case "push":
         return this.push(request);
       case "download":

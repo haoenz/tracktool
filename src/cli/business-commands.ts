@@ -150,7 +150,7 @@ function archiveCommand(
       backup: "从一致快照导出当前展示 KML 压缩包（不含隐藏段和历史）",
       "full-backup": "完整备份 SQLite：原件、版本、展示设置、来源及项目",
       recover: "恢复中断的文件操作",
-      rebuild: "重新生成桌面与手机集合 KML",
+      rebuild: "重新生成按年月分组和单地标的聚合 KML",
     }[kind];
     static flags = {
       ...(kind === "backup"
