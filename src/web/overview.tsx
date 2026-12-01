@@ -277,6 +277,7 @@ export function useOverview(
     setId,
     candidates,
     setCandidates,
+    listSearch,
     fetchEntries,
     matching,
     offset,

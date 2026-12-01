@@ -28,13 +28,14 @@ async function call<T>(page: Page, url: string, body?: unknown): Promise<T> {
 test("list visibility covers all matching pages and stays independent of batch selection", async ({
   page,
 }) => {
+  const batchPages: URLSearchParams[] = [];
   await page.route("**/api/overview/entries?*", async (route) => {
     const url = new URL(route.request().url());
     if (url.searchParams.has("ids")) {
       await route.continue();
       return;
     }
-    const rows = Array.from({ length: 55 }, (_, i) => ({
+    const rows = Array.from({ length: 501 }, (_, i) => ({
       id: `ux-${i}`,
       entry: `Default/2026-10-01 行程${i}.kml`,
       name: `行程${i}`,
@@ -49,6 +50,7 @@ test("list visibility covers all matching pages and stays independent of batch s
     const filtered = rows.filter((r) => r.name.includes(q));
     const offset = Number(url.searchParams.get("offset") ?? 0),
       limit = Number(url.searchParams.get("limit") ?? 50);
+    if (limit === 500) batchPages.push(url.searchParams);
     await route.fulfill({
       json: {
         version: url.searchParams.get("version"),
@@ -74,6 +76,15 @@ test("list visibility covers all matching pages and stays independent of batch s
     page.locator(".map-track-list").getByRole("checkbox"),
   ).toHaveCount(0);
   await page.getByRole("button", { name: "批量操作", exact: true }).click();
+  await page
+    .getByRole("button", { name: "勾选全部筛选结果", exact: true })
+    .click();
+  await expect(
+    page.getByRole("region", { name: "所选轨迹操作" }),
+  ).toContainText("已选 501 条");
+  await page.getByRole("button", { name: "清空全部勾选", exact: true }).click();
+  await expect(page.getByRole("region", { name: "所选轨迹操作" })).toBeHidden();
+  expect(batchPages.map((p) => p.get("offset"))).toEqual(["0", "500"]);
   await page.getByRole("checkbox", { name: "全选本页", exact: true }).check();
   await expect(
     page.getByRole("region", { name: "所选轨迹操作" }),
@@ -94,19 +105,20 @@ test("list visibility covers all matching pages and stays independent of batch s
   ).toContainText("已选 51 条");
   await page.getByRole("button", { name: "筛选", exact: true }).click();
   await page.getByLabel("起始日期", { exact: true }).fill("2026-10-01");
+  const filteredPage = page.waitForResponse((r) => {
+    const url = new URL(r.url());
+    return (
+      url.pathname === "/api/overview/entries" &&
+      url.searchParams.get("limit") === "50" &&
+      url.searchParams.get("from") === "2026-10-01"
+    );
+  });
   await page.getByRole("button", { name: "应用", exact: true }).click();
+  expect((await filteredPage).ok()).toBe(true);
   await page.getByRole("button", { name: "批量操作", exact: true }).click();
-  const mapRequest = page.waitForRequest(
-    (r) =>
-      r.url().includes("/api/overview/entries?") &&
-      new URL(r.url()).searchParams.get("limit") === "500",
-  );
   await page
     .getByRole("button", { name: "切换当前列表可见性", exact: true })
     .click();
-  expect(new URL((await mapRequest).url()).searchParams.get("from")).toBe(
-    "2026-10-01",
-  );
   await expect(
     page.getByRole("button", { name: "显示 行程54", exact: true }),
   ).toBeVisible();
@@ -118,6 +130,7 @@ test("list visibility covers all matching pages and stays independent of batch s
   await expect(
     page.getByRole("region", { name: "所选轨迹操作" }),
   ).toContainText("已选 1 条");
+  expect(batchPages.filter((p) => p.get("q") === "行程54")).toHaveLength(0);
   await page.getByRole("button", { name: "批量操作", exact: true }).click();
   await filterTracks(page, "");
   await expect(

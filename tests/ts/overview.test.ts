@@ -7,6 +7,7 @@ import {
   readdir,
   rm,
   stat,
+  truncate,
   writeFile,
 } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -35,6 +36,7 @@ import {
   fingerprint,
   generation,
   objectPath,
+  readManifest,
   readObject,
   readStamp,
 } from "../../dist/node/infrastructure/overview/files.js";
@@ -50,6 +52,7 @@ import {
   compareOverviewEntries,
   type OverviewEntry,
 } from "../../dist/node/shared/overview.js";
+import * as sorting from "../../dist/node/shared/overview.js";
 
 const require = createRequire(import.meta.url);
 const decoderRequire = createRequire(require.resolve("vt-pbf"));
@@ -372,6 +375,41 @@ it("restarts from a published manifest and ignores interrupted staging work", as
     0,
   );
 });
+it("restores a 50,000-entry manifest over 16 MiB and normalizes old filename dates on read", async () => {
+  const { source, cache } = await fixture();
+  const initial = service(source, cache);
+  const { version } = await ready(initial);
+  const manifest = await initial.manifest(version!);
+  await initial.close();
+  const base = manifest.entries.find((e) => e.id === "normal")!;
+  const entries = Array.from({ length: LIMITS.entries }, (_, i) => ({
+    ...base,
+    id: String(i),
+    entry: `Default/2026-10-14 行程${i}.kml`,
+    name: `2026-10-14 行程${i}.kml`,
+    date: i === 0 ? "2026-13-01" : base.date,
+  }));
+  const text = JSON.stringify({
+    ...manifest,
+    entries,
+    summary: {
+      entries: entries.length,
+      valid: entries.length,
+      invalid: 0,
+      points: entries.length * base.points,
+    },
+  });
+  expect(Buffer.byteLength(text)).toBeGreaterThan(16 * 1024 ** 2);
+  const file = path.join(generation(cache, version!), "manifest.json");
+  await writeFile(file, text);
+  const next = service(source, cache);
+  const restored = await next.manifest(version!);
+  expect(restored.entries).toHaveLength(LIMITS.entries);
+  expect(restored.entries[0]?.date).toBe("");
+  await next.close();
+  await truncate(file, LIMITS.buildBytes + 1);
+  await expect(readManifest(cache, version!)).rejects.toThrow("读取上限");
+});
 it("rebuilds older tile formats to include categories without modifying the source library", async () => {
   const { source, cache } = await fixture();
   const before = await readFile(source);
@@ -621,6 +659,7 @@ it("authenticates overview routes and binds data to backend configuration", asyn
       })
     ).status,
   ).toBe(400);
+  const sortKeys = vi.spyOn(sorting, "overviewSortKey");
   const list = (await (
     await fetch(
       base + `/api/overview/entries?version=${status.version}&limit=2`,
@@ -629,6 +668,7 @@ it("authenticates overview routes and binds data to backend configuration", asyn
   ).json()) as { total: number; entries: unknown[] };
   expect(list.total).toBe(5);
   expect(list.entries).toHaveLength(2);
+  expect(sortKeys).toHaveBeenCalledTimes(5);
   const lastPage = await fetch(
     base + `/api/overview/entries?version=${status.version}&offset=4&limit=1`,
     { headers },
@@ -637,6 +677,7 @@ it("authenticates overview routes and binds data to backend configuration", asyn
     total: 5,
     entries: [{ id: "normal", date: "" }],
   });
+  expect(sortKeys).toHaveBeenCalledTimes(5);
   const byName = await fetch(
     base + `/api/overview/entries?version=${status.version}&sort=name`,
     { headers },

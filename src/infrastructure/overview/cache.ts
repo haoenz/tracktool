@@ -95,14 +95,17 @@ export class OverviewCache {
         ) as { version: string };
         if (!/^[a-f0-9]{32}$/.test(pointer.version)) continue;
         const m = await readManifest(this.root, pointer.version);
-        if (m.crs === crs) this.current.set(crs, m);
+        if (m.crs === crs) {
+          this.current.set(crs, m);
+          this.manifests.set(m.version, m);
+        }
       } catch {
         /* Missing or corrupt pointer: build again, never publish a staging directory. */
       }
     }
     for (const name of await readdir(path.join(this.root, "generations"))) {
       try {
-        if (!/^[a-f0-9]{32}$/.test(name)) continue;
+        if (!/^[a-f0-9]{32}$/.test(name) || this.manifests.has(name)) continue;
         const m = await readManifest(this.root, name);
         this.manifests.set(name, m);
       } catch {

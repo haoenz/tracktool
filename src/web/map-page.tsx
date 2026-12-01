@@ -1,6 +1,6 @@
 import { TrackStyleSettings } from "./track-style-settings.js";
 import type { ArchiveAction as ArchiveActionKind } from "./work-page.js";
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   FileOutput,
   List,
@@ -690,7 +690,8 @@ function Editor({ initial }: { initial: Bootstrap }) {
       : buildingOverview
         ? "轨迹概览仍在生成，耗时取决于轨迹数量和点数。"
         : "地图轨迹仍在加载，请检查网络连接；已有轨迹会继续显示。";
-  async function allMatching(signal?: AbortSignal): Promise<OverviewEntry[]> {
+  const queryClient = useQueryClient();
+  async function allMatching(signal: AbortSignal): Promise<OverviewEntry[]> {
     if (!overview.version) throw new Error("请等待列表加载完成");
     const rows: OverviewEntry[] = [];
     for (let offset = 0; ; offset += 500) {
@@ -709,6 +710,29 @@ function Editor({ initial }: { initial: Bootstrap }) {
       if (rows.length >= result.total || !result.entries.length) return rows;
     }
   }
+  const matchingRowsQuery = queryOptions({
+    queryKey: [
+      "overview-visibility-rows",
+      overview.version,
+      filter,
+      kind,
+      dates,
+      overview.candidates,
+    ],
+    queryFn: ({ signal }) => allMatching(signal),
+    staleTime: Infinity,
+  });
+  const currentPage =
+    overview.listSearch === filter &&
+    !overview.list.isPlaceholderData &&
+    overview.list.data?.version === overview.version
+      ? overview.list.data
+      : undefined;
+  function matchingRows() {
+    if (currentPage && currentPage.total === currentPage.entries.length)
+      return currentPage.entries;
+    return queryClient.fetchQuery(matchingRowsQuery);
+  }
   const [visibilityBusy, setVisibilityBusy] = useState(false);
   const visibilityScope = JSON.stringify([
     overview.version,
@@ -723,7 +747,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
     setVisibilityBusy(true);
     setError("");
     try {
-      const rows = await allMatching();
+      const rows = await matchingRows();
       if (visibilityScopeRef.current !== visibilityScope || !rows.length)
         return;
       setBrowseVisibility((previous) => {
@@ -791,7 +815,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
     const scope = visibilityScope;
     setBatchSelecting(true);
     try {
-      const rows = await allMatching();
+      const rows = await matchingRows();
       if (
         request !== batchRequest.current ||
         scope !== visibilityScopeRef.current
@@ -820,20 +844,12 @@ function Editor({ initial }: { initial: Bootstrap }) {
     hasVisibilityExceptions &&
     (overview.list.data?.total ?? 0) > visible.length;
   const visibilityRows = useQuery({
-    queryKey: [
-      "overview-visibility-rows",
-      overview.version,
-      filter,
-      kind,
-      dates,
-      overview.candidates,
-    ],
+    ...matchingRowsQuery,
     enabled:
       listVisible &&
+      !!currentPage &&
       (needsVisibilityRows ||
-        (batchMode && (overview.list.data?.total ?? 0) > visible.length)) &&
-      !!overview.version,
-    queryFn: ({ signal }) => allMatching(signal),
+        (batchMode && currentPage.total > visible.length)),
   });
   const visibilityPending =
     overview.list.isFetching ||
