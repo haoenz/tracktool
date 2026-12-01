@@ -180,6 +180,7 @@ export class OverviewCache {
       };
     }
     const inventory = this.inventory;
+    if (inventory.bytes + bytes + this.reserved <= this.diskBytes) return;
     for (const f of [...inventory.files.values()]
       .filter((f) => f.file.endsWith(".pbf.gz"))
       .sort((a, b) => a.mtime - b.mtime)) {
@@ -188,6 +189,7 @@ export class OverviewCache {
       inventory.bytes -= f.size;
       inventory.files.delete(f.file);
     }
+    if (inventory.bytes + bytes + this.reserved <= this.diskBytes) return;
     // Two revisions is a retention ceiling, not a reservation that blocks updates.
     for (const m of [...this.manifests.values()].sort(
       (a, b) => a.createdAt - b.createdAt,
