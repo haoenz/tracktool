@@ -171,7 +171,15 @@ export class WorkRequestInspector {
       values.push([
         "archive",
         database.pragma("user_version", { simple: true }),
-        database.prepare("SELECT * FROM archive_meta").get(),
+        // Endpoint lookups update storage_revision while foreground plans are pending.
+        // Pin track content and history (including source links) plus export state.
+        database
+          .prepare(
+            `SELECT archive_id,revision,export_revision,export_target,views_revision,
+          (SELECT id FROM track_operations ORDER BY rowid DESC LIMIT 1) AS last_operation
+          FROM archive_meta WHERE singleton=1`,
+          )
+          .get(),
         database.prepare("SELECT * FROM file_operations ORDER BY id").all(),
       ]);
     } catch (error) {

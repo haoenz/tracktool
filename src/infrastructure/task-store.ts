@@ -7,7 +7,13 @@ import { assertTransition } from "../domain/tasks.js";
 import { recoverEditReceipt } from "./archive/edit-receipt.js";
 import type { TaskStore } from "../services/ports.js";
 import type { Task, TaskEvent, TaskState } from "../shared/contracts.js";
-import type { WorkOutput, WorkRequest, WorkTask } from "../shared/work.js";
+import type {
+  ImportLocations,
+  WorkOutput,
+  WorkRequest,
+  WorkTask,
+} from "../shared/work.js";
+export type TaskLane = "work" | "locations";
 export type StoredTask = WorkTask & {
   fingerprint?: string;
   owner?: string;
@@ -32,6 +38,8 @@ function decodeTask(row: TaskRow): StoredTask {
   return task;
 }
 const EVENT_LIMIT = 1000;
+const LOCATION_LANE =
+  "(json_extract(body,'$.operation') = 'archive:fill-locations')";
 export class SqliteTasks implements TaskStore {
   readonly db: Database.Database;
   private appended = new Map<string, number>();
@@ -109,14 +117,14 @@ export class SqliteTasks implements TaskStore {
     directApply = false,
   ): StoredTask {
     return this.transaction(() => {
-      const queued = (
-        this.db
-          .prepare(
-            "SELECT count(*) n FROM tasks WHERE status IN ('queued','running')",
-          )
-          .get() as { n: number }
-      ).n;
-      if (queued >= 50)
+      const queued = this.db
+        .prepare(
+          `SELECT count(*) n FROM tasks WHERE status IN ('queued','running') AND ${LOCATION_LANE} = ?`,
+        )
+        .get(Number(request.operation === "archive:fill-locations")) as {
+        n: number;
+      };
+      if (queued.n >= 50)
         throw new AppError("USER_INPUT", "任务队列已满，请等待已有任务完成");
       if (preview) {
         const current = this.readCore(preview.id);
@@ -136,40 +144,51 @@ export class SqliteTasks implements TaskStore {
         )
           throw new AppError("USER_INPUT", "这个预览已经提交执行");
       }
-      const now = new Date(this.now()).toISOString();
-      const task: StoredTask = {
-        schema: 1,
-        id: randomUUID(),
-        operation: request.operation,
+      return this.insert(
         request,
-        mode: preview || directApply ? "apply" : "plan",
-        status: "queued",
-        revision: 0,
-        createdAt: now,
-        updatedAt: now,
-        progress: { completed: 0, total: 0 },
-        events: [],
-        cancelRequested: false,
-        lease: 0,
-        ...(preview
-          ? { previewId: preview.id, fingerprint: preview.fingerprint }
-          : {}),
-      };
-      this.db
-        .prepare(
-          "INSERT INTO tasks(id,status,revision,preview_id,body,progress,updated_at) VALUES (?,?,?,?,?,?,?)",
-        )
-        .run(
-          task.id,
-          task.status,
-          0,
-          preview?.id ?? null,
-          JSON.stringify(task),
-          JSON.stringify(task.progress),
-          now,
-        );
-      return task;
+        preview || directApply ? "apply" : "plan",
+        preview,
+      );
     });
+  }
+  private insert(
+    request: WorkRequest,
+    mode: WorkTask["mode"],
+    preview?: StoredTask,
+  ): StoredTask {
+    const now = new Date(this.now()).toISOString();
+    const task: StoredTask = {
+      schema: 1,
+      id: randomUUID(),
+      operation: request.operation,
+      request,
+      mode,
+      status: "queued",
+      revision: 0,
+      createdAt: now,
+      updatedAt: now,
+      progress: { completed: 0, total: 0 },
+      events: [],
+      cancelRequested: false,
+      lease: 0,
+      ...(preview
+        ? { previewId: preview.id, fingerprint: preview.fingerprint }
+        : {}),
+    };
+    this.db
+      .prepare(
+        "INSERT INTO tasks(id,status,revision,preview_id,body,progress,updated_at) VALUES (?,?,?,?,?,?,?)",
+      )
+      .run(
+        task.id,
+        task.status,
+        0,
+        preview?.id ?? null,
+        JSON.stringify(task),
+        JSON.stringify(task.progress),
+        now,
+      );
+    return task;
   }
   private save(
     task: StoredTask,
@@ -335,20 +354,28 @@ export class SqliteTasks implements TaskStore {
     }
     return recovered;
   }
-  claim(owner: string): StoredTask | undefined {
+  claim(owner: string, lane: TaskLane = "work"): StoredTask | undefined {
     // Recover outside the claim transaction so settlement is durable before releasing the archive reservation.
     if (this.now() - this.lastRecover > 5000) {
       this.lastRecover = this.now();
       this.recover();
     }
     return this.transaction(() => {
-      if (this.db.prepare("SELECT 1 FROM tasks WHERE status='running'").get())
+      // Geocoding has its own single execution slot, also across queue processes.
+      const locations = Number(lane === "locations");
+      if (
+        this.db
+          .prepare(
+            `SELECT 1 FROM tasks WHERE status='running' AND ${LOCATION_LANE} = ?`,
+          )
+          .get(locations)
+      )
         return undefined;
       const row = this.db
         .prepare(
-          "SELECT id FROM tasks WHERE status='queued' ORDER BY rowid LIMIT 1",
+          `SELECT id FROM tasks WHERE status='queued' AND ${LOCATION_LANE} = ? ORDER BY rowid LIMIT 1`,
         )
-        .get() as { id: string } | undefined;
+        .get(locations) as { id: string } | undefined;
       if (!row) return undefined;
       return this.change(row.id, (task) => {
         task.status = "running";
@@ -391,12 +418,27 @@ export class SqliteTasks implements TaskStore {
       result?: Task["result"];
       error?: Task["error"];
       fingerprint?: string;
+      fillLocations?: ImportLocations;
     },
   ): void {
     this.change(
       id,
       (task) => {
-        Object.assign(task, values);
+        const { fillLocations, ...result } = values;
+        Object.assign(task, result);
+        if (fillLocations && task.output?.committed && !task.cancelRequested) {
+          // The follow-up and its link become visible in the same transaction as the import result.
+          const followup = this.insert(
+            {
+              operation: "archive:fill-locations",
+              archive: task.request.archive,
+              inputs: [],
+              options: { locations: fillLocations },
+            },
+            "apply",
+          );
+          task.output.locationTaskId = followup.id;
+        }
         task.status =
           task.cancelRequested && !values.output?.committed
             ? "cancelled"

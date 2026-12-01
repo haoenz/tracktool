@@ -3,13 +3,15 @@ import { AppError, checkCancelled, errorInfo } from "../domain/errors.js";
 import type { WorkRunner } from "../services/work-ports.js";
 import type { WorkRequest, WorkTask } from "../shared/work.js";
 import { READ_OPERATIONS, WorkRequestSchema } from "../shared/work.js";
-import { SqliteTasks } from "./task-store.js";
+import { SqliteTasks, type TaskLane } from "./task-store.js";
 import type { EditApply, EditPreview } from "../shared/track-edit.js";
 export class TaskQueue {
   private owner = randomUUID();
   private timer?: ReturnType<typeof setInterval>;
-  private active?: Promise<void>;
-  private abort?: AbortController;
+  private active = new Map<
+    TaskLane,
+    { controller: AbortController; done: Promise<void> }
+  >();
   private closed = false;
   /** Raised once a task reaches a terminal state so staging files can settle. */
   onTaskSettled?: () => void;
@@ -24,6 +26,11 @@ export class TaskQueue {
     this.tick();
   }
   async preview(request: WorkRequest): Promise<WorkTask> {
+    if (
+      request.operation === "archive:fill-locations" ||
+      request.options?.locations
+    )
+      throw new AppError("USER_INPUT", "自动行政区补全由成功的入库任务创建");
     if (request.operation === "track:apply")
       throw new AppError(
         "USER_INPUT",
@@ -95,6 +102,11 @@ export class TaskQueue {
     if (task.uploadsCleaned)
       throw new AppError("USER_INPUT", "暂存副本已清理，请重新上传");
     const request = WorkRequestSchema.parse(task.request);
+    if (request.operation === "archive:fill-locations") {
+      const retry = this.store.enqueue(request, undefined, true);
+      this.tick();
+      return this.store.public(retry);
+    }
     if (["archive:backup", "archive:rebuild"].includes(request.operation))
       delete request.output;
     if (request.options.trackPreview)
@@ -113,23 +125,26 @@ export class TaskQueue {
     return this.store.public(task);
   }
   private tick() {
-    if (this.closed || this.active) return;
-    try {
-      const task = this.store.claim(this.owner);
-      if (!task) return;
-      this.abort = new AbortController();
-      this.active = this.execute(task.id, this.abort).finally(() => {
-        this.active = undefined;
-        this.abort = undefined;
-        try {
-          this.onTaskSettled?.();
-        } catch {
-          /* Cleanup retries on the periodic sweep. */
-        }
-        if (!this.closed) this.tick();
-      });
-    } catch {
-      /* A competing writer may briefly hold SQLite; next tick retries. */
+    if (this.closed) return;
+    for (const lane of ["work", "locations"] as const) {
+      if (this.active.has(lane)) continue;
+      try {
+        const task = this.store.claim(this.owner, lane);
+        if (!task) continue;
+        const controller = new AbortController();
+        const done = this.execute(task.id, controller).finally(() => {
+          this.active.delete(lane);
+          try {
+            if (lane === "work") this.onTaskSettled?.();
+          } catch {
+            /* Cleanup retries on the periodic sweep. */
+          }
+          if (!this.closed) this.tick();
+        });
+        this.active.set(lane, { controller, done });
+      } catch {
+        /* A competing writer may briefly hold SQLite; next tick retries. */
+      }
     }
   }
   private async execute(id: string, controller: AbortController) {
@@ -159,8 +174,11 @@ export class TaskQueue {
         this.store.finish(id, this.owner, "succeeded", result);
         return;
       }
-      const before = await this.runner.fingerprint(request, controller.signal);
-      if (task.mode === "apply") {
+      const locations = request.operation === "archive:fill-locations";
+      const before = locations
+        ? undefined
+        : await this.runner.fingerprint(request, controller.signal);
+      if (task.mode === "apply" && !locations) {
         const preview = this.store.read(task.previewId!);
         if (
           !preview?.expiresAt ||
@@ -259,8 +277,8 @@ export class TaskQueue {
   async close() {
     this.closed = true;
     clearInterval(this.timer);
-    this.abort?.abort();
-    await this.active;
+    for (const { controller } of this.active.values()) controller.abort();
+    await Promise.all([...this.active.values()].map((job) => job.done));
     this.store.close();
   }
 }

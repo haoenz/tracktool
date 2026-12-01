@@ -13,6 +13,7 @@ export const OPERATIONS = {
   "archive:import-zip": "导入 ZIP",
   "archive:status": "归档状态",
   "archive:push": "轨迹入库",
+  "archive:fill-locations": "补全入库轨迹的起终点行政区",
   "archive:download": "下载轨迹",
   "archive:delete": "删除轨迹及历史",
   "archive:backup": "导出展示压缩包",
@@ -59,6 +60,13 @@ export const WorkRequestSchema = z
         name: text.optional(),
         entries: z.array(text.min(1)).min(1).optional(),
         entryId: text.optional(),
+        locations: z
+          .object({
+            archiveId: text.min(1),
+            entryIds: z.array(text.min(1)).min(1),
+          })
+          .strict()
+          .optional(),
         versionId: text.optional(),
         deletion: DeleteRequestSchema.optional(),
         trackPreview: z
@@ -72,6 +80,7 @@ export const WorkRequestSchema = z
   })
   .strict();
 export type WorkRequest = z.infer<typeof WorkRequestSchema>;
+export type ImportLocations = NonNullable<WorkRequest["options"]["locations"]>;
 export interface ImportItem {
   path: string;
   member?: string;
@@ -87,6 +96,7 @@ export const WorkOutputSchema = z.object({
   temporary: z.boolean().optional(),
   data: z.unknown().optional(),
   committed: z.boolean().optional(),
+  locationTaskId: z.string().uuid().optional(),
 });
 export type WorkOutput = z.infer<typeof WorkOutputSchema>;
 // Responses must contain normalized inputs/options; request defaults must not hide omissions.

@@ -519,6 +519,32 @@ it("direct import rejects changed or malformed input without committing earlier 
   }
 });
 
+it("rolls back an import cancelled at the last pre-commit checkpoint", async () => {
+  const { file } = await initialized();
+  const cancel = new AbortController();
+  const writer = new ArchiveWriter(undefined, (point) => {
+    if (point === "push-before-commit") cancel.abort();
+  });
+  await expect(
+    writer.execute(
+      {
+        kind: "push",
+        database: file,
+        entries: [
+          {
+            source: fixture("2026-10-01 轨迹.kml"),
+            category: null,
+            member: "2024-02-29.kml",
+            sha256: digest(raw),
+          },
+        ],
+      },
+      cancel.signal,
+    ),
+  ).rejects.toMatchObject({ code: "CANCELLED" });
+  expect(writer.status(file)).toMatchObject({ entries: 0, revision: 0 });
+});
+
 it("selected ZIP and collections export only selected entries without marking full exports fresh", async () => {
   const { directory, writer, file } = await initialized();
   const selected = "Default/2026-10-01 selected.kml";

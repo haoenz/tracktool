@@ -98,6 +98,7 @@ export type ArchiveResult = {
   status?: ArchiveStatus;
   paths?: string[];
   count?: number;
+  imported?: { archiveId: string; entries: { id: string; created: boolean }[] };
   deletion_preview?: DeletePreview;
   deletion?: DeleteResult;
 };

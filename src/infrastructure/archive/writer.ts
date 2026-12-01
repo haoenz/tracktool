@@ -55,6 +55,7 @@ import {
 import { SCHEMA } from "./schema.js";
 import {
   addVersionedEntry,
+  archiveId,
   checkRef,
   currentEntry,
   type SourceLocation,
@@ -78,7 +79,7 @@ export function addEntry(
   raw: Uint8Array,
   category: Category | null,
   location?: SourceLocation,
-): Entry {
+) {
   return addVersionedEntry(db, name, raw, category, location);
 }
 export class ArchiveWriter {
@@ -119,7 +120,7 @@ export class ArchiveWriter {
       case "rebuild":
         return rebuild(request);
       case "push":
-        return this.push(request);
+        return this.push(request, () => checkCancelled(signal));
       case "download":
         return downloadFile(
           request.database,
@@ -312,10 +313,16 @@ export class ArchiveWriter {
   }
   async push(
     request: Extract<ArchiveRequest, { kind: "push" }>,
+    checkCancellation: () => void = () => {},
   ): Promise<ArchiveResult> {
     const db = connect(request.database, true);
     try {
+      const imported: NonNullable<ArchiveResult["imported"]> = {
+        archiveId: archiveId(db),
+        entries: [],
+      };
       for (const input of request.entries) {
+        checkCancellation();
         if (lstatSync(input.source).isSymbolicLink())
           throw new AppError(
             "USER_INPUT",
@@ -338,19 +345,22 @@ export class ArchiveWriter {
           .get(entry.id);
         if (!valid)
           throw new AppError("USER_INPUT", `无有效轨迹点：${input.source}`);
+        imported.entries.push({ id: entry.id, created: entry.created });
         await this.fault("push-entry-written");
       }
       await this.fault("push-before-commit");
+      checkCancellation();
       db.exec("COMMIT");
+      return {
+        message:
+          "Tracks archived; run archive rebuild / backup to refresh derived files",
+        count: request.entries.length,
+        imported,
+      };
     } finally {
       if (db.inTransaction) db.exec("ROLLBACK");
       db.close();
     }
-    return {
-      message:
-        "Tracks archived; run archive rebuild / backup to refresh derived files",
-      count: request.entries.length,
-    };
   }
   async backup(
     file: string,

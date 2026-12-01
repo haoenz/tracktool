@@ -10,12 +10,18 @@ import type { ConfigStore } from "../services/ports.js";
 import type { TaskLease, WorkRunner } from "../services/work-ports.js";
 import { collectionTargets } from "../shared/collection-export.js";
 import type { BatchResult, TaskEvent } from "../shared/contracts.js";
-import type { ImportItem, WorkOutput, WorkRequest } from "../shared/work.js";
+import type {
+  ImportItem,
+  ImportLocations,
+  WorkOutput,
+  WorkRequest,
+} from "../shared/work.js";
 import { ArchiveClient } from "./archive/client.js";
 import { deletionReceipt } from "./archive/deletion.js";
 import { databasePath, readTransaction } from "./archive/database.js";
 import { EditError, editReceipt } from "./archive/edit-receipt.js";
 import { EditPreviews } from "./archive/edit-previews.js";
+import { archiveId } from "./archive/versions.js";
 import { fillEndpointLocations } from "./archive/endpoint-locations.js";
 import { readZip } from "./archive/zip.js";
 import { GoogleElevation } from "./elevation.js";
@@ -30,15 +36,14 @@ function importEntries(database: string, candidates: ArchiveInput[]) {
     // Start with the batch so SQLite probes the unique path index even in a large active archive.
     const rows = db
       .prepare(
-        `SELECT e.path,e.sha256,e.id FROM json_each(?) AS candidates
+        `SELECT e.path,e.sha256 FROM json_each(?) AS candidates
          CROSS JOIN active_archive_entries AS e WHERE e.path=candidates.value`,
       )
       .all(JSON.stringify([...new Set(candidates.map((e) => e.member))])) as {
       path: string;
       sha256: string;
-      id: string;
     }[];
-    return new Map(rows.map((row) => [row.path, row]));
+    return new Map(rows.map((row) => [row.path, row.sha256]));
   });
 }
 class ScopedKmlFiles extends LocalKmlFiles {
@@ -75,13 +80,16 @@ export class BusinessRunner implements WorkRunner {
   }
   private async fillImportedLocations(
     database: string,
-    entries: string[],
+    locations: ImportLocations,
     xml: XmlWorkers,
     key: string,
     signal: AbortSignal,
     report: (event: TaskEvent) => void,
   ) {
-    if (!entries.length) return;
+    const file = await this.files.resolve(database);
+    if (readTransaction(file, archiveId) !== locations.archiveId)
+      throw new AppError("USER_INPUT", "入库轨迹库已切换，无法补全行政区");
+    const entries = locations.entryIds;
     report({
       type: "log",
       level: "INFO",
@@ -95,40 +103,35 @@ export class BusinessRunner implements WorkRunner {
       });
       return;
     }
-    try {
-      const summary = await fillEndpointLocations(
-        database,
-        xml,
-        new GoogleGeocode(),
-        key,
-        signal,
-        {
-          entries,
-          onProgress: (value) => {
-            if (typeof value.error === "string")
-              report({
-                type: "log",
-                level: "WARNING",
-                message: `起终点行政区补全失败：${value.error}`,
-              });
-          },
+    const summary = await fillEndpointLocations(
+      file,
+      xml,
+      new GoogleGeocode(),
+      key,
+      signal,
+      {
+        entries,
+        onProgress: (value) => {
+          if (typeof value.error === "string")
+            report({
+              type: "log",
+              level: "WARNING",
+              message: `起终点行政区补全失败：${value.error}`,
+            });
         },
+      },
+    );
+    report({
+      type: "log",
+      level: "INFO",
+      message: `起终点行政区补全完成：保存 ${summary.saved} 个端点，复用 ${summary.reused} 个，失败 ${summary.failed} 条轨迹`,
+    });
+    if (summary.failed)
+      throw new AppError(
+        "PARTIAL",
+        `有 ${summary.failed} 条轨迹的行政区未能补全，可重试补全任务`,
       );
-      report({
-        type: "log",
-        level: "INFO",
-        message: `起终点行政区补全完成：保存 ${summary.saved} 个端点，复用 ${summary.reused} 个，失败 ${summary.failed} 条轨迹`,
-      });
-    } catch (error) {
-      report({
-        type: "log",
-        level: "WARNING",
-        message:
-          error instanceof AppError && error.code === "CANCELLED"
-            ? "起终点行政区补全已取消"
-            : `起终点行政区补全失败，轨迹已正常入库：${error instanceof Error ? error.message : String(error)}`,
-      });
-    }
+    return summary;
   }
   async run(
     request: WorkRequest,
@@ -136,7 +139,11 @@ export class BusinessRunner implements WorkRunner {
     signal: AbortSignal,
     report: (event: TaskEvent) => void,
     lease?: TaskLease,
-  ): Promise<{ output: WorkOutput; result?: BatchResult }> {
+  ): Promise<{
+    output: WorkOutput;
+    result?: BatchResult;
+    fillLocations?: ImportLocations;
+  }> {
     if (request.operation.startsWith("track:")) {
       if (!this.edits) throw new AppError("USER_INPUT", "编辑工作流尚未初始化");
       const file = await this.trackDatabase();
@@ -235,6 +242,7 @@ export class BusinessRunner implements WorkRunner {
       key = resolveApiKey(config, this.envKey),
       output: WorkOutput = { paths: [] };
     let result: BatchResult | undefined;
+    let fillLocations: ImportLocations | undefined;
     const paths = new Set<string>();
     const kmlInputs = async () => {
       const values: string[] = [];
@@ -260,7 +268,25 @@ export class BusinessRunner implements WorkRunner {
       });
       if (request.operation.startsWith("archive:")) {
         const kind = request.operation.slice(8);
-        if (kind === "push") {
+        if (kind === "fill-locations") {
+          if (!o.locations || mode !== "apply")
+            throw new AppError("USER_INPUT", "缺少入库轨迹引用");
+          if (parseBool(config.auto_fill_locations) ?? true)
+            output.data = await this.fillImportedLocations(
+              database,
+              o.locations,
+              xml,
+              key,
+              signal,
+              report,
+            );
+          else
+            report({
+              type: "log",
+              level: "INFO",
+              message: "自动补全已关闭，已跳过起终点行政区补全",
+            });
+        } else if (kind === "push") {
           const files = [...new Set(await kmlInputs())];
           const validated = new Map<string, ArchiveInput>();
           const tagChanges: { path: string; tag: string; sha256: string }[] =
@@ -338,12 +364,7 @@ export class BusinessRunner implements WorkRunner {
             });
           }
           const candidates = [...validated.values()];
-          const existing = new Map(
-            [...importEntries(database, candidates)].map(([member, row]) => [
-              member,
-              row.sha256,
-            ]),
-          );
+          const existing = importEntries(database, candidates);
           for (const item of items) {
             if (item.status === "invalid") continue;
             const { member, sha256 } = validated.get(item.path)!;
@@ -390,27 +411,40 @@ export class BusinessRunner implements WorkRunner {
                 change.tag,
                 change.sha256,
               );
-            if (candidates.length)
-              await kml.archiveOperation(ctx, {
-                kind: "push",
-                database,
-                entries: candidates,
+            const autoFill = parseBool(config.auto_fill_locations) ?? true;
+            if (autoFill && !key && items.some((item) => item.status === "new"))
+              report({
+                type: "log",
+                level: "WARNING",
+                message: "未配置 Google API key，已跳过起终点行政区补全",
               });
-            output.committed = true;
-            const imported = importEntries(database, candidates);
-            for (const item of items)
-              item.entryId = imported.get(item.member!)?.id;
-            if (parseBool(config.auto_fill_locations) ?? true)
-              await this.fillImportedLocations(
-                database,
-                items
-                  .filter((item) => item.status === "new" && item.entryId)
-                  .map((item) => item.entryId!),
-                xml,
-                key,
+            if (candidates.length) {
+              // Consume the transaction result directly. A cancelled log callback after COMMIT
+              // must never turn a successful import into a cancelled task.
+              const saved = await archive.execute(
+                {
+                  kind: "push",
+                  database,
+                  entries: candidates,
+                },
                 signal,
-                report,
               );
+              const imported = saved.imported!;
+              for (const [index, entry] of imported.entries.entries()) {
+                const item = items[index]!;
+                item.entryId = entry.id;
+                item.status = entry.created ? "new" : "duplicate";
+                item.reason = entry.created
+                  ? "新增轨迹"
+                  : "与已有轨迹或本批次文件重复，将跳过";
+              }
+              const entryIds = imported.entries
+                .filter((entry) => entry.created)
+                .map((entry) => entry.id);
+              if (autoFill && key && entryIds.length)
+                fillLocations = { archiveId: imported.archiveId, entryIds };
+            }
+            output.committed = true;
           }
         } else if (kind === "init" || kind === "import-zip") {
           if (mode === "plan") {
@@ -524,6 +558,7 @@ export class BusinessRunner implements WorkRunner {
           : [...paths];
       return {
         output,
+        fillLocations,
         result: result
           ? { items: result.items, exitCode: result.exitCode }
           : undefined,
