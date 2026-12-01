@@ -2,6 +2,10 @@ import { z } from "zod";
 
 export const OverviewCrs = z.enum(["wgs84", "gcj02"]);
 export type OverviewCrs = z.infer<typeof OverviewCrs>;
+/** Older archives and cached manifests may contain an impossible filename date. */
+export function overviewDate(date: string | null): string {
+  return date && z.regexes.date.test(date) ? date : "";
+}
 export const OverviewVersion = z.string().regex(/^[a-f0-9]{32}$/);
 export const OverviewBounds = z.tuple([
   z.number(),
@@ -14,7 +18,7 @@ export const OverviewEntry = z.object({
   entry: z.string(),
   name: z.string(),
   kind: z.string(),
-  date: z.string(),
+  date: z.string().transform(overviewDate),
   start_time_us: z
     .string()
     .regex(/^-?\d+$/)
@@ -68,14 +72,15 @@ export interface OverviewSortKey {
 }
 /** Parse once per entry; sorting large manifests otherwise re-parses every comparison. */
 export function overviewSortKey(entry: OverviewEntry): OverviewSortKey {
+  const date = overviewDate(entry.date);
   return {
     name: entry.name,
-    dated: !!entry.date,
+    dated: entry.start_time_us !== undefined || !!date,
     time:
       entry.start_time_us !== undefined
         ? BigInt(entry.start_time_us)
-        : entry.date
-          ? BigInt(Date.parse(`${entry.date}T00:00:00+08:00`)) * 1000n
+        : date
+          ? BigInt(Date.parse(`${date}T00:00:00+08:00`)) * 1000n
           : 0n,
   };
 }

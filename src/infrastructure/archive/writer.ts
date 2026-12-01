@@ -17,7 +17,7 @@ import type {
   ArchiveStatus,
   Category,
 } from "../../domain/archive.js";
-import { CATEGORIES } from "../../domain/archive.js";
+import { CATEGORIES, memberDate } from "../../domain/archive.js";
 import { DEFAULTS, tagMap } from "../../domain/config.js";
 import { AppError, checkCancelled } from "../../domain/errors.js";
 import { validateExport } from "../../domain/export-format.js";
@@ -323,6 +323,7 @@ export class ArchiveWriter {
       };
       for (const input of request.entries) {
         checkCancellation();
+        memberDate(input.member, true);
         if (lstatSync(input.source).isSymbolicLink())
           throw new AppError(
             "USER_INPUT",

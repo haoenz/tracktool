@@ -542,7 +542,7 @@ it("handles an empty archive and refuses insufficient disk reservation", async (
   ).toContain("空间");
 });
 it("authenticates overview routes and binds data to backend configuration", async () => {
-  const { source, dir } = await fixture(),
+  const { source, dir } = await fixture({ date: "2026-13-01" }),
     config = path.join(dir, "config.json");
   await writeFile(config, JSON.stringify({ archive_path: source }));
   const app = await createApp({
@@ -629,6 +629,24 @@ it("authenticates overview routes and binds data to backend configuration", asyn
   ).json()) as { total: number; entries: unknown[] };
   expect(list.total).toBe(5);
   expect(list.entries).toHaveLength(2);
+  const lastPage = await fetch(
+    base + `/api/overview/entries?version=${status.version}&offset=4&limit=1`,
+    { headers },
+  );
+  expect(await lastPage.json()).toMatchObject({
+    total: 5,
+    entries: [{ id: "normal", date: "" }],
+  });
+  const byName = await fetch(
+    base + `/api/overview/entries?version=${status.version}&sort=name`,
+    { headers },
+  );
+  expect(await byName.json()).toMatchObject({
+    total: 5,
+    entries: expect.arrayContaining([
+      expect.objectContaining({ id: "normal", date: "" }),
+    ]),
+  });
   const dateFiltered = await fetch(
     base +
       `/api/overview/entries?version=${status.version}&from=2026-10-15&sort=name`,
@@ -641,7 +659,7 @@ it("authenticates overview routes and binds data to backend configuration", asyn
       `/api/overview/entries?version=${status.version}&from=2026-10-14&to=2026-10-14&sort=date-asc`,
     { headers },
   );
-  expect(((await dated.json()) as { total: number }).total).toBe(5);
+  expect(((await dated.json()) as { total: number }).total).toBe(4);
   const filtered = (await (
     await fetch(
       base +

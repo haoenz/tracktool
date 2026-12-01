@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type {
   DeletePreview,
   DeleteRequest,
@@ -18,18 +19,30 @@ export function memberName(name: string): string {
     throw new AppError("USER_INPUT", `Unsafe archive path: ${name}`);
   return name;
 }
-export function filenameDate(name: string): string {
+export function memberDate(
+  member: string,
+  rejectInvalid = false,
+): string | null {
+  const name = member.slice(member.lastIndexOf("/") + 1);
   const date = /\d{4}-\d{2}-\d{2}/.exec(name)?.[0];
+  if (!date) return null;
+  if (z.regexes.date.test(date)) return date;
+  if (rejectInvalid)
+    throw new AppError("USER_INPUT", `文件名中的日期无效：${date}`);
+  return null;
+}
+export function filenameDate(name: string): string {
+  const date = memberDate(name, true);
   if (!date)
     throw new AppError(
       "USER_INPUT",
-      `Filename must contain YYYY-MM-DD: ${name}`,
+      "名称需包含行程日期，例如 2026-10-01 徒步.kml",
     );
   return date;
 }
 export function entryName(name: string, category: string): string {
-  const date = /\d{4}-\d{2}-\d{2}/.exec(name)?.[0];
-  return memberName(`${category}/${date ? date.slice(0, 7) + "/" : ""}${name}`);
+  const date = filenameDate(name);
+  return memberName(`${category}/${date.slice(0, 7)}/${name}`);
 }
 export type Content = { tag: string };
 export type ArchiveInput = {

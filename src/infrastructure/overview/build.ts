@@ -13,7 +13,11 @@ import {
   type DisplayFeature,
 } from "../../domain/overview.js";
 import { pointCount } from "../../domain/trackdata.js";
-import type { OverviewEntry, OverviewProgress } from "../../shared/overview.js";
+import {
+  overviewDate,
+  type OverviewEntry,
+  type OverviewProgress,
+} from "../../shared/overview.js";
 import { rawObject } from "../archive/database.js";
 import {
   displayed,
@@ -115,7 +119,7 @@ export async function buildOverview(
         entry: row.path,
         name: path.posix.basename(row.path),
         kind: row.category ?? "Unknown",
-        date: row.filename_date ?? "",
+        date: overviewDate(row.filename_date),
         sha256: row.sha256,
         points: 0,
         segments: 0,
