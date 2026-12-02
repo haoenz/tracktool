@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
-import type { Catalog } from "../shared/map.js";
+import type { CatalogSummary } from "../shared/map.js";
 import { frames } from "../shared/map-state.js";
 import type { MapState } from "../shared/map-state.js";
 import type { OverviewStatus } from "../shared/overview.js";
@@ -40,7 +40,7 @@ export function usePrintSession({
   active: boolean;
   adjustingSelection: boolean;
   state: MapState;
-  catalog?: Catalog;
+  catalog?: CatalogSummary;
   overview?: OverviewStatus;
   viewport: RefObject<Viewport | null>;
   selection?: Record<string, string>;
@@ -114,32 +114,28 @@ export function usePrintSession({
       title,
     ],
   );
-  const exportTracks = useMemo(
-    () =>
-      (selection
-        ? catalog?.entries.filter(({ id }) => Object.hasOwn(selection, id))
-        : catalog?.entries) ?? [],
-    [catalog, selection],
-  );
   const trackIds = useMemo(
-    () => exportTracks.map(({ id }) => id),
-    [exportTracks],
+    () => (selection ? Object.keys(selection) : undefined),
+    [selection],
   );
-  const hiddenTunnels = useMemo(() => {
-    const hidden = new Set(state.style.tracks.hiddenTunnelEntries);
-    return trackIds.filter((id) => hidden.has(id));
-  }, [trackIds, state.style.tracks.hiddenTunnelEntries]);
+  const trackCount =
+    trackIds?.length ?? overview?.summary?.entries ?? catalog?.count ?? 0;
+  const hiddenTunnels = state.style.tracks.hiddenTunnelEntries;
   const version = overview?.version;
   const bounds = useQuery({
     queryKey: ["print-bounds", version, trackIds, hiddenTunnels],
-    enabled: inRange && !!version && trackIds.length > 0,
+    enabled: inRange && !!version && trackCount > 0,
     gcTime: 0,
     staleTime: Infinity,
     retry: false,
     queryFn: ({ signal }) =>
-      api<{ bounds: [number, number, number, number] | null; ids: string[] }>(
+      api<{
+        bounds: [number, number, number, number] | null;
+        ids?: string[];
+        count: number;
+      }>(
         "/api/overview/selection-bounds",
-        { version, ids: trackIds, hiddenTunnels },
+        { version, ids: trackIds, hiddenTunnels, compact: true },
         signal,
       ),
   });
@@ -202,7 +198,6 @@ export function usePrintSession({
     setError("");
     setPhase("preparing");
     try {
-      const drawable = new Set(bounds.data.ids);
       const document = printDocument(
         {
           ...rangeState,
@@ -214,12 +209,12 @@ export function usePrintSession({
           },
         },
         catalog.archive,
-        exportTracks.filter(({ id }) => drawable.has(id)),
+        [],
         version,
       );
       const { job } = await api<{ job: string }>(
         "/api/print",
-        { document },
+        { document, scope: { ids: bounds.data.ids } },
         signal,
       );
       for (;;) {
@@ -276,9 +271,7 @@ export function usePrintSession({
     step,
     inRange,
     rangeState,
-    trackCount: catalog
-      ? (bounds.data?.ids.length ?? trackIds.length)
-      : undefined,
+    trackCount: catalog ? (bounds.data?.count ?? trackCount) : undefined,
     title,
     setTitle,
     output,
@@ -299,9 +292,9 @@ export function usePrintSession({
       setAuto(true);
       fit();
     },
-    fitPending: !!trackIds.length && (!version || bounds.isFetching),
+    fitPending: !!trackCount && (!version || bounds.isFetching),
     fitError:
-      bounds.error?.message ?? (trackIds.length ? overview?.error : undefined),
+      bounds.error?.message ?? (trackCount ? overview?.error : undefined),
     retryFit: () => {
       if (version) void bounds.refetch();
     },

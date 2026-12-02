@@ -123,7 +123,8 @@ export async function createApp(options: {
     display,
     archiveDefault,
     configStore: options.configStore,
-    overview: overviewStatus,
+    overview: overviewStatus.status,
+    overviewManifest: overviewStatus.manifest,
   });
   await app.register(staticFiles, {
     root: webRoot,

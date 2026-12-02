@@ -6,7 +6,7 @@ import { LruStore } from "../../domain/lru.js";
 import type { TrackData } from "../../domain/trackdata.js";
 import { pointCount } from "../../domain/trackdata.js";
 import type { XmlPort } from "../../services/ports.js";
-import type { Catalog } from "../../shared/map.js";
+import type { Catalog, CatalogSummary } from "../../shared/map.js";
 import { XmlWorkers } from "../xml/client.js";
 
 import { deserialize, PARSER_VERSION, serialize } from "../track-index.js";
@@ -86,6 +86,27 @@ export class ArchiveStore {
         date: memberDate(e.path) ?? "",
       })),
     }));
+  }
+  summary(input: string): CatalogSummary {
+    const archive = databasePath(input);
+    return transaction(archive, false, (db) => {
+      const meta = db
+        .prepare(
+          "SELECT archive_id AS archiveId, revision FROM archive_meta WHERE singleton=1",
+        )
+        .get() as Pick<CatalogSummary, "archiveId" | "revision">;
+      const groups = db
+        .prepare(
+          "SELECT coalesce(category,'Unknown') kind,count(*) count FROM active_archive_entries GROUP BY category",
+        )
+        .all() as { kind: string; count: number }[];
+      return {
+        archive,
+        ...meta,
+        count: groups.reduce((n, g) => n + g.count, 0),
+        kinds: groups.map((g) => g.kind),
+      };
+    });
   }
   private async read(
     db: Database.Database,

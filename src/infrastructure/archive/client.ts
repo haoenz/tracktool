@@ -2,7 +2,7 @@ import type { TrackData } from "../../domain/trackdata.js";
 import type { ArchiveRequest, ArchiveResult } from "../../domain/archive.js";
 import { Worker } from "node:worker_threads";
 import type { MapStore } from "../../services/map-service.js";
-import type { Catalog } from "../../shared/map.js";
+import type { Catalog, CatalogSummary } from "../../shared/map.js";
 import type { ErrorInfo } from "../../shared/contracts.js";
 import { AppError, checkCancelled } from "../../domain/errors.js";
 import type { EditApply } from "../../shared/track-edit.js";
@@ -158,6 +158,9 @@ export class ArchiveClient implements MapStore {
   }
   catalog(path: string) {
     return this.call<Catalog>({ op: "catalog", path });
+  }
+  summary(path: string) {
+    return this.call<CatalogSummary>({ op: "summary", path });
   }
   readBytes(path: string, name: string, signal?: AbortSignal) {
     return this.call<Uint8Array>({ op: "bytes", path, name }, signal);

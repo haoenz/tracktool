@@ -13,6 +13,7 @@ try {
   const payload = await api<{
     document: PrintDocument;
     visible: { id: string; entry: string }[];
+    all?: boolean;
     overview: OverviewStatus;
     config: MapConfig;
   }>(`/api/render/${encodeURIComponent(job)}`);
@@ -22,7 +23,7 @@ try {
     payload.config,
   );
   const visibility: OverviewVisibility = {
-    all: false,
+    all: payload.all ?? false,
     exceptions: Object.fromEntries(
       payload.visible.map((track) => [track.id, track.entry]),
     ),

@@ -94,7 +94,11 @@ EditApply 只含 `{schema:1,archive_id,preview_id,preview_sha256,request_key}`�
 
 ## 出图与导出
 
+`POST /api/archive` 接收归档 `path`。传入 `summary: true` 可获取归档路径、库 ID、修订、条目数和分类。默认返回完整目录。
+
 `POST /api/print` 接收 `{document}`。出图文档必填 `format: "tracktool-print"`、`version: 2`、`template: "overview"`、`templateVersion: 1`，以及 `archive`、`title`、`camera`、`frame`、`output`、`style` 和 `tracks: [{entry, sha256}]`。服务端在当前配置的轨迹库中按成员路径匹配轨迹，用概览矢量瓦片渲染 PNG，成功返回 `{job,warnings}`。传入取景时的 `overviewVersion` 后，若概览版本、归档路径或选中轨迹发生变化，请求会失败，需重新取景。省略该字段时，缺失的轨迹会跳过，更新的轨迹使用当前内容，变更通过 warnings 返回。
+
+网页使用固定概览版本提交 `{document, scope}`，其中 `document.tracks` 为空数组。提供 `scope.ids` 时按条目 ID 出图，传入空对象 `scope: {}` 时使用该概览的全部可绘制轨迹。`POST /api/overview/selection-bounds` 的 `ids` 也可省略以计算全部轨迹范围。使用 `compact: true` 时返回 `bounds` 和 `count`，指定 `ids` 时还返回实际用于取景的 ID。
 
 | 请求                           | 作用                                |
 | ------------------------------ | ----------------------------------- |

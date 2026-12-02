@@ -72,6 +72,9 @@ parentPort!.on(
         case "catalog":
           result = store.catalog(m.path);
           break;
+        case "summary":
+          result = store.summary(m.path);
+          break;
         case "stats":
           result = {
             ...store.stats,

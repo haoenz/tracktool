@@ -188,16 +188,29 @@ export function overviewRoutes(
       const body = z
         .object({
           version: OverviewVersion,
-          ids,
+          ids: ids.optional(),
           hiddenTunnels: ids,
+          compact: z.boolean().optional(),
         })
         .strict()
         .parse(request.body);
-      return (await required()).selectionBounds(
+      const service = await required();
+      if (body.compact && !body.ids && !body.hiddenTunnels.length) {
+        const { bounds, summary } = await service.manifest(body.version);
+        return { bounds, count: summary.valid };
+      }
+      const result = await service.selectionBounds(
         body.version,
         body.ids,
         body.hiddenTunnels,
       );
+      return body.compact
+        ? {
+            bounds: result.bounds,
+            count: result.ids.length,
+            ...(body.ids ? { ids: result.ids } : {}),
+          }
+        : result;
     },
   );
   app.get("/api/overview/entries/:id/geometry", async (request, reply) => {
@@ -237,7 +250,7 @@ export function overviewRoutes(
     await gate;
     await current?.service.close();
   });
-  return async (crs: OverviewCrs): Promise<OverviewStatus> => {
+  const status = async (crs: OverviewCrs): Promise<OverviewStatus> => {
     const service = await get();
     return (
       service?.status(crs) ?? {
@@ -248,5 +261,9 @@ export function overviewRoutes(
         maxZoom: OVERVIEW_TILING.maxZoom,
       }
     );
+  };
+  return {
+    status,
+    manifest: async (version: string) => (await required()).manifest(version),
   };
 }
