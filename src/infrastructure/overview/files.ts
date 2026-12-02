@@ -5,7 +5,12 @@ import path from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { z } from "zod";
 import { AppError } from "../../domain/errors.js";
-import { OVERVIEW_TILING } from "../../domain/overview.js";
+import { LruStore } from "../../domain/lru.js";
+import {
+  OVERVIEW_TILING,
+  project,
+  type ExtentSnapshot,
+} from "../../domain/overview.js";
 import type { OverviewCrs } from "../../shared/overview.js";
 import { SCHEMA_VERSION } from "../archive/schema.js";
 import { PARSER_VERSION } from "../track-index.js";
@@ -45,7 +50,8 @@ export function stampIn(db: Database.Database): SourceStamp {
 export function fingerprint(stamp: SourceStamp, crs: OverviewCrs) {
   return digest(
     JSON.stringify({
-      ...stamp,
+      archiveId: stamp.archiveId,
+      revision: stamp.revision,
       crs,
       format: FORMAT,
       parser: PARSER_VERSION,
@@ -99,6 +105,109 @@ const Coordinates = z.object({
 export type Coordinates = z.infer<typeof Coordinates>;
 export function objectPath(root: string, sha: string) {
   return path.join(root, "objects", `${sha}.gz`);
+}
+export function fragmentPath(root: string, key: string) {
+  return path.join(root, "objects", `${key}.json`);
+}
+type FragmentBounds = {
+  top: number;
+  bottom: number;
+  intervals: ExtentSnapshot["intervals"];
+};
+const projected = (extent?: ExtentSnapshot): FragmentBounds | undefined =>
+  extent && {
+    top: Math.max(0, project([0, extent.north])[1]),
+    bottom: Math.min(1, project([0, extent.south])[1]),
+    intervals: extent.intervals,
+  };
+type TileFragment = {
+  hash: string;
+  visible?: FragmentBounds;
+  tunnels?: FragmentBounds;
+};
+const fragmentIndex = new WeakMap<
+  Manifest,
+  {
+    fragments: TileFragment[];
+    tiles: LruStore<number, TileFragment[]>;
+  }
+>();
+const fragmentBucketZoom = 4;
+
+function intersects(
+  bounds: FragmentBounds | undefined,
+  left: number,
+  right: number,
+  top: number,
+  bottom: number,
+) {
+  if (!bounds || bounds.top > bottom || bounds.bottom < top) return false;
+  return bounds.intervals.some(
+    ([west, east]) =>
+      (east >= left && west <= right) ||
+      (left < -180 && east - 360 >= left && west - 360 <= right) ||
+      (right > 180 && east + 360 >= left && west + 360 <= right),
+  );
+}
+function intersectTile(
+  fragments: TileFragment[],
+  z: number,
+  x: number,
+  y: number,
+) {
+  const n = 2 ** z,
+    margin = OVERVIEW_TILING.buffer / OVERVIEW_TILING.extent + 1e-9;
+  const left = ((x - margin) / n) * 360 - 180,
+    right = ((x + 1 + margin) / n) * 360 - 180;
+  const top = (y - margin) / n,
+    bottom = (y + 1 + margin) / n;
+  return fragments.filter(
+    (f) =>
+      intersects(f.visible, left, right, top, bottom) ||
+      intersects(f.tunnels, left, right, top, bottom),
+  );
+}
+export function tileFragments(
+  manifest: Manifest,
+  z: number,
+  x: number,
+  y: number,
+) {
+  let index = fragmentIndex.get(manifest);
+  if (!index) {
+    index = {
+      fragments: Object.values(manifest.fragments).map((f) => ({
+        hash: f.hash,
+        visible: projected(f.visible),
+        tunnels: projected(f.tunnels),
+      })),
+      tiles: new LruStore(32, 2 * LIMITS.entries, (rows) => rows.length),
+    };
+    fragmentIndex.set(manifest, index);
+  }
+  if (z === 0) return index.fragments.map((f) => f.hash);
+  let candidates = index.fragments;
+  if (z >= fragmentBucketZoom) {
+    const scale = 2 ** (z - fragmentBucketZoom);
+    const bx = Math.floor(x / scale),
+      by = Math.floor(y / scale);
+    const key = by * 2 ** fragmentBucketZoom + bx;
+    let bucket = index.tiles.get(key);
+    if (!bucket) {
+      bucket = intersectTile(candidates, fragmentBucketZoom, bx, by);
+      index.tiles.set(key, bucket);
+    }
+    candidates = bucket;
+  }
+  return intersectTile(candidates, z, x, y).map((f) => f.hash);
+}
+export function overviewTileKey(
+  fragments: string[],
+  z: number,
+  x: number,
+  y: number,
+) {
+  return digest(JSON.stringify([FORMAT, z, x, y, fragments]));
 }
 export function encodeObject(sha: string, value: Coordinates) {
   const payload = JSON.stringify(value);

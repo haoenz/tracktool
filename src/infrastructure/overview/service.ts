@@ -8,7 +8,13 @@ import type {
 } from "../../shared/overview.js";
 import { OverviewCache } from "./cache.js";
 import { OverviewWorker } from "./rpc.js";
-import { fingerprint, generation, readStamp } from "./files.js";
+import {
+  fingerprint,
+  generation,
+  overviewTileKey,
+  readStamp,
+  tileFragments,
+} from "./files.js";
 import { LIMITS, type Manifest, type SourceStamp } from "./types.js";
 
 const message = (e: unknown) =>
@@ -18,6 +24,7 @@ const message = (e: unknown) =>
 export class OverviewService {
   readonly cache: OverviewCache;
   private renderer = new OverviewWorker();
+  private details = new OverviewWorker();
   private builder?: OverviewWorker;
   private initialized: Promise<void>;
   private wanted = new Set<OverviewCrs>();
@@ -109,8 +116,10 @@ export class OverviewService {
     let manifest: Manifest | undefined;
     try {
       const budget = this.options.buildBytes ?? LIMITS.buildBytes;
+      const previous = this.forced.has(crs)
+        ? undefined
+        : this.cache.current.get(crs);
       await this.cache.exclusive(async () => {
-        await this.cache.prune();
         await this.cache.room(budget);
         this.cache.reserved = budget;
       });
@@ -129,36 +138,41 @@ export class OverviewService {
             fingerprint: fp,
             stamp,
             budget,
+            previousVersion:
+              previous?.archiveId === stamp.archiveId
+                ? previous.version
+                : undefined,
           },
         },
         signal,
       );
-      await worker.close();
-      this.builder = undefined;
-      // Validate the persisted geometry and actual tile index before publishing ready.
-      const first = await this.renderer.call<{ bytes: Uint8Array }>(
-        {
-          op: "tile",
-          root: this.cache.root,
-          version: manifest.version,
-          z: 0,
-          x: 0,
-          y: 0,
-          indexTiles: this.options.indexTiles ?? LIMITS.indexTiles,
-        },
-        signal,
-      );
+      // A full rebuild checks the world tile. Incremental publication can
+      // reuse validated fragments without reading the entire library again.
+      let world: { key: string; bytes: Buffer } | undefined;
+      if (!previous || previous.archiveId !== stamp.archiveId) {
+        const fragments = tileFragments(manifest, 0, 0, 0);
+        const first = await worker.call<Uint8Array>(
+          {
+            op: "tile",
+            root: this.cache.root,
+            z: 0,
+            x: 0,
+            y: 0,
+            fragments,
+            indexTiles: this.options.indexTiles ?? LIMITS.indexTiles,
+          },
+          signal,
+        );
+        world = {
+          key: overviewTileKey(fragments, 0, 0, 0),
+          bytes: Buffer.from(first),
+        };
+      }
       checkCancelled(signal);
       if (fingerprint(readStamp(this.source), crs) !== fp)
         throw new AppError("CANCELLED", "轨迹库已更新");
       await this.cache.publish(manifest);
-      await this.cache.saveTile(
-        manifest.version,
-        0,
-        0,
-        0,
-        Buffer.from(first.bytes),
-      );
+      if (world) await this.cache.saveTile(world.key, world.bytes);
       this.failures.delete(crs);
       this.forced.delete(crs);
     } catch (e) {
@@ -183,7 +197,11 @@ export class OverviewService {
                 recursive: true,
                 force: true,
               });
-          await this.cache.prune();
+          if (
+            !manifest ||
+            this.cache.current.get(crs)?.version !== manifest.version
+          )
+            await this.cache.prune();
         })
         .catch(() => {});
     }
@@ -250,40 +268,26 @@ export class OverviewService {
   ) {
     checkCancelled(signal);
     const manifest = await this.manifest(version);
-    const cached = await this.cache.tile(version, z, x, y);
+    const fragments = tileFragments(manifest, z, x, y);
+    const key = overviewTileKey(fragments, z, x, y);
+    const cached = await this.cache.tile(key);
     if (cached) return cached;
-    const key = `${version}/${z}/${x}/${y}`;
     let pending = this.pending.get(key);
     if (!pending) {
       if (this.pending.size >= 64)
         throw new AppError("TOOL", "地图请求过多，请稍后重试");
       pending = (async () => {
-        const r = await this.renderer.call<{
-          bytes: Uint8Array;
-          recycle: boolean;
-        }>({
+        const r = await this.renderer.call<Uint8Array>({
           op: "tile",
           root: this.cache.root,
-          version,
           z,
           x,
           y,
+          fragments,
           indexTiles: this.options.indexTiles ?? LIMITS.indexTiles,
         });
-        const bytes = Buffer.from(r.bytes);
-        await this.cache.saveTile(version, z, x, y, bytes);
-        if (r.recycle)
-          void this.renderer
-            .call({
-              op: "tile",
-              root: this.cache.root,
-              version,
-              z: 0,
-              x: 0,
-              y: 0,
-              indexTiles: this.options.indexTiles ?? LIMITS.indexTiles,
-            })
-            .catch(() => {});
+        const bytes = Buffer.from(r);
+        await this.cache.saveTile(key, bytes);
         return bytes;
       })()
         .catch((error: unknown) => {
@@ -310,17 +314,22 @@ export class OverviewService {
   }
   async detail(version: string, id: string, signal?: AbortSignal) {
     await this.manifest(version);
-    return this.renderer.call(
+    return this.details.call(
       { op: "detail", root: this.cache.root, version, id },
       signal,
     );
   }
   async selectionBounds(
     version: string,
-    ids: string[],
+    ids: string[] | undefined,
     hiddenTunnels: string[],
   ) {
     const manifest = await this.manifest(version);
+    if (!ids) {
+      const valid = manifest.entries.filter((e) => !e.error).map((e) => e.id);
+      if (!hiddenTunnels.length) return { bounds: manifest.bounds, ids: valid };
+      ids = valid;
+    }
     if (manifest.summary.invalid) {
       const invalid = new Set(
         manifest.entries
@@ -330,7 +339,7 @@ export class OverviewService {
       ids = ids.filter((id) => !invalid.has(id));
     }
     if (!ids.length) return { bounds: null, ids };
-    const bounds = await this.renderer.call<
+    const bounds = await this.details.call<
       [number, number, number, number] | null
     >({
       op: "bounds",
@@ -347,6 +356,7 @@ export class OverviewService {
     this.building?.abort.abort();
     await this.building?.done;
     await this.renderer.close();
+    await this.details.close();
     await this.builder?.close();
     await Promise.allSettled(this.pending.values());
     await this.initialized.catch(() => {});

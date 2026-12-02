@@ -1,4 +1,5 @@
 import Database from "better-sqlite3";
+import geojsonvt from "geojson-vt";
 import { createHash } from "node:crypto";
 import {
   mkdir,
@@ -19,8 +20,10 @@ import { afterEach, expect, it, vi } from "vitest";
 import * as geometry from "../../dist/node/domain/kml-edit.js";
 import {
   OverviewExtent,
+  OVERVIEW_TILING,
   overviewFeatures,
   splitOverviewLine,
+  type DisplayFeature,
 } from "../../dist/node/domain/overview.js";
 import { SCHEMA } from "../../dist/node/infrastructure/archive/schema.js";
 import {
@@ -30,15 +33,21 @@ import {
   publishEntry,
 } from "../../dist/node/infrastructure/archive/versions.js";
 import { FileConfigStore } from "../../dist/node/infrastructure/config-store.js";
-import { buildOverview } from "../../dist/node/infrastructure/overview/build.js";
+import {
+  buildOverview,
+  encodedTile,
+} from "../../dist/node/infrastructure/overview/build.js";
 import {
   encodeObject,
   fingerprint,
+  fragmentPath,
   generation,
   objectPath,
+  overviewTileKey,
   readManifest,
   readObject,
   readStamp,
+  tileFragments,
 } from "../../dist/node/infrastructure/overview/files.js";
 import { OverviewService } from "../../dist/node/infrastructure/overview/service.js";
 import { LIMITS } from "../../dist/node/infrastructure/overview/types.js";
@@ -375,6 +384,81 @@ it("restarts from a published manifest and ignores interrupted staging work", as
     0,
   );
 });
+it("reuses unchanged geometry and tiled bytes across revisions while refreshing the affected region", async () => {
+  const { source, cache } = await fixture();
+  const s = service(source, cache);
+  const first = await ready(s);
+  const before = await s.manifest(first.version!);
+  const unaffected = [5, 31, 14] as const;
+  const affected = [5, 26, 12] as const;
+  const original = await s.tile(before.version, ...unaffected);
+  const key = (m: typeof before) =>
+    overviewTileKey(tileFragments(m, ...unaffected), ...unaffected);
+  const tile = path.join(cache, "tiles", key(before) + ".pbf.gz");
+  const tileInode = (await stat(tile, { bigint: true })).ino;
+  const stored = fragmentPath(cache, before.fragments.normal!.hash);
+  const geometryInode = (await stat(stored, { bigint: true })).ino;
+  expect(decoded(original).some((f) => f.properties.trackId === "seam")).toBe(
+    true,
+  );
+
+  const db = new Database(source);
+  insert(db, "new", kml(["116,39 116.1,39.1"]));
+  db.close();
+  const next = await ready(s, "wgs84", before.version);
+  const after = await s.manifest(next.version!);
+  expect(after.fragments.normal).toEqual(before.fragments.normal);
+  expect((await stat(stored, { bigint: true })).ino).toBe(geometryInode);
+  expect(key(after)).toBe(key(before));
+  expect(await s.tile(after.version, ...unaffected)).toEqual(original);
+  expect((await stat(tile, { bigint: true })).ino).toBe(tileInode);
+  expect(
+    decoded(await s.tile(after.version, ...affected)).some(
+      (f) => f.properties.trackId === "new",
+    ),
+  ).toBe(true);
+  expect(
+    decoded(await s.tile(before.version, ...affected)).some(
+      (f) => f.properties.trackId === "new",
+    ),
+  ).toBe(false);
+});
+it("spatially filtered tiles match the whole-library index, including both dateline edges", async () => {
+  const { source, cache } = await fixture();
+  const s = service(source, cache);
+  for (const crs of ["wgs84", "gcj02"] as const) {
+    const status = await ready(s, crs);
+    const m = await s.manifest(status.version!);
+    const features = (
+      await Promise.all(
+        Object.values(m.fragments).map(
+          async ({ hash }) =>
+            JSON.parse(
+              await readFile(fragmentPath(cache, hash), "utf8"),
+            ) as DisplayFeature[],
+        ),
+      )
+    ).flat();
+    const full = geojsonvt(
+      { type: "FeatureCollection", features },
+      OVERVIEW_TILING,
+    );
+    const tiles = [
+      [0, 0, 0],
+      [2, 0, 1],
+      [5, 0, 14],
+      [5, 31, 14],
+      [5, 26, 12],
+      [8, 210, 97],
+      [8, 211, 97],
+      [8, 64, 95],
+    ] as const;
+    for (const [z, x, y] of tiles)
+      expect(await s.tile(m.version, z, x, y)).toEqual(
+        encodedTile(full, z, x, y),
+      );
+  }
+});
 it("restores a 50,000-entry manifest over 16 MiB and normalizes old filename dates on read", async () => {
   const { source, cache } = await fixture();
   const initial = service(source, cache);
@@ -456,7 +540,7 @@ it("detects corrupt persisted geometry and repairs it without editing the archiv
     a = await ready(s);
   await s.close();
   await writeFile(
-    path.join(generation(cache, a.version!), "geometry.ndjson"),
+    fragmentPath(cache, (await s.manifest(a.version!)).fragments.normal!.hash),
     "[]\n",
   );
   const next = service(source, cache);
@@ -474,11 +558,14 @@ it("regenerates corrupt encoded tiles and rejects versions from a replaced libra
     s = service(source, cache),
     a = await ready(s);
   const expected = await s.tile(a.version!, 0, 0, 0);
-  await s.close();
-  await writeFile(
-    path.join(generation(cache, a.version!), "tiles", "0-0-0.pbf.gz"),
-    "bad tile",
+  const key = overviewTileKey(
+    tileFragments(await s.manifest(a.version!), 0, 0, 0),
+    0,
+    0,
+    0,
   );
+  await s.close();
+  await writeFile(path.join(cache, "tiles", key + ".pbf.gz"), "bad tile");
   const next = service(source, cache);
   expect(await next.tile(a.version!, 0, 0, 0)).toEqual(expected);
   await next.close();
@@ -501,7 +588,7 @@ it("reclaims retired generations under disk pressure and retains at most two rev
   add("second");
   const b = await ready(s, "wgs84", a.version);
   const retiredBytes = (
-    await stat(path.join(generation(cache, a.version!), "geometry.ndjson"))
+    await stat(path.join(generation(cache, a.version!), "manifest.json"))
   ).size;
   async function size(dir: string): Promise<number> {
     let bytes = 0;
