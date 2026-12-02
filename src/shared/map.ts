@@ -28,6 +28,13 @@ export interface Catalog {
     date: string;
   }[];
 }
+export interface CatalogSummary {
+  archive: string;
+  archiveId: string;
+  revision: number;
+  count: number;
+  kinds: string[];
+}
 export interface MapPreset {
   id: string;
   name: string;

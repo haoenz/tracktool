@@ -22,7 +22,11 @@ import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { canvasCrs, reconcileOverlays } from "../drawing/layers.js";
 import type { MapState } from "../shared/map-state.js";
-import type { Catalog, MapConfig, SelectedTrack } from "../shared/map.js";
+import type {
+  CatalogSummary,
+  MapConfig,
+  SelectedTrack,
+} from "../shared/map.js";
 import type { OverviewEntry, OverviewStatus } from "../shared/overview.js";
 import type { HistoryEvent } from "../shared/track-edit.js";
 import { operationLabel, type Operation } from "../shared/work.js";
@@ -129,7 +133,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
     style: { ...initial.state.style, appearance },
     camera: rememberedCamera(initial.initialArchive) ?? initial.state.camera,
   }));
-  const [catalog, setCatalog] = useState<Catalog>();
+  const [catalog, setCatalog] = useState<CatalogSummary>();
   const [browseFilter, setBrowseFilter] = useSessionState(
     `tracktool:${initial.initialArchive}:search`,
     "",
@@ -355,7 +359,10 @@ function Editor({ initial }: { initial: Bootstrap }) {
       await openArchive(initial.initialArchive);
       return;
     }
-    const next = await api<Catalog>("/api/archive", { path: catalog.archive });
+    const next = await api<CatalogSummary>("/api/archive", {
+      path: catalog.archive,
+      summary: true,
+    });
     setCatalog(next);
     if (!options?.quiet) setNotice("轨迹库已刷新；当前地图选择已保留。");
   };
@@ -528,7 +535,10 @@ function Editor({ initial }: { initial: Bootstrap }) {
     );
     setCatalogError("");
     try {
-      const data = await api<Catalog>("/api/archive", { path });
+      const data = await api<CatalogSummary>("/api/archive", {
+        path,
+        summary: true,
+      });
       if (sequence !== operations.current) return;
       setCatalog(data);
     } catch (e) {
@@ -1732,11 +1742,10 @@ function Editor({ initial }: { initial: Bootstrap }) {
                 clearable
                 placeholder="全部分类"
                 value={filterDraft.kind}
-                options={[
-                  ...Array.from(
-                    new Set(catalog?.entries.map((e) => e.kind) ?? []),
-                  ).map((value) => ({ value, label: value })),
-                ]}
+                options={(catalog?.kinds ?? []).map((value) => ({
+                  value,
+                  label: value,
+                }))}
                 onChange={(kind) =>
                   setFilterDraft({ ...filterDraft, kind: kind ?? [] })
                 }

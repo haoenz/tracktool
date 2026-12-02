@@ -260,7 +260,15 @@ test("default overview requests viewport tiles, checks visible tracks, and resto
   page.on("pageerror", (e) => errors.push(e.message));
   const requests: string[] = [];
   page.on("request", (r) => requests.push(r.url()));
+  const summary = page.waitForResponse(
+    (r) => new URL(r.url()).pathname === "/api/archive",
+  );
   await loaded(page);
+  const response = await summary;
+  expect(response.request().postDataJSON()).toMatchObject({ summary: true });
+  const catalog = await response.json();
+  expect(catalog.count).toBeGreaterThan(0);
+  expect(catalog).not.toHaveProperty("entries");
   expect(requests.some((u) => u.includes("/api/overview/tiles/"))).toBe(true);
   expect(requests.some((u) => u.includes("/geometry"))).toBe(false);
   await expect(

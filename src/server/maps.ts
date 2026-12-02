@@ -23,6 +23,7 @@ import type { MapConfig } from "../shared/map.js";
 import type { OverviewCrs, OverviewStatus } from "../shared/overview.js";
 import { canvasCrs, reconcileOverlays } from "../drawing/layers.js";
 import { sendCachedMapResource } from "./map-cache.js";
+import type { Manifest } from "../infrastructure/overview/types.js";
 export interface MapOptions {
   configStore?: ConfigStore;
   archiveDefault?: () => Promise<string>;
@@ -32,8 +33,12 @@ export interface MapOptions {
   resources?: () => MapResources;
   refresh?: boolean;
   overview?: (crs: OverviewCrs) => Promise<OverviewStatus>;
+  overviewManifest?: (version: string) => Promise<Manifest>;
 }
-const location = z.object({ path: z.string().min(1).max(4096) }),
+const location = z.object({
+    path: z.string().min(1).max(4096),
+    summary: z.boolean().optional(),
+  }),
   archive = z.object({ archive: z.string().min(1).max(4096) }),
   tileCrs = z
     .object({
@@ -194,12 +199,25 @@ export function mapRoutes(
     await options.display.save(state.style);
     return { style: state.style };
   });
-  app.post("/api/archive", async (request) =>
-    service.catalog(location.parse(request.body).path),
-  );
+  app.post("/api/archive", async (request) => {
+    const { path, summary } = location.parse(request.body);
+    return summary ? client.summary(path) : service.catalog(path);
+  });
   app.post("/api/print", { bodyLimit: 64 * 1024 * 1024 }, async (request) => {
-    const { document } = z
-      .object({ document: PrintDocumentSchema })
+    const { document, scope } = z
+      .object({
+        document: PrintDocumentSchema,
+        scope: z
+          .object({
+            ids: z
+              .array(z.string().min(1).max(200))
+              .min(1)
+              .max(50_000)
+              .optional(),
+          })
+          .strict()
+          .optional(),
+      })
       .strict()
       .parse(request.body);
     const r = await getResources();
@@ -207,6 +225,54 @@ export function mapRoutes(
     const activeArchive =
       options.initialArchive ?? (await options.archiveDefault?.());
     if (!activeArchive) throw new AppError("USER_INPUT", "请先配置轨迹库");
+    const crs = canvasCrs(document, r.publicConfig());
+    const overview = options.overview
+      ? await options.overview(crs)
+      : unconfigured(crs);
+    if (
+      document.overviewVersion &&
+      document.overviewVersion !== overview.version
+    )
+      throw new AppError("USER_INPUT", "轨迹概览已更新，请重新确认取景范围");
+    if (scope) {
+      if (
+        !document.overviewVersion ||
+        !options.overviewManifest ||
+        document.tracks.length
+      )
+        throw new AppError("USER_INPUT", "出图范围需要固定的概览版本");
+      const [manifest, summary] = await Promise.all([
+        options.overviewManifest(document.overviewVersion),
+        client.summary(activeArchive),
+      ]);
+      if (
+        manifest.archiveId !== summary.archiveId ||
+        manifest.revision !== summary.revision ||
+        manifest.crs !== crs ||
+        document.archive !== summary.archive
+      )
+        throw new AppError("USER_INPUT", "轨迹概览已更新，请重新确认取景范围");
+      const ids = scope.ids ? new Set(scope.ids) : undefined;
+      const visible = ids
+        ? manifest.entries
+            .filter((e) => ids.has(e.id) && !e.error)
+            .map(({ id, entry }) => ({ id, entry }))
+        : [];
+      if (ids && visible.length !== ids.size)
+        throw new AppError(
+          "USER_INPUT",
+          "部分所选轨迹已更新或无法绘制，请重新确认取景范围",
+        );
+      return {
+        job: jobs.submit(
+          document,
+          visible,
+          overview,
+          ids ? undefined : manifest.summary.valid,
+        ),
+        warnings: [],
+      };
+    }
     const catalog = await service.catalog(activeArchive);
     const { tracks, warnings } = resolvePrintTracks(document, catalog);
     if (document.overviewVersion && warnings.length)
@@ -223,18 +289,8 @@ export function mapRoutes(
       archive: catalog.archive,
       tracks: tracks.map(({ entry, sha256 }) => ({ entry, sha256 })),
     };
-    const config = r.publicConfig();
-    const crs = canvasCrs(document, config);
-    const overview = options.overview
-      ? await options.overview(crs)
-      : unconfigured(crs);
     if (visible.length && !overview.version)
       throw new AppError("USER_INPUT", "轨迹概览尚未准备好，请稍后重试");
-    if (
-      document.overviewVersion &&
-      document.overviewVersion !== overview.version
-    )
-      throw new AppError("USER_INPUT", "轨迹概览已更新，请重新确认取景范围");
     return { job: jobs.submit(resolved, visible, overview), warnings };
   });
   app.get("/api/exports", async (request) => {
@@ -274,6 +330,7 @@ export function mapRoutes(
     return {
       document: j.document,
       visible: j.visible,
+      all: j.allTrackCount !== undefined,
       overview: j.overview,
       config: (await getResources()).publicConfig(),
     };

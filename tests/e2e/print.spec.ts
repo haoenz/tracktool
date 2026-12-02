@@ -154,18 +154,20 @@ for (const basemap of ["vector", "amap-road"]) {
       expect(submitted.ok(), await submitted.text()).toBe(true);
       const payload = submitted.request().postDataJSON() as {
         document: PrintDocument;
+        scope: { ids: string[] };
       };
       expect(payload.document).toMatchObject({
         template: "overview",
         title: "上海附近",
         output: { width: 1001, height: 751 },
-        tracks: expect.arrayContaining(
-          fixtures
-            .slice(0, 2)
-            .map(({ path }) => expect.objectContaining({ entry: path })),
-        ),
+        tracks: [],
       });
-      expect(payload.document.tracks).toHaveLength(2);
+      expect(payload.scope.ids.toSorted()).toEqual(
+        fixtures
+          .slice(0, 2)
+          .map(({ id }) => id)
+          .toSorted(),
+      );
       expect(payload.document.camera.zoom).toBeCloseTo(shanghai.zoom, 8);
       expect(payload.document.camera.center[0]).toBeCloseTo(
         shanghai.center[0],

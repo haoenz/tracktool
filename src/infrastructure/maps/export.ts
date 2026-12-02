@@ -20,6 +20,7 @@ export interface ExportJob {
   fileName: string;
   document: PrintDocument;
   visible: VisibleTrack[];
+  allTrackCount?: number;
   overview: OverviewStatus;
   png?: Buffer;
   error?: string;
@@ -51,7 +52,7 @@ export class Exports {
       title: job.document.title,
       width: job.document.output.width,
       height: job.document.output.height,
-      trackCount: job.visible.length,
+      trackCount: job.allTrackCount ?? job.visible.length,
       size: job.png?.length,
       error: job.error,
       report: job.report,
@@ -68,6 +69,7 @@ export class Exports {
     document: PrintDocument,
     visible: VisibleTrack[],
     overview: OverviewStatus,
+    allTrackCount?: number,
   ): string {
     this.sweep();
     if (this.running)
@@ -82,6 +84,7 @@ export class Exports {
         fileName: mapExportFileName(document.title),
         document: structuredClone(document),
         visible,
+        allTrackCount,
         overview,
       };
     this.jobs.set(id, job);
