@@ -2,7 +2,7 @@
 
 KML 轨迹归档、地图编辑与出图工具。应用采用 TypeScript、Node.js 和 React，CLI 与网页共用业务服务；包管理统一使用 pnpm。
 
-当前版本为 **2.0.0-rc.2**。本次迁移已完成 Linux 验收，可开始日常使用。CI 仅在 Ubuntu 上运行。项目采用本地服务，也可在可信局域网中访问。
+当前版本为 **3.0.0**。本次迁移已完成 Linux 验收，可开始日常使用。CI 仅在 Ubuntu 上运行。项目采用本地服务，也可在可信局域网中访问。
 
 ## 安装与启动
 
@@ -23,7 +23,7 @@ Chromium 用于 PNG 导出；不导出 PNG 时无需安装。打开 `http://127.
 
 ```sh
 pnpm pack --pack-destination ./dist-pack
-pnpm add --global ./dist-pack/tracktool-2.0.0-rc.2.tgz --allow-build better-sqlite3 --allow-build sharp
+pnpm add --global ./dist-pack/tracktool-3.0.0.tgz --allow-build better-sqlite3 --allow-build sharp
 tracktool setup chromium
 tracktool-map --archive /绝对路径/轨迹归档
 ```

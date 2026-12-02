@@ -1,6 +1,6 @@
 # 安装、升级、回退与发布检查
 
-当前候选版本 `2.0.0-rc.2`，验收范围为 Linux。采用 Node 26（至少 26.11.1，本轮验证版本 26.11.1）和 pnpm 12.10.1。尚未发布公共 registry 包。
+当前版本 `3.0.0`，验收范围为 Linux。采用 Node 26（至少 26.11.1，本轮验证版本 26.11.1）和 pnpm 12.10.1。尚未发布公共 registry 包。
 
 VPS 私有网页部署见 [Cloudflare Tunnel 部署说明](vps-deployment.md)。
 
@@ -13,7 +13,7 @@ VPS 私有网页部署见 [Cloudflare Tunnel 部署说明](vps-deployment.md)。
 打包方式：运行 `pnpm pack --pack-destination ./dist-pack`，分发生成的 tgz，然后执行：
 
 ```sh
-pnpm add --global ./tracktool-2.0.0-rc.2.tgz --allow-build better-sqlite3 --allow-build sharp
+pnpm add --global ./tracktool-3.0.0.tgz --allow-build better-sqlite3 --allow-build sharp
 tracktool --help
 tracktool setup chromium
 tracktool-map --no-browser
