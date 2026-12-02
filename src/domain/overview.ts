@@ -23,6 +23,11 @@ export interface DisplayProperties {
   gapReason?: "tunnel";
 }
 export type DisplayFeature = Feature<LineString | Point, DisplayProperties>;
+export type ExtentSnapshot = {
+  south: number;
+  north: number;
+  intervals: [number, number][];
+};
 export function project([x, y]: Position): Position {
   return [
     (x + 180) / 360,
@@ -146,6 +151,12 @@ export class OverviewExtent {
     this.north = Math.max(this.north, other.north);
     for (const interval of other.intervals) this.intervals.push(interval);
   }
+  includeSnapshot(snapshot?: ExtentSnapshot) {
+    if (!snapshot) return;
+    this.south = Math.min(this.south, snapshot.south);
+    this.north = Math.max(this.north, snapshot.north);
+    for (const interval of snapshot.intervals) this.intervals.push(interval);
+  }
   add(features: DisplayFeature[]) {
     for (const f of features) {
       const coords =
@@ -163,14 +174,19 @@ export class OverviewExtent {
       this.intervals.push([west, east]);
     }
   }
-  bounds(): [number, number, number, number] | null {
+  snapshot(): ExtentSnapshot | undefined {
     const merged: [number, number][] = [];
     for (const span of this.intervals.sort((a, b) => a[0] - b[0])) {
       const last = merged.at(-1);
       if (last && span[0] <= last[1]) last[1] = Math.max(last[1], span[1]);
       else merged.push([...span]);
     }
-    if (!merged.length) return null;
+    if (merged.length)
+      return { intervals: merged, south: this.south, north: this.north };
+  }
+  bounds(): [number, number, number, number] | null {
+    const merged = this.snapshot()?.intervals;
+    if (!merged) return null;
     let gap = -1,
       west = -180,
       east = 180;

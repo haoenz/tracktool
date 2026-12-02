@@ -6,7 +6,7 @@ import {
   OverviewSummary,
   OverviewVersion,
 } from "../../shared/overview.js";
-export const FORMAT = 6;
+export const FORMAT = 7;
 export const LIMITS = {
   diskBytes: 512 * 1024 ** 2,
   buildBytes: 128 * 1024 ** 2,
@@ -19,6 +19,20 @@ export const LIMITS = {
   entries: 50_000,
   detailPoints: 200_000,
 };
+const Extent = z.object({
+  south: z.number(),
+  north: z.number(),
+  intervals: z.array(z.tuple([z.number(), z.number()])),
+});
+const hash = z.string().regex(/^[a-f0-9]{64}$/);
+const Fragment = z.object({
+  key: hash,
+  hash,
+  bytes: z.number().int().nonnegative(),
+  visible: Extent.optional(),
+  tunnels: Extent.optional(),
+});
+export type Fragment = z.infer<typeof Fragment>;
 export const Manifest = z.object({
   format: z.literal(FORMAT),
   version: OverviewVersion,
@@ -27,8 +41,8 @@ export const Manifest = z.object({
   revision: z.number().int(),
   crs: OverviewCrs,
   createdAt: z.number(),
-  geometryHash: z.string(),
   geometryBytes: z.number(),
+  fragments: z.record(z.string(), Fragment),
   bounds: OverviewBounds.nullable(),
   summary: OverviewSummary,
   entries: z.array(OverviewEntry).max(LIMITS.entries),
@@ -45,17 +59,18 @@ export interface BuildRequest {
   fingerprint: string;
   stamp: SourceStamp;
   budget: number;
+  previousVersion?: string;
 }
 export type OverviewCommand =
   | { op: "build"; request: BuildRequest }
   | {
       op: "tile";
       root: string;
-      version: string;
       z: number;
       x: number;
       y: number;
       indexTiles: number;
+      fragments: string[];
     }
   | { op: "detail"; root: string; version: string; id: string }
   | {
@@ -64,5 +79,4 @@ export type OverviewCommand =
       version: string;
       ids: string[];
       hiddenTunnels: string[];
-    }
-  | { op: "reset" };
+    };

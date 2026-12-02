@@ -157,22 +157,26 @@ export class OverviewCache {
         this.manifests.delete(m.version);
       } else latest.add(group);
     }
-    const referenced = new Set(
-      [...this.manifests.values()].flatMap((m) =>
-        m.entries
-          .filter((e) => !e.error)
-          .flatMap((e) => [
-            `${e.sha256}.gz`,
-            `${e.display_key ?? e.sha256}.gz`,
-          ]),
-      ),
-    );
+    const referenced = this.referencedObjects();
     // Only prune objects when there is no builder writing the next snapshot.
     if (!this.reserved)
       for (const name of await readdir(path.join(this.root, "objects")))
         if (!referenced.has(name))
           await rm(path.join(this.root, "objects", name), { force: true });
     await this.room(0);
+  }
+  private referencedObjects() {
+    const referenced = new Set<string>();
+    for (const manifest of this.manifests.values()) {
+      for (const entry of manifest.entries)
+        if (!entry.error) {
+          referenced.add(`${entry.sha256}.gz`);
+          referenced.add(`${entry.display_key ?? entry.sha256}.gz`);
+        }
+      for (const fragment of Object.values(manifest.fragments))
+        referenced.add(`${fragment.hash}.json`);
+    }
+    return referenced;
   }
   async room(bytes: number) {
     if (!this.inventory) {
@@ -207,22 +211,8 @@ export class OverviewCache {
           inventory.bytes -= f.size;
           inventory.files.delete(file);
         }
-      for (const [key, buffer] of this.memory)
-        if (key.startsWith(m.version + "/")) {
-          this.memorySize -= buffer.length;
-          this.memory.delete(key);
-        }
       if (!this.reserved) {
-        const referenced = new Set(
-          [...this.manifests.values()].flatMap((item) =>
-            item.entries
-              .filter((e) => !e.error)
-              .flatMap((e) => [
-                `${e.sha256}.gz`,
-                `${e.display_key ?? e.sha256}.gz`,
-              ]),
-          ),
-        );
+        const referenced = this.referencedObjects();
         const objects = path.join(this.root, "objects") + path.sep;
         for (const [file, f] of inventory.files)
           if (
@@ -241,12 +231,8 @@ export class OverviewCache {
         "概览缓存空间不足，保留上一版；请在后台清理缓存或调整容量",
       );
   }
-  private tileKey(version: string, z: number, x: number, y: number) {
-    return `${version}/${z}-${x}-${y}`;
-  }
   private tilePath(key: string) {
-    const [v, t] = key.split("/");
-    return path.join(generation(this.root, v!), "tiles", `${t}.pbf.gz`);
+    return path.join(this.root, "tiles", `${key}.pbf.gz`);
   }
   private remember(key: string, bytes: Buffer) {
     const old = this.memory.get(key);
@@ -263,9 +249,8 @@ export class OverviewCache {
       this.memory.delete(first);
     }
   }
-  async tile(version: string, z: number, x: number, y: number) {
-    const key = this.tileKey(version, z, x, y),
-      cached = this.memory.get(key);
+  async tile(key: string) {
+    const cached = this.memory.get(key);
     if (cached) {
       this.remember(key, cached);
       return cached;
@@ -284,17 +269,9 @@ export class OverviewCache {
       return undefined;
     }
   }
-  async saveTile(
-    version: string,
-    z: number,
-    x: number,
-    y: number,
-    bytes: Buffer,
-  ) {
-    const key = this.tileKey(version, z, x, y);
+  async saveTile(key: string, bytes: Buffer) {
     this.remember(key, bytes);
     await this.exclusive(async () => {
-      if (!this.manifests.has(version)) return;
       await this.room(bytes.length + 32);
       const file = this.tilePath(key);
       await mkdir(path.dirname(file), { recursive: true });

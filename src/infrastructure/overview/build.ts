@@ -1,6 +1,6 @@
 import geojsonvt from "geojson-vt";
-import { createHash, randomBytes } from "node:crypto";
-import { mkdir, open, rename, rm, writeFile } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
 import vtpbf from "vt-pbf";
@@ -29,16 +29,25 @@ import { withDocument } from "../xml/document.js";
 import { readTrackData } from "../xml/trackdata.js";
 import {
   atomic,
+  digest,
   encodeObject,
   fingerprint,
   generation,
+  fragmentPath,
   objectPath,
   openSource,
+  readManifest,
   readObject,
   stampIn,
   type Coordinates,
 } from "./files.js";
-import { FORMAT, LIMITS, type BuildRequest, type Manifest } from "./types.js";
+import {
+  FORMAT,
+  LIMITS,
+  type BuildRequest,
+  type Fragment,
+  type Manifest,
+} from "./types.js";
 
 export function encodedTile(
   index: ReturnType<typeof geojsonvt>,
@@ -79,8 +88,7 @@ export async function buildOverview(
   const db = openSource(source),
     entries: OverviewEntry[] = [],
     extent = new OverviewExtent();
-  const geometryHash = createHash("sha256");
-  const output = await open(path.join(stage, "geometry.ndjson"), "w", 0o600);
+  const fragments = new Map<string, Fragment>();
   let geometryBytes = 0,
     written = 0,
     points = 0;
@@ -94,9 +102,20 @@ export async function buildOverview(
     const stamp = stampIn(db);
     if (fingerprint(stamp, crs) !== request.fingerprint)
       throw new AppError("CANCELLED", "轨迹库已更新，准备构建最新版本");
+    const prior = request.previousVersion
+      ? await readManifest(root, request.previousVersion).catch(() => undefined)
+      : undefined;
+    const previous = new Map(
+      prior?.archiveId === stamp.archiveId &&
+        prior.crs === crs &&
+        prior.fingerprint === fingerprint(prior, crs)
+        ? prior.entries.map((entry) => [entry.id, entry])
+        : [],
+    );
     const rows = db
       .prepare(
-        `SELECT id,path,sha256,category,filename_date FROM active_archive_entries ORDER BY id`,
+        `SELECT id,path,sha256,category,filename_date,version_id,presentation_id
+          FROM active_archive_entries ORDER BY id`,
       )
       .all() as {
       id: string;
@@ -104,6 +123,8 @@ export async function buildOverview(
       sha256: string;
       category: string | null;
       filename_date: string | null;
+      version_id: string;
+      presentation_id: string;
     }[];
     if (rows.length > LIMITS.entries)
       throw new AppError(
@@ -114,6 +135,31 @@ export async function buildOverview(
       "SELECT geometry FROM kml_index WHERE sha256=? AND parser_version=? AND status='ok'",
     );
     for (const [i, row] of rows.entries()) {
+      const key = digest(
+        JSON.stringify([
+          FORMAT,
+          stamp.archiveId,
+          crs,
+          row.id,
+          row.version_id,
+          row.presentation_id,
+          row.path,
+          row.sha256,
+          row.category,
+          row.filename_date,
+        ]),
+      );
+      const existing = previous.get(row.id);
+      const fragment = prior?.fragments[row.id];
+      if (existing && fragment?.key === key) {
+        entries.push(existing);
+        fragments.set(row.id, fragment);
+        points += existing.points;
+        geometryBytes += fragment.bytes;
+        extent.includeSnapshot(fragment.visible);
+        extent.includeSnapshot(fragment.tunnels);
+        continue;
+      }
       const entry: OverviewEntry = {
         id: row.id,
         entry: row.path,
@@ -277,23 +323,31 @@ export async function buildOverview(
         continue;
       }
       points += entry.points;
-      if (points > LIMITS.points)
-        throw new AppError(
-          "TOOL",
-          "轨迹库超过当前概览点数预算，保留上一版概览",
-        );
-      extent.add(features);
-      const line = Buffer.from(JSON.stringify(features) + "\n");
-      account(line.length);
-      geometryBytes += line.length;
-      geometryHash.update(line);
-      await output.write(line);
+      const visible = new OverviewExtent(),
+        tunnels = new OverviewExtent();
+      visible.add(features.filter((f) => f.properties.gapReason !== "tunnel"));
+      tunnels.add(features.filter((f) => f.properties.gapReason === "tunnel"));
+      extent.include(visible);
+      extent.include(tunnels);
+      const chunk = Buffer.from(JSON.stringify(features));
+      account(chunk.length);
+      geometryBytes += chunk.length;
+      const hash = digest(chunk);
+      // Content-addressed storage also lets a forced rebuild repair a damaged fragment.
+      await atomic(fragmentPath(root, hash), chunk);
+      fragments.set(row.id, {
+        key,
+        hash,
+        bytes: chunk.length,
+        visible: visible.snapshot(),
+        tunnels: tunnels.snapshot(),
+      });
       entries.push(entry);
       progress({ completed: i + 1, total: rows.length, phase: "reading" });
     }
+    if (points > LIMITS.points || geometryBytes > LIMITS.buildBytes)
+      throw new AppError("TOOL", "轨迹库超过当前概览容量，保留上一版概览");
     db.exec("COMMIT");
-    await output.sync();
-    await output.close();
     progress({
       completed: entries.length,
       total: entries.length,
@@ -306,8 +360,8 @@ export async function buildOverview(
       ...stamp,
       crs,
       createdAt: Date.now(),
-      geometryHash: geometryHash.digest("hex"),
       geometryBytes,
+      fragments: Object.fromEntries(fragments),
       entries,
       bounds: extent.bounds(),
       summary: {
@@ -329,7 +383,6 @@ export async function buildOverview(
   } finally {
     if (db.inTransaction) db.exec("ROLLBACK");
     db.close();
-    await output.close().catch(() => {});
     await rm(stage, { recursive: true, force: true });
   }
 }
