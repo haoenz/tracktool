@@ -11,7 +11,7 @@ import type { MapConfig, MapPreset } from "../../shared/map.js";
 import { Downloads } from "./downloads.js";
 import {
   rasterReprojectionVersion,
-  reprojectGcjTile,
+  RasterWorkers,
 } from "./raster-reprojection.js";
 import { TileCache } from "./tile-cache.js";
 import { Transport } from "./transport.js";
@@ -64,6 +64,7 @@ export class MapResources {
   readonly downloads: Downloads;
   // Separate queues avoid holding download slots while waiting for source tiles.
   private readonly reprojections = new Downloads(2, { custom: 2 });
+  private readonly raster = new RasterWorkers();
   private vector?: Vector;
   private httpVersion = "";
   get resourceVersion() {
@@ -400,7 +401,7 @@ export class MapResources {
             this.tiles.delete(key);
           }
         }
-        const result = await reprojectGcjTile(
+        const result = await this.raster.render(
           z,
           x,
           y,
@@ -589,6 +590,7 @@ export class MapResources {
   }
   async close() {
     await this.reprojections.close();
+    await this.raster.close();
     await this.downloads.close();
     this.tiles.close();
   }
