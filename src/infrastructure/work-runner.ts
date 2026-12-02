@@ -303,7 +303,23 @@ export class BusinessRunner implements WorkRunner {
             try {
               const adjustment = adjustments.get(file);
               const tag = adjustment?.tag;
-              const source = await kmlFiles.read(file);
+              const staged = await this.files.stagedDigest(file);
+              const source = staged
+                ? {
+                    path: file,
+                    name: path.basename(file),
+                    sha256: staged,
+                    load: async () => {
+                      const content = await kmlFiles.read(file);
+                      if (content.sha256 !== staged)
+                        throw new AppError(
+                          "USER_INPUT",
+                          "入库源文件已更改，请重新预览",
+                        );
+                      return content.bytes;
+                    },
+                  }
+                : await kmlFiles.read(file);
               const summary = await this.importPreviews.inspect(
                 source,
                 xml,
