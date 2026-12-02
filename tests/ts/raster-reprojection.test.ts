@@ -3,8 +3,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import sharp from "sharp";
-import { reprojectGcjTile } from "../../src/infrastructure/maps/raster-reprojection.js";
-import { MapResources } from "../../src/infrastructure/maps/resources.js";
+import { RasterWorkers } from "../../dist/node/infrastructure/maps/raster-reprojection.js";
+import { MapResources } from "../../dist/node/infrastructure/maps/resources.js";
 import { defaultMapState, MapStateSchema } from "../../src/shared/map-state.js";
 import {
   canvasCrs,
@@ -40,6 +40,8 @@ const solid = (size: number) =>
 it.each([256, 512])(
   "aligns a known Beijing control point at %i pixels without dark alpha fringes",
   async (size) => {
+    const worker = new RasterWorkers();
+    cleanup.push(() => worker.close());
     const z = 18,
       world = 2 ** z * size;
     // Fixed control pair, independent of the resampling implementation.
@@ -75,7 +77,7 @@ it.each([256, 512])(
     const image = Buffer.concat(
       await Promise.all(
         [y - 1, y].map(async (ty) =>
-          sharp(await reprojectGcjTile(z, x, ty, size, load))
+          sharp(await worker.render(z, x, ty, size, load))
             .raw()
             .toBuffer(),
         ),
@@ -108,9 +110,11 @@ it.each([
 ])(
   "preserves pixels outside China, including world edges (%i/%i/%i)",
   async (z, x, y) => {
+    const worker = new RasterWorkers();
+    cleanup.push(() => worker.close());
     const input = await solid(256),
       load = vi.fn(async () => input);
-    const output = await reprojectGcjTile(z!, x!, y!, 256, load);
+    const output = await worker.render(z!, x!, y!, 256, load);
     expect(await sharp(output).raw().toBuffer()).toEqual(
       await sharp(input).raw().toBuffer(),
     );
