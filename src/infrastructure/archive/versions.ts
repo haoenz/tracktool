@@ -173,11 +173,12 @@ export function insertVersion(
 ): void {
   if (raw.length > MAX_KML_BYTES)
     throw new AppError("USER_INPUT", "KML 超过 128 MiB 限制");
-  db.prepare("INSERT OR IGNORE INTO kml_objects VALUES (?,'zlib',?,?)").run(
-    entry.sha256,
-    raw.length,
-    deflateSync(raw),
-  );
+  if (!db.prepare("SELECT 1 FROM kml_objects WHERE sha256=?").get(entry.sha256))
+    db.prepare("INSERT INTO kml_objects VALUES (?,'zlib',?,?)").run(
+      entry.sha256,
+      raw.length,
+      deflateSync(raw),
+    );
   if (analysis) writeAnalysis(db, entry.sha256, analysis);
   else if (manifest.status === "ready") analyzeOnIngest(db, entry.sha256, raw);
   db.prepare("INSERT INTO track_versions VALUES (?,?,?,?,?,?,?,?,?,?,?,?)").run(
@@ -410,11 +411,15 @@ export function publishVersions(
   requireArchive(db, request.archive_id);
   if (!request.request_key || !request.outputs.length)
     throw new AppError("USER_INPUT", "操作缺少请求标识或输出");
+  const digests = new Map<Uint8Array, string>();
   const hash = hashJson({
     ...request,
-    outputs: request.outputs.map((o) =>
-      o.kind === "version" ? { ...o, raw: digest(o.raw) } : o,
-    ),
+    outputs: request.outputs.map((o) => {
+      if (o.kind !== "version") return o;
+      const sha = digests.get(o.raw) ?? digest(o.raw);
+      digests.set(o.raw, sha);
+      return { ...o, raw: sha };
+    }),
   });
   const previous = replay(db, request.request_key, hash);
   if (previous) return previous;
@@ -472,7 +477,8 @@ export function publishVersions(
               request.kind !== "import" && old?.path !== output.path,
             )
           : old!.filename_date,
-      sha256: output.kind === "version" ? digest(output.raw) : old!.sha256,
+      sha256:
+        output.kind === "version" ? digests.get(output.raw)! : old!.sha256,
       state:
         output.kind === "presentation"
           ? old!.state

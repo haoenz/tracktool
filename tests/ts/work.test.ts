@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import { existsSync } from "node:fs";
 import {
   copyFile,
+  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -24,6 +25,7 @@ import { WorkFiles } from "../../dist/node/infrastructure/work-files.js";
 import { ArchiveClient } from "../../dist/node/infrastructure/archive/client.js";
 import { BusinessRunner } from "../../dist/node/infrastructure/work-runner.js";
 import { XmlWorkers } from "../../dist/node/infrastructure/xml/client.js";
+import { LocalKmlFiles } from "../../dist/node/infrastructure/kml-files.js";
 import { createApp } from "../../dist/node/server/app.js";
 import type { WorkRunner } from "../../dist/node/services/work-ports.js";
 import { exportEncoding } from "../../dist/node/shared/export-format.js";
@@ -1335,6 +1337,66 @@ it("batch preview catches internal name conflicts without writing and rechecks a
   );
   expect((await settled(applied.id)).status).toBe("succeeded");
   expect(await catalog()).toHaveLength(before.length + 1);
+});
+
+it("reads a managed upload once for validation and rechecks a changed staged file", async () => {
+  const { address, call, settled, archive } = await server();
+  const bytes = await readFile("tests/ts/fixtures/m4/2026-10-01 轨迹.kml");
+  async function upload(name: string) {
+    const response = await fetch(
+      address + "/api/work/uploads?name=" + encodeURIComponent(name),
+      {
+        method: "POST",
+        headers: {
+          "X-Tracktool-Token": "work-test",
+          "Content-Type": "application/octet-stream",
+        },
+        body: bytes,
+      },
+    );
+    expect(response.status).toBe(200);
+    return ((await response.json()) as { files: string[] }).files[0]!;
+  }
+  const file = await upload("2026-10-01 管理暂存.kml");
+  const read = vi.spyOn(LocalKmlFiles.prototype, "read");
+  try {
+    async function preview(source: string) {
+      const queued = await call<WorkTask>("/api/work/preview", {
+        operation: "archive:push",
+        archive,
+        inputs: [source],
+      });
+      return settled(queued.id);
+    }
+    const first = await preview(file);
+    expect(first.status).toBe("succeeded");
+    const again = await preview(file);
+    expect(again.status).toBe("succeeded");
+    const applied = await call<WorkTask>(
+      `/api/work/tasks/${again.id}/apply`,
+      {},
+    );
+    expect((await settled(applied.id)).status).toBe("succeeded");
+    expect(read.mock.calls.filter(([p]) => p === file)).toHaveLength(1);
+
+    const modified = await upload("2026-10-01 修改暂存.kml");
+    const plan = await preview(modified);
+    const info = await stat(modified);
+    await chmod(modified, 0o600);
+    await writeFile(
+      modified,
+      Buffer.from(bytes.toString().replace("火车", "飞机")),
+    );
+    await utimes(modified, info.atime, info.mtime);
+    await expect(
+      call(`/api/work/tasks/${plan.id}/apply`, {}),
+    ).rejects.toThrow();
+    expect((await preview(modified)).output?.data).toMatchObject({
+      import_items: [{ tag: "飞机" }],
+    });
+  } finally {
+    read.mockRestore();
+  }
 });
 
 it("incremental import previews reuse parsing while refreshing config, archive and content changes", async () => {

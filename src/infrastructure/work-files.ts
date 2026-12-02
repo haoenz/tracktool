@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
-import { createReadStream, createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream, type BigIntStats } from "node:fs";
 import {
   lstat,
+  chmod,
   mkdir,
   readdir,
   realpath,
@@ -13,6 +14,7 @@ import path from "node:path";
 import { Transform, type Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { AppError, checkCancelled } from "../domain/errors.js";
+import { LruStore } from "../domain/lru.js";
 import {
   EXPORT_FILENAMES,
   exportEncoding,
@@ -28,9 +30,15 @@ const inside = (root: string, file: string) => {
       !path.isAbsolute(relative))
   );
 };
+const identity = (info: BigIntStats) =>
+  `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
 export class WorkFiles {
   readonly uploads: string;
   readonly exports: string;
+  private readonly staged = new LruStore<
+    string,
+    { identity: string; sha256: string }
+  >(2000, 2000, () => 1);
   constructor(
     readonly stateDir: string,
     readonly roots: string[],
@@ -136,12 +144,14 @@ export class WorkFiles {
     const file = path.join(directory, name),
       temporary = file + "." + randomUUID() + ".part";
     let bytes = 0;
+    const hash = createHash("sha256");
     try {
       await pipeline(
         stream,
         new Transform({
           transform(chunk: Buffer, _encoding, callback) {
             bytes += chunk.length;
+            hash.update(chunk);
             callback(
               bytes > 8 * 1024 ** 3
                 ? new AppError("USER_INPUT", "单个上传文件不能超过 8 GiB")
@@ -154,8 +164,13 @@ export class WorkFiles {
       );
       // Exclusive hard-link publication also rejects colliding uploaded names.
       const { link } = await import("node:fs/promises");
+      await chmod(temporary, 0o400);
       await link(temporary, file);
       await unlink(temporary);
+      this.staged.set(file, {
+        identity: identity(await lstat(file, { bigint: true })),
+        sha256: hash.digest("hex"),
+      });
     } catch (error) {
       await unlink(temporary).catch(() => {});
       throw error instanceof AppError
@@ -165,6 +180,14 @@ export class WorkFiles {
           });
     }
     return { id: batch, directory, files: [file], bytes };
+  }
+  async stagedDigest(file: string) {
+    const known = this.staged.get(file);
+    if (known) {
+      const info = await lstat(file, { bigint: true });
+      if (info.isFile() && known.identity === identity(info))
+        return known.sha256;
+    }
   }
   async cleanup(id: string) {
     if (!/^[0-9a-f-]{36}$/.test(id))
@@ -225,7 +248,9 @@ export class WorkFiles {
     // Full hashes of directly selected files catch same-size changes with
     // restored timestamps. Reuse the digest while inode size and mtime match:
     // one apply fingerprints the same inputs two or three times.
-    const key = `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}`;
+    const key = identity(info);
+    const staged = this.staged.get(file);
+    if (staged?.identity === key) return [key, staged.sha256];
     const known = hashes.get(key);
     if (known) return [key, known];
     const hash = createHash("sha256");

@@ -9,6 +9,8 @@ type Entry = {
   error?: AppError;
   edits: Map<string, string>;
 };
+type PreviewSource = Omit<Source, "bytes"> &
+  ({ bytes: Uint8Array } | { load: () => Promise<Uint8Array> });
 
 /** Cache only validation metadata and digests, never XML bytes or track arrays. */
 export class ImportPreviewCache {
@@ -20,7 +22,7 @@ export class ImportPreviewCache {
   ) {}
 
   async inspect(
-    source: Source,
+    source: PreviewSource,
     xml: XmlPort,
     tag?: string,
     signal?: AbortSignal,
@@ -29,15 +31,19 @@ export class ImportPreviewCache {
     const now = this.now();
     for (const [key, value] of this.entries)
       if (value.expires <= now) this.entries.delete(key);
-    // The digest is freshly computed by the file reader, not inferred from mtime.
     const key = JSON.stringify([source.path, source.sha256]);
+    let bytes: Promise<Uint8Array> | undefined;
+    const input = () =>
+      (bytes ??=
+        "bytes" in source ? Promise.resolve(source.bytes) : source.load());
     let entry = this.entries.get(key);
     if (!entry) {
       entry = { expires: now + this.ttl, edits: new Map() };
+      const content = await input();
       try {
         entry.tag = (
           await xml.run(
-            source.bytes,
+            content,
             { kind: "import-summary", source: source.path },
             signal,
           )
@@ -64,7 +70,7 @@ export class ImportPreviewCache {
       if (cached) sha256 = cached;
       else {
         const edited = await xml.run(
-          source.bytes,
+          await input(),
           { kind: "edit", operation: { kind: "set-tag", tag, create: true } },
           signal,
         );
