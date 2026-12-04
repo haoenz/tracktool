@@ -3,6 +3,10 @@ import { ArchiveWriter } from "./writer.js";
 import type { ArchiveRequest } from "../../domain/archive.js";
 import { parentPort } from "node:worker_threads";
 import { ArchiveStore } from "./store.js";
+import { trackDetail } from "./track-reader.js";
+import { applyRollback, previewRollback } from "./rollback.js";
+import { readOnlyBackup } from "./full-backup.js";
+import type { RollbackApply } from "../../shared/archive-actions.js";
 import { AppError, errorInfo } from "../../domain/errors.js";
 import { xmlStats } from "../xml/document.js";
 import {
@@ -22,6 +26,10 @@ parentPort!.on(
     op: string;
     request?: ArchiveRequest;
     edit?: QueuedEdit;
+    detail?: Parameters<typeof trackDetail>;
+    operationId?: string;
+    rollback?: RollbackApply;
+    output?: string;
     cancelPush?: Int32Array<SharedArrayBuffer>;
     path: string;
     entries?: string[];
@@ -60,6 +68,18 @@ parentPort!.on(
         case "track-data":
           result = await store.readTrackData(m.path, m.name!);
           break;
+        case "track-detail":
+          result = trackDetail(...m.detail!);
+          break;
+        case "rollback-preview":
+          result = previewRollback(m.path, m.name!, m.operationId!);
+          break;
+        case "rollback-apply":
+          result = applyRollback(m.path, m.rollback!);
+          break;
+        case "backup-snapshot":
+          result = await readOnlyBackup(m.path, m.output!);
+          break;
         case "write":
           if (m.request?.kind === "push" && m.cancelPush) {
             const flag = m.cancelPush;
@@ -91,7 +111,12 @@ parentPort!.on(
     } finally {
       exportsInProgress.delete(m.id);
       // Restores and inits may replace the database file under the session.
-      if (m.op === "write" || m.op === "edit-apply") resetSharedConnections();
+      if (
+        m.op === "write" ||
+        m.op === "edit-apply" ||
+        m.op === "rollback-apply"
+      )
+        resetSharedConnections();
     }
   },
 );

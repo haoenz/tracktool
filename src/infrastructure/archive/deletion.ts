@@ -98,6 +98,44 @@ export function deletionReceipt(
 export type DeleteFault = (
   point: "delete-history" | "delete-before-commit",
 ) => void;
+
+export function withDeletionScope<T>(
+  db: Database.Database,
+  scope: Map<string, Set<number>>,
+  run: () => T,
+): T {
+  db.function("tracktool_can_delete", { varargs: true }, (table, row) =>
+    scope.get(String(table))?.has(Number(row)) ? 1 : 0,
+  );
+  try {
+    return run();
+  } finally {
+    db.function("tracktool_can_delete", { varargs: true }, () => 0);
+  }
+}
+
+export function deleteScopedRows(
+  db: Database.Database,
+  table: string,
+  rows: Set<number>,
+): void {
+  const ids = [...rows];
+  for (let index = 0; index < ids.length; index += 400) {
+    const chunk = ids.slice(index, index + 400);
+    db.prepare(
+      `DELETE FROM ${table} WHERE rowid IN (${chunk.map(() => "?").join(",")})`,
+    ).run(...chunk);
+  }
+}
+
+export function deleteUnusedObjects(db: Database.Database, rows: Set<number>) {
+  const clean = db.prepare(
+    "DELETE FROM kml_objects WHERE rowid=? AND NOT EXISTS(SELECT 1 FROM track_versions WHERE sha256=kml_objects.sha256) AND NOT EXISTS(SELECT 1 FROM file_operations WHERE sha256=kml_objects.sha256)",
+  );
+  let removed = 0;
+  for (const row of rows) removed += clean.run(row).changes;
+  return removed;
+}
 export function deleteEntry(
   file: string,
   input: DeleteRequest,
@@ -183,10 +221,7 @@ export function deleteEntryInTransaction(
         id,
         request.request_key,
       );
-    db.function("tracktool_can_delete", { varargs: true }, (table, row) =>
-      scope.get(String(table))?.has(Number(row)) ? 1 : 0,
-    );
-    try {
+    return withDeletionScope(db, scope, () => {
       for (const table of [
         "track_gap_annotations",
         "track_segment_sources",
@@ -196,32 +231,17 @@ export function deleteEntryInTransaction(
         "track_presentations",
         "track_segments",
         "track_versions",
-      ]) {
-        const rows = [...scope.get(table)!];
-        // One statement per 400 rows instead of one per row.
-        for (let index = 0; index < rows.length; index += 400) {
-          const chunk = rows.slice(index, index + 400);
-          db.prepare(
-            `DELETE FROM ${table} WHERE rowid IN (${chunk.map(() => "?").join(",")})`,
-          ).run(...chunk);
-        }
-      }
+      ])
+        deleteScopedRows(db, table, scope.get(table)!);
       fault("delete-history");
       db.prepare("DELETE FROM archive_entries WHERE id=?").run(id);
-      const clean = db.prepare(
-        "DELETE FROM kml_objects WHERE rowid=? AND NOT EXISTS(SELECT 1 FROM track_versions WHERE sha256=kml_objects.sha256) AND NOT EXISTS(SELECT 1 FROM file_operations WHERE sha256=kml_objects.sha256)",
-      );
-      let removed = 0;
-      for (const row of scope.get("kml_objects")!)
-        removed += clean.run(row).changes;
+      const removed = deleteUnusedObjects(db, scope.get("kml_objects")!);
       if (removed !== result.deleted_objects)
         throw new AppError("TOOL", "对象删除数量与检查结果不一致");
       if ((db.pragma("foreign_key_check") as unknown[]).length)
         throw new AppError("TOOL", "删除后会留下无效引用");
       fault("delete-before-commit");
       return result;
-    } finally {
-      db.function("tracktool_can_delete", { varargs: true }, () => 0);
-    }
+    });
   }
 }

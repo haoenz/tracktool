@@ -21,7 +21,7 @@ pnpm cli --dry-run exif geotag /绝对路径/照片
 
 ## 轨迹库
 
-本次拆分不更改数据库结构，仍为 schema 10。mediatool 只读现有 SQLite，直接解析当前活动版本的 KML；不会创建数据库、修复归档或写回解析缓存。两者可以独立运行，没有共享包或 HTTP 依赖。未来数据库结构变化时，需要同步调整媒体工具。
+mediatool 只读 SQLite，直接解析当前活动版本的 KML。两者可以独立运行，没有共享包或 HTTP 依赖。支持 schema 10 的 mediatool 版本需要更新才能读取 tracktool 的 schema 11 归档。
 
 ## 当前状态
 

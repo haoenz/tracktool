@@ -42,8 +42,8 @@ const quote = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 
 /** Offline conversion only. The application continues to accept just its current schema. */
 export async function upgradeSchema9(sourceFile: string, output: string) {
-  if (SCHEMA_VERSION !== 10)
-    throw new AppError("USER_INPUT", "此一次性工具只用于升级到 schema 10");
+  if (SCHEMA_VERSION !== 11)
+    throw new AppError("USER_INPUT", "此一次性工具只用于升级到 schema 11");
   if (!output.endsWith(".sqlite3") || present(output))
     throw new AppError(
       "USER_INPUT",

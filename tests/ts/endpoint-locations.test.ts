@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { administrativeLocation } from "../../dist/node/domain/administrative-location.js";
 import { AppError } from "../../dist/node/domain/errors.js";
+import { ArchiveClient } from "../../dist/node/infrastructure/archive/client.js";
 import {
   readTransaction,
   transaction,
@@ -17,6 +18,10 @@ import {
   fillEndpointLocations,
 } from "../../dist/node/infrastructure/archive/endpoint-locations.js";
 import { fullBackup } from "../../dist/node/infrastructure/archive/full-backup.js";
+import {
+  prepareSegmentEdit,
+  type SegmentEditRequest,
+} from "../../dist/node/infrastructure/archive/segment-editor.js";
 import { trackDetail } from "../../dist/node/infrastructure/archive/track-reader.js";
 import { VersionStore } from "../../dist/node/infrastructure/archive/versions.js";
 import {
@@ -169,7 +174,7 @@ it("persists, resumes, deduplicates exact coordinates and survives full backup a
     ),
   ).toEqual({ n: 2 });
 });
-it("reordered/hidden segments get fresh associations without changing original names or other snapshots", async () => {
+it("reuses only the endpoint that still matches after hiding or reordering segments", async () => {
   const f = await fixture();
   await fillEndpointLocations(f.file, f.xml, f.geocoder, "key", signal);
   const detail = trackDetail(f.file, f.entry.id);
@@ -193,9 +198,9 @@ it("reordered/hidden segments get fresh associations without changing original n
       },
     ],
   });
-  expect(currentEndpointLocations(f.file, f.entry.id).endpoints).toHaveLength(
-    0,
-  );
+  expect(currentEndpointLocations(f.file, f.entry.id).endpoints).toEqual([
+    detail.endpoint_locations!.find((location) => location.endpoint === "end"),
+  ]);
   expect(
     await fillEndpointLocations(f.file, f.xml, f.geocoder, "key", signal),
   ).toMatchObject({ queries: 1, reused: 1, saved: 2 });
@@ -216,6 +221,69 @@ it("reordered/hidden segments get fresh associations without changing original n
       detail.entry.presentation_id,
     ).endpoint_locations,
   ).toHaveLength(2);
+});
+
+it("shows cached locations for split and tunnel snapshots without rewriting them", async () => {
+  const f = await fixture();
+  const archive = new ArchiveClient();
+  clean.push(() => archive.close());
+  await fillEndpointLocations(f.file, f.xml, f.geocoder, "key", signal);
+  const original = trackDetail(f.file, f.entry.id);
+  const store = new VersionStore(f.file);
+  const apply = async (
+    request_key: string,
+    operation: SegmentEditRequest["operation"],
+  ) => {
+    const { entry_id, version_id, presentation_id, generation, sha256 } =
+      trackDetail(f.file, f.entry.id).entry;
+    const { publish } = await prepareSegmentEdit(
+      f.file,
+      {
+        archive_id: original.archive_id,
+        request_key,
+        target: { entry_id, version_id, presentation_id, generation, sha256 },
+        operation,
+      },
+      signal,
+      f.xml,
+    );
+    return store.publish(publish).entries[0]!;
+  };
+
+  const split = await apply("split", {
+    kind: "split_segment",
+    segment_id: original.settings.order[0]!,
+    after_point_indices: [0],
+  });
+  const detail = await archive.trackDetail(f.file, f.entry.id);
+  expect(detail.endpoint_locations).toEqual(original.endpoint_locations);
+  const [from, to] = detail.settings.order;
+  await apply("tunnel", {
+    kind: "presentation",
+    settings: {
+      ...detail.settings,
+      gaps: [{ from: from!, to: to!, reason: "tunnel" }],
+    },
+  });
+  expect(currentEndpointLocations(f.file, f.entry.id).endpoints).toEqual(
+    original.endpoint_locations,
+  );
+  expect(
+    (
+      await archive.trackDetail(
+        f.file,
+        f.entry.id,
+        split.version_id,
+        split.presentation_id,
+      )
+    ).endpoint_locations,
+  ).toEqual(original.endpoint_locations);
+  expect(
+    readTransaction(f.file, (db) =>
+      db.prepare("SELECT count(*) AS n FROM track_endpoint_locations").get(),
+    ),
+  ).toEqual({ n: 2 });
+  expect(f.geocoder.getAdministrative).toHaveBeenCalledTimes(2);
 });
 it("keeps completed endpoints when the next request fails and retries only missing work", async () => {
   const f = await fixture();

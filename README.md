@@ -66,7 +66,7 @@ tracktool archive recover
 tracktool config show --public
 ```
 
-使用 `kml download` 只读下载轨迹，`kml delete` 删除条目及其历史。归档使用 schema 10；压缩包和聚合 KML 用于日常导出，完整版本历史使用 SQLite 完整备份。ZIP 可通过 `archive import-zip` 导入新库。
+使用 `kml download` 只读下载轨迹，`kml delete` 删除条目及其历史。归档使用 schema 11。压缩包和聚合 KML 用于日常导出，完整版本历史使用 SQLite 完整备份。ZIP 可通过 `archive import-zip` 导入新库。
 
 入库先整批校验，再通过事务提交。源文件保留在原位置。
 

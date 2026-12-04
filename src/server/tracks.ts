@@ -1,5 +1,9 @@
 import type { FastifyInstance } from "fastify";
 import { randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { z } from "zod";
 import { AppError } from "../domain/errors.js";
 import {
@@ -12,12 +16,12 @@ import { ArchiveClient } from "../infrastructure/archive/client.js";
 import { readTransaction } from "../infrastructure/archive/database.js";
 import { downloadBytes } from "../infrastructure/archive/download.js";
 import { EditPreviews } from "../infrastructure/archive/edit-previews.js";
+import { EditError } from "../infrastructure/archive/edit-receipt.js";
 import { exportSelectedOriginals } from "../infrastructure/archive/selected-export.js";
 import {
   inputGeometry,
   operationDetail,
   trackCatalog,
-  trackDetail,
   trackHistory,
   trackTimeline,
   versionInputMeta,
@@ -30,7 +34,11 @@ import {
 } from "../infrastructure/archive/versions.js";
 import { TaskQueue } from "../infrastructure/task-queue.js";
 import { XmlWorkers } from "../infrastructure/xml/client.js";
-import { ArchiveRefSchema } from "../shared/archive-actions.js";
+import {
+  ArchiveRefSchema,
+  RollbackApplySchema,
+  RollbackPreviewSchema,
+} from "../shared/archive-actions.js";
 import {
   EditApplySchema,
   EditRequestSchema,
@@ -41,6 +49,15 @@ const id = z.string().min(1).max(200),
   page = z.object({
     cursor: z.coerce.number().int().min(0).max(1000000).default(0),
   });
+function rollbackConflict(error: unknown): never {
+  if (
+    error instanceof AppError &&
+    "reason" in error &&
+    error.reason === "SOURCE_CHANGED"
+  )
+    throw new EditError("SOURCE_CHANGED", error.message);
+  throw error;
+}
 export function trackRoutes(
   app: FastifyInstance,
   get: () => Promise<{ queue: TaskQueue; edits: EditPreviews; file: string }>,
@@ -64,20 +81,9 @@ export function trackRoutes(
       .parse(req.query);
     return trackCatalog((await get()).file, q.search, q.cursor);
   });
-  app.get("/api/tracks/:entryId", async (req) => {
-    const p = z.object({ entryId: id }).parse(req.params);
-    const q = page.parse(req.query);
-    return trackDetail(
-      (await get()).file,
-      p.entryId,
-      undefined,
-      undefined,
-      q.cursor,
-    );
-  });
   const analysisWorkers = new XmlWorkers(2, 8);
   const analysisCache = new TrackAnalysisCache(analysisWorkers);
-  // One long-lived archive worker keeps inflate/sha256 off the HTTP loop.
+  // Details can decode historical endpoints from KML, off the HTTP loop.
   const archive = new ArchiveClient();
   const source = async (file: string, meta: VersionInputMeta) => ({
     version_id: meta.version_id,
@@ -88,6 +94,17 @@ export function trackRoutes(
   app.addHook("onClose", async () => {
     await analysisWorkers.close();
     await archive.close();
+  });
+  app.get("/api/tracks/:entryId", async (req) => {
+    const p = z.object({ entryId: id }).parse(req.params);
+    const q = page.parse(req.query);
+    return archive.trackDetail(
+      (await get()).file,
+      p.entryId,
+      undefined,
+      undefined,
+      q.cursor,
+    );
   });
   app.get("/api/tracks/:entryId/analysis", async (req, reply) => {
     const { entryId } = z.object({ entryId: id }).parse(req.params);
@@ -134,6 +151,68 @@ export function trackRoutes(
       page.parse(req.query).cursor,
     );
   });
+  const rollbackTarget = z.object({ entryId: id });
+  app.post("/api/tracks/:entryId/rollback/preview", async (req) => {
+    const { entryId } = rollbackTarget.parse(req.params);
+    const { operation_id } = RollbackPreviewSchema.parse(req.body);
+    return archive
+      .previewRollback((await get()).file, entryId, operation_id)
+      .catch(rollbackConflict);
+  });
+  app.post("/api/tracks/:entryId/rollback/apply", async (req) => {
+    const { entryId } = rollbackTarget.parse(req.params);
+    const input = RollbackApplySchema.parse(req.body);
+    if (input.expected.entry_id !== entryId)
+      throw new AppError("USER_INPUT", "回退行程标识不一致");
+    return archive
+      .applyRollback((await get()).file, input)
+      .catch(rollbackConflict);
+  });
+  app.post("/api/tracks/:entryId/rollback/backup", async (req, reply) => {
+    const { entryId } = rollbackTarget.parse(req.params);
+    const input = RollbackApplySchema.parse(req.body);
+    if (input.expected.entry_id !== entryId)
+      throw new AppError("USER_INPUT", "回退行程标识不一致");
+    const { file } = await get();
+    const preview = await archive
+      .previewRollback(file, entryId, input.operation_id)
+      .catch(rollbackConflict);
+    if (
+      preview.request.plan_sha256 !== input.plan_sha256 ||
+      preview.request.archive_id !== input.archive_id
+    )
+      throw new EditError(
+        "SOURCE_CHANGED",
+        "轨迹或关联历史已变化，请重新检查回退范围",
+      );
+    const directory = await mkdtemp(
+      join(tmpdir(), "tracktool-rollback-backup-"),
+    );
+    const backup = join(directory, "archive.sqlite3");
+    const clean = () => rm(directory, { recursive: true, force: true });
+    try {
+      const stamp = await archive.backupSnapshot(file, backup);
+      if (stamp.archive_id !== input.archive_id)
+        throw new AppError("USER_INPUT", "备份期间轨迹库已切换");
+      if (reply.raw.destroyed) {
+        await clean();
+        return;
+      }
+      const stream = createReadStream(backup);
+      stream.once("close", () => void clean().catch(() => {}));
+      reply.raw.once("close", () => stream.destroy());
+      return reply
+        .type("application/octet-stream")
+        .header(
+          "Content-Disposition",
+          'attachment; filename="tracktool-backup.sqlite3"',
+        )
+        .send(stream);
+    } catch (error) {
+      await clean();
+      throw error;
+    }
+  });
   app.get("/api/tracks/:entryId/versions", async (req) => {
     const p = z.object({ entryId: id }).parse(req.params);
     return trackHistory(
@@ -145,7 +224,7 @@ export function trackRoutes(
   app.get("/api/tracks/:entryId/versions/:versionId", async (req) => {
     const p = z.object({ entryId: id, versionId: id }).parse(req.params),
       q = page.extend({ presentation_id: id.optional() }).parse(req.query);
-    return trackDetail(
+    return archive.trackDetail(
       (await get()).file,
       p.entryId,
       p.versionId,

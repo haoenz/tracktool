@@ -40,3 +40,19 @@ export type DeleteResult = {
   versions: number;
   deleted_objects: number;
 };
+
+export const RollbackPreviewSchema = z.object({ operation_id: id }).strict();
+export const RollbackApplySchema = RollbackPreviewSchema.extend({
+  archive_id: id,
+  expected: ArchiveRefSchema,
+  plan_sha256: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export type RollbackApply = z.infer<typeof RollbackApplySchema>;
+export type RollbackPreview = {
+  request: RollbackApply;
+  target: { path: string; created_at: string; title: string };
+  operations: { id: string; title: string; created_at: string }[];
+  versions: number;
+  presentations: number;
+  blockers: string[];
+};

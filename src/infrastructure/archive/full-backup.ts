@@ -68,6 +68,24 @@ export function verifyArchive(db: Database.Database): ArchiveStamp {
         "USER_INPUT",
         "Entry metadata differs from current version",
       );
+    if (
+      db
+        .prepare(
+          `WITH history AS (
+         SELECT entry_id,after_json, row_number() OVER (
+           PARTITION BY entry_id ORDER BY json_extract(after_json,'$.generation') DESC,rowid DESC
+         ) AS rank FROM track_operation_effects
+       ) SELECT 1 FROM archive_entries a LEFT JOIN history e ON e.entry_id=a.id AND e.rank=1
+       WHERE json_extract(e.after_json,'$.version_id') IS NOT a.current_version_id
+          OR json_extract(e.after_json,'$.presentation_id') IS NOT a.current_presentation_id
+          OR json_extract(e.after_json,'$.generation')>a.generation LIMIT 1`,
+        )
+        .get()
+    )
+      throw new AppError(
+        "USER_INPUT",
+        "Current state differs from retained history",
+      );
     for (const row of db
       .prepare(
         "SELECT id,version_id,settings_json,settings_sha256 FROM track_presentations",
@@ -115,6 +133,14 @@ export async function snapshotDatabase(
     return stamp;
   } finally {
     backup.close();
+  }
+}
+export async function readOnlyBackup(file: string, stage: string) {
+  const source = new Database(file, { readonly: true, fileMustExist: true });
+  try {
+    return await snapshotDatabase(source, stage);
+  } finally {
+    source.close();
   }
 }
 function undoPublication(stage: string, output: string): void {

@@ -10,6 +10,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { upgradeSchema9 } from "../../scripts/upgrade-archive-schema9.js";
+import { upgradeSchema10 } from "../../scripts/upgrade-archive-schema10.js";
 import {
   canonical,
   hashJson,
@@ -20,6 +21,35 @@ const directories: string[] = [];
 afterEach(() => {
   for (const dir of directories.splice(0))
     rmSync(dir, { recursive: true, force: true });
+});
+
+it("upgrades schema 10 in a separate file and protects operations outside the deletion scope", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "tracktool-schema10-"));
+  directories.push(dir);
+  const source = path.join(dir, "old.sqlite3");
+  const output = path.join(dir, "new.sqlite3");
+  copyFileSync("tests/ts/fixtures/maps/archive.sqlite3", source);
+  const old = new Database(source);
+  old.exec(
+    "DROP TRIGGER operation_no_delete; CREATE TRIGGER operation_no_delete BEFORE DELETE ON track_operations BEGIN SELECT RAISE(ABORT,'retained operation'); END; PRAGMA user_version=10",
+  );
+  old.close();
+  const before = readFileSync(source);
+  await expect(upgradeSchema10(source, output)).resolves.toMatchObject({
+    schema: 11,
+  });
+  expect(readFileSync(source)).toEqual(before);
+  const db = new Database(output);
+  try {
+    expect(verifyArchive(db).schema).toBe(11);
+    db.function("tracktool_can_delete", { varargs: true }, () => 0);
+    expect(() => db.exec("DELETE FROM track_operations")).toThrow(
+      "retained operation",
+    );
+  } finally {
+    db.close();
+  }
+  await expect(upgradeSchema10(source, output)).rejects.toThrow("不能覆盖");
 });
 function fixture() {
   const dir = mkdtempSync(path.join(os.tmpdir(), "tracktool-schema9-"));
@@ -61,7 +91,7 @@ it("upgrades a consistent WAL snapshot without changing source bytes, identities
   const before = readFileSync(source),
     wal = readFileSync(source + "-wal");
   const result = await upgradeSchema9(source, output);
-  expect(result.schema).toBe(10);
+  expect(result.schema).toBe(11);
   expect(result.unclassified_connections).toBeGreaterThan(0);
   expect(readFileSync(source)).toEqual(before);
   expect(readFileSync(source + "-wal")).toEqual(wal);

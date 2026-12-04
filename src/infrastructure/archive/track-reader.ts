@@ -10,13 +10,17 @@ import { validatePresentation } from "../../domain/track-version.js";
 import { missingAltitudePoints } from "../../domain/trackdata.js";
 import type {
   EditGeometry,
+  EntrySnapshot,
   SegmentManifest,
   TrackDetail,
   VersionSummary,
 } from "../../shared/track-edit.js";
 import { XmlWorkers } from "../xml/client.js";
 import { rawObject, readTransaction } from "./database.js";
-import { endpointLocations } from "./endpoint-locations.js";
+import {
+  displayedEndpointLocations,
+  endpointLocations,
+} from "./endpoint-locations.js";
 import { presentationDigest } from "./identity.js";
 import { archiveId, currentEntry } from "./versions.js";
 
@@ -119,11 +123,17 @@ export function trackDetail(
       version = versionId ?? entry.version_id;
     const row = db
       .prepare(
-        "SELECT manifest_status,manifest_error FROM track_versions WHERE entry_id=? AND id=?",
+        "SELECT sha256,manifest_status,manifest_error FROM track_versions WHERE entry_id=? AND id=?",
       )
       .get(entryId, version) as
-      { manifest_status: string; manifest_error: string | null } | undefined;
+      | {
+          sha256: string;
+          manifest_status: string;
+          manifest_error: string | null;
+        }
+      | undefined;
     if (!row) throw new AppError("USER_INPUT", "版本不存在");
+    const { sha256, ...manifest } = row;
     const selected =
       presentationId ??
       (version === entry.version_id
@@ -153,10 +163,17 @@ export function trackDetail(
       archive_id: archiveId(db),
       entry,
       settings,
-      endpoint_locations: endpointLocations(db, selected),
+      endpoint_locations:
+        manifest.manifest_status === "ready"
+          ? displayedEndpointLocations(
+              db,
+              { entry_id: entryId, presentation_id: selected, sha256 },
+              () => ({ segments, settings }),
+            )
+          : endpointLocations(db, selected),
       segments: segments.slice(cursor, cursor + 500),
       next_cursor: segments.length > cursor + 500 ? cursor + 500 : null,
-      ...row,
+      ...manifest,
     };
   });
 }
@@ -184,6 +201,12 @@ export function trackHistory(file: string, entryId: string, cursor = 0) {
 export function trackTimeline(file: string, entryId: string, cursor = 0) {
   return readTransaction(file, (db) => {
     const current = currentEntry(db, entryId);
+    const latest = db
+      .prepare(
+        `SELECT max(json_extract(after_json,'$.generation')) AS generation
+      FROM track_operation_effects WHERE entry_id=?`,
+      )
+      .get(entryId) as { generation: number | null };
     const rows = db
       .prepare(
         `SELECT o.id,o.kind,o.created_at,o.params_json,e.after_json
@@ -197,46 +220,52 @@ export function trackTimeline(file: string, entryId: string, cursor = 0) {
       params_json: string;
       after_json: string;
     }[];
-    const labels: Record<string, string> = {
-      import: "导入轨迹",
-      push: "导入轨迹",
-      split_segment: "断开轨迹",
-      prune: "删除轨迹点",
-      fill_altitude: "填充高程",
-      set_tag: "修改活动标签",
-      draw: "插入手绘轨迹",
-      split_journey: "拆成独立行程",
-      presentation: "调整显示",
-      restore_version: "恢复历史状态",
-      restore_group: "撤销拆分",
-      restore: "恢复历史状态",
-      compose: "组合轨迹片段",
-      source_link: "补充来源信息",
-      reindex_manifest: "更新轨迹片段信息",
-    };
     return {
       events: rows.slice(0, 50).map((row) => {
-        const after = JSON.parse(
-          row.after_json,
-        ) as import("../../shared/track-edit.js").EntrySnapshot;
-        const op = JSON.parse(row.params_json).operation;
-        const kind = op?.kind ?? row.kind;
-        const title =
-          kind === "set_tag" && op?.tag
-            ? `修改活动标签为 ${op.tag}`
-            : (labels[kind] ?? "更新轨迹");
+        const after = JSON.parse(row.after_json) as EntrySnapshot;
         return {
           id: row.id,
-          kind,
+          ...historyOperation(row.kind, row.params_json),
           created_at: row.created_at,
-          title,
           after,
-          current: after.generation === current.generation,
+          current:
+            after.generation === latest.generation &&
+            after.version_id === current.version_id &&
+            after.presentation_id === current.presentation_id,
         };
       }),
       next_cursor: rows.length > 50 ? cursor + 50 : null,
     };
   });
+}
+
+export function historyOperation(operation: string, params: string) {
+  const labels: Record<string, string> = {
+    import: "导入轨迹",
+    push: "导入轨迹",
+    split_segment: "断开轨迹",
+    prune: "删除轨迹点",
+    fill_altitude: "填充高程",
+    set_tag: "修改活动标签",
+    draw: "插入手绘轨迹",
+    split_journey: "拆成独立行程",
+    presentation: "调整显示",
+    restore_version: "恢复历史状态",
+    restore_group: "撤销拆分",
+    restore: "恢复历史状态",
+    compose: "组合轨迹片段",
+    source_link: "补充来源信息",
+    reindex_manifest: "更新轨迹片段信息",
+  };
+  const op = JSON.parse(params).operation;
+  const kind = op?.kind ?? operation;
+  return {
+    kind,
+    title:
+      kind === "set_tag" && op?.tag
+        ? `修改活动标签为 ${op.tag}`
+        : (labels[kind] ?? "更新轨迹"),
+  };
 }
 export function operationDetail(file: string, id: string) {
   return readTransaction(file, (db) => {

@@ -1,5 +1,8 @@
 // Current archive structure. Creation never runs intermediate schemas.
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
+export const OPERATION_DELETE_GUARD = `CREATE TRIGGER operation_no_delete BEFORE DELETE ON track_operations
+ WHEN tracktool_can_delete('track_operations',OLD.rowid)<>1 BEGIN
+ SELECT RAISE(ABORT,'retained operation'); END;`;
 export const SCHEMA = `
 CREATE TABLE archive_meta (
  singleton INTEGER PRIMARY KEY CHECK(singleton=1), archive_id TEXT NOT NULL,
@@ -271,7 +274,7 @@ CREATE TRIGGER presentation_no_update BEFORE UPDATE ON track_presentations BEGIN
 
 CREATE TRIGGER operation_no_update BEFORE UPDATE ON track_operations BEGIN SELECT RAISE(ABORT,'immutable operation'); END;
 
-CREATE TRIGGER operation_no_delete BEFORE DELETE ON track_operations BEGIN SELECT RAISE(ABORT,'retained operation'); END;
+${OPERATION_DELETE_GUARD}
 
 CREATE TRIGGER input_no_update BEFORE UPDATE ON track_operation_inputs BEGIN SELECT RAISE(ABORT,'immutable input'); END;
 

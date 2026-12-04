@@ -67,7 +67,7 @@ HTTP 契约面向本地单用户应用，不是公网身份认证方案。上传
 
 ## 版本化轨迹编辑
 
-新增请求的权威 schema 在 `src/shared/track-edit.ts`。轨迹路由只访问后台固定库，拒绝请求中的 SQLite 路径；归档结构必须为 schema 10。读取历史和原字节不恢复活动状态，也不重建索引。
+轨迹编辑请求的权威 schema 在 `src/shared/track-edit.ts`。轨迹路由只访问后台固定库，拒绝请求中的 SQLite 路径。归档结构必须为 schema 11。读取历史和原字节不恢复活动状态，也不重建索引。
 
 | 请求                                                             | 作用                                                             |
 | ---------------------------------------------------------------- | ---------------------------------------------------------------- |
@@ -91,6 +91,8 @@ HTTP 契约面向本地单用户应用，不是公网身份认证方案。上传
 EditRequest 为 `{schema:1,archive_id,target,sources:[],operation}`；target 含 entry_id/version_id/presentation_id/generation/sha256，额外来源固定历史引用省略 generation。operation 使用 kind 判别，支持 split_segment、prune、draw、presentation、split_journey、restore_version；restore_group 使用 `{schema:1,archive_id,operation:{kind:"restore_group",operation_id,expected:[完整引用]}}`。未知字段拒绝。
 
 `POST /api/tracks/detect` 的 `kind: "gaps"` 要求相邻两点同时达到时间间隔和直线距离门槛。默认值为 120 秒和 500 米，可通过 `options.gapSeconds`、`options.gapMeters` 覆盖。响应包含按点序排列的 `after_point_indices` 和对应的 `candidates`。每项提供 `after_point_index`、`seconds`、`meters` 以及相对附近采样的 `time_ratio` 和 `distance_ratio`。缺少有效参考的倍数为 `null`。
+
+`POST /api/tracks/:entryId/rollback/preview` 接收所选历史记录的 `operation_id`，返回目标、后续记录、删除数量、阻塞原因和 `request`。将该 `request` 原样提交到 `rollback/apply` 才会永久截断历史。事务内重新检查当前快照、删除范围和依赖，已变更的计划需要重新预览。`rollback/backup` 接收同一请求并下载当前库的完整 SQLite 快照。
 
 EditApply 只含 `{schema:1,archive_id,preview_id,preview_sha256,request_key}`，路由 ID 必须一致，不接受客户端输出 KML。预览 24 小时有效；提交后的幂等结果不随预览过期。若服务在提交后、记录任务结果前退出，重启后会按归档回执恢复原任务的成功状态和结果。确认尚未提交的过期执行任务标为中断，可使用原请求键重试。任务错误可带 SOURCE_CHANGED、PREVIEW_EXPIRED、PREVIEW_CHANGED、IDEMPOTENCY_CONFLICT、RESTORE_DEPENDENCY_CHANGED。同步预览读取的过期为 410、冲突为 409，异步应用失败则在任务 error 中报告。
 

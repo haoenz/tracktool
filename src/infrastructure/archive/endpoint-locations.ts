@@ -5,7 +5,13 @@ import {
   reparseAdministrativeLocation,
 } from "../../domain/administrative-location.js";
 import { AppError, checkCancelled } from "../../domain/errors.js";
+import { LruStore } from "../../domain/lru.js";
 import { bindSegments } from "../../domain/presentation.js";
+import type {
+  Presentation,
+  SegmentManifest,
+} from "../../domain/track-version.js";
+import type { TrackData } from "../../domain/trackdata.js";
 import type { XmlPort } from "../../services/ports.js";
 import type {
   AdministrativeLocation,
@@ -13,8 +19,77 @@ import type {
   GeocodeResponse,
 } from "../../shared/endpoint-location.js";
 import type { TrackReference } from "../../shared/track-reference.js";
+import { withDocument } from "../xml/document.js";
+import { readTrackData } from "../xml/trackdata.js";
 import { rawObject, readTransaction, transaction } from "./database.js";
 import { readPresentation, resolveTrack } from "./presentation.js";
+
+type EndpointPoint = Pick<
+  EndpointLocation,
+  "endpoint" | "latitude" | "longitude"
+>;
+type EndpointSnapshot = Pick<
+  TrackReference,
+  "entry_id" | "presentation_id" | "sha256"
+>;
+const endpointPoints = new LruStore<string, EndpointPoint[]>(
+  256,
+  512,
+  (points) => points.length,
+);
+
+function presentationEndpoints(
+  data: TrackData,
+  {
+    segments,
+    settings,
+  }: { segments: SegmentManifest[]; settings: Presentation },
+): EndpointPoint[] {
+  const byId = new Map(
+    bindSegments(data, segments).map((s) => [s.segment_id, s]),
+  );
+  const ignored = new Set(settings.ignored);
+  const visible = settings.order
+    .filter((id) => !ignored.has(id))
+    .map((id) => byId.get(id)!)
+    .filter((s) => s.longitude.length);
+  const first = visible[0],
+    last = visible.at(-1);
+  if (!first || !last) return [];
+  return [
+    {
+      endpoint: "start",
+      latitude: first.latitude[0]!,
+      longitude: first.longitude[0]!,
+    },
+    {
+      endpoint: "end",
+      latitude: last.latitude.at(-1)!,
+      longitude: last.longitude.at(-1)!,
+    },
+  ];
+}
+
+function cachedLocation(
+  db: Database.Database,
+  point: Pick<EndpointPoint, "latitude" | "longitude">,
+  language: string,
+) {
+  return db
+    .prepare(
+      `SELECT location_json,queried_at,resolver_version FROM track_endpoint_locations
+    WHERE latitude=? AND longitude=? AND provider='google' AND language=? AND resolver_version=?
+    ORDER BY queried_at DESC LIMIT 1`,
+    )
+    .get(
+      point.latitude,
+      point.longitude,
+      language,
+      ADMINISTRATIVE_RESOLVER_VERSION,
+    ) as
+    | { location_json: string; queried_at: string; resolver_version: number }
+    | undefined;
+}
 
 export function endpointLocations(
   db: Database.Database,
@@ -43,6 +118,61 @@ export function endpointLocations(
       location: JSON.parse(location_json) as AdministrativeLocation,
     }));
 }
+export function displayedEndpointLocations(
+  db: Database.Database,
+  ref: EndpointSnapshot,
+  presentation: () => { segments: SegmentManifest[]; settings: Presentation },
+  language = "zh-CN",
+): EndpointLocation[] {
+  const locations = endpointLocations(db, ref.presentation_id, language);
+  if (locations.length === 2) return locations;
+  // Only decode geometry for entries that have already had locations resolved.
+  if (
+    !locations.length &&
+    !db
+      .prepare(
+        `SELECT 1 FROM track_versions v JOIN track_presentations p ON p.version_id=v.id
+    JOIN track_endpoint_locations l ON l.presentation_id=p.id
+    WHERE v.entry_id=? AND l.provider='google' AND l.language=? AND l.resolver_version=? LIMIT 1`,
+      )
+      .get(ref.entry_id, language, ADMINISTRATIVE_RESOLVER_VERSION)
+  )
+    return locations;
+
+  const key = `${ref.presentation_id}:${ref.sha256}`;
+  let points = endpointPoints.get(key);
+  if (!points) {
+    try {
+      const metadata = presentation();
+      points = withDocument(rawObject(db, ref.sha256), (doc) =>
+        presentationEndpoints(readTrackData(doc), metadata),
+      );
+      endpointPoints.set(key, points);
+    } catch (error) {
+      // Unreadable geometry should still allow access to the track metadata.
+      if (!(error instanceof AppError) || error.code !== "USER_INPUT")
+        throw error;
+      return locations;
+    }
+  }
+  for (const point of points) {
+    if (locations.some((location) => location.endpoint === point.endpoint))
+      continue;
+    const stored = cachedLocation(db, point, language);
+    if (stored) {
+      const { location_json, ...metadata } = stored;
+      locations.push({
+        ...point,
+        ...metadata,
+        provider: "google",
+        language,
+        location: JSON.parse(location_json) as AdministrativeLocation,
+      });
+    }
+  }
+  return locations.sort((a, b) => b.endpoint.localeCompare(a.endpoint));
+}
+
 export function currentEndpointLocations(
   file: string,
   entry: string,
@@ -56,7 +186,12 @@ export function currentEndpointLocations(
     const ref = resolveTrack(db, { entry: row.path });
     return {
       ...ref,
-      endpoints: endpointLocations(db, ref.presentation_id!, language),
+      endpoints: displayedEndpointLocations(
+        db,
+        ref,
+        () => readPresentation(db, ref),
+        language,
+      ),
     };
   });
 }
@@ -203,30 +338,9 @@ export async function fillEndpointLocations(
           signal,
         );
         if (!result.tracks) throw new AppError("TOOL", "轨迹解析没有返回坐标");
-        const bound = bindSegments(result.tracks, input.presentation!.segments);
-        const byId = new Map(bound.map((s) => [s.segment_id, s]));
-        const ignored = new Set(input.presentation!.settings.ignored);
-        const visible = input
-          .presentation!.settings.order.filter((id) => !ignored.has(id))
-          .map((id) => byId.get(id)!)
-          .filter((s) => s.longitude.length);
-        if (!visible.length)
+        endpoints = presentationEndpoints(result.tracks, input.presentation!);
+        if (!endpoints.length)
           throw new AppError("USER_INPUT", "当前展示没有有效轨迹点");
-        const first = visible[0]!,
-          last = visible.at(-1)!,
-          end = last.longitude.length - 1;
-        endpoints = [
-          {
-            endpoint: "start" as const,
-            latitude: first.latitude[0]!,
-            longitude: first.longitude[0]!,
-          },
-          {
-            endpoint: "end" as const,
-            latitude: last.latitude[end]!,
-            longitude: last.longitude[end]!,
-          },
-        ];
       }
       for (const endpoint of endpoints) {
         checkCancelled(signal);
@@ -266,24 +380,9 @@ export async function fillEndpointLocations(
               resolver_version: ADMINISTRATIVE_RESOLVER_VERSION,
             }
           : (!options.refresh || options.offline) &&
-            readTransaction(file, (db) => {
-              return db
-                .prepare(
-                  `SELECT location_json,queried_at,resolver_version FROM track_endpoint_locations WHERE latitude=? AND longitude=? AND provider='google' AND language=? AND resolver_version=? ORDER BY queried_at DESC LIMIT 1`,
-                )
-                .get(
-                  endpoint.latitude,
-                  endpoint.longitude,
-                  language,
-                  ADMINISTRATIVE_RESOLVER_VERSION,
-                ) as
-                | {
-                    location_json: string;
-                    queried_at: string;
-                    resolver_version: number;
-                  }
-                | undefined;
-            });
+            readTransaction(file, (db) =>
+              cachedLocation(db, endpoint, language),
+            );
         const oldLocation = stored
           ? (JSON.parse(stored.location_json) as AdministrativeLocation)
           : undefined;

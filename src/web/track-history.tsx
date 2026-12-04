@@ -1,5 +1,6 @@
-import { useState } from "react";
-import { Download, LoaderCircle } from "lucide-react";
+import { useRef, useState } from "react";
+import { Download, Ellipsis, LoaderCircle } from "lucide-react";
+import { Popover as PopoverPrimitive } from "radix-ui";
 import { toast } from "sonner";
 import {
   keepPreviousData,
@@ -12,6 +13,12 @@ import {
   LoadingPlaceholder,
 } from "./components/loading-feedback.js";
 import { api, request, waitForWorkTask } from "./api.js";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "./components/ui/popover.js";
+import { HistoryRollbackDialog } from "./history-rollback-dialog.js";
 import { downloadBlob } from "./lib/download.js";
 import { TrackEditorMap } from "./track-editor-map.js";
 import { useWorkspace } from "./workspace.js";
@@ -42,6 +49,8 @@ export function TrackHistory({
 }) {
   const workspace = useWorkspace(),
     cache = useQueryClient();
+  const timeline = useRef<HTMLOListElement>(null);
+  const [rollback, setRollback] = useState<HistoryEvent>();
   const [cursor, setCursor] = useState(0),
     [selection, setSelected] = useState<HistoryEvent>(),
     [error, setError] = useState(""),
@@ -172,6 +181,22 @@ export function TrackHistory({
       setBusy(false);
     }
   }
+  async function rolledBack() {
+    setRollback(undefined);
+    setSelected(undefined);
+    setCursor(0);
+    toast.success("已回退到所选状态");
+    try {
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: ["track-history", entryId] }),
+        cache.invalidateQueries({ queryKey: ["track-detail", entryId] }),
+        cache.invalidateQueries({ queryKey: ["track-catalog"] }),
+        workspace.refresh(workspace.archive, { quiet: true }),
+      ]);
+    } catch {
+      toast.error("已回退，但刷新失败，请刷新页面。");
+    }
+  }
   return (
     <div className="track-history">
       {(error || history.error) && (
@@ -218,7 +243,7 @@ export function TrackHistory({
         <Button onClick={() => void history.refetch()}>重试历史记录</Button>
       )}
       {history.data && !history.data.events.length && <p>暂无历史操作。</p>}
-      <ol className="space-y-2" aria-label="操作时间线">
+      <ol ref={timeline} className="space-y-2" aria-label="操作时间线">
         {history.data?.events.map((event) => (
           <li
             key={event.id}
@@ -242,7 +267,7 @@ export function TrackHistory({
                 </span>
               </span>
             </Button>
-            <div className="mr-1 flex size-9 shrink-0 items-center justify-center">
+            <div className="mr-1 flex min-w-9 shrink-0 items-center justify-center">
               {selected?.id === event.id && (
                 <Button
                   size="icon"
@@ -263,6 +288,34 @@ export function TrackHistory({
                   )}
                 </Button>
               )}
+              {selected?.id === event.id &&
+                !event.current &&
+                event.after.state === "active" && (
+                  <Popover>
+                    <PopoverTrigger asChild>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        aria-label="更多历史操作"
+                        title="更多历史操作"
+                        disabled={busy}
+                      >
+                        <Ellipsis aria-hidden="true" />
+                      </Button>
+                    </PopoverTrigger>
+                    <PopoverContent align="end" className="w-60 p-1">
+                      <PopoverPrimitive.Close asChild>
+                        <Button
+                          variant="ghost"
+                          className="w-full justify-start text-destructive"
+                          onClick={() => setRollback(event)}
+                        >
+                          回退到此状态并删除后续历史
+                        </Button>
+                      </PopoverPrimitive.Close>
+                    </PopoverContent>
+                  </Popover>
+                )}
             </div>
           </li>
         ))}
@@ -326,6 +379,18 @@ export function TrackHistory({
         )}
         {confirmError && <Alert type="error" title={confirmError} />}
       </Modal>
+      {rollback && (
+        <HistoryRollbackDialog
+          entryId={entryId}
+          event={rollback}
+          onClose={() => setRollback(undefined)}
+          onApplied={() => void rolledBack()}
+          focusAfterClose={() =>
+            timeline.current?.querySelector('button[aria-pressed="true"]') ??
+            null
+          }
+        />
+      )}
     </div>
   );
 }

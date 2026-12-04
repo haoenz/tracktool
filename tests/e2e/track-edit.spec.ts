@@ -29,6 +29,84 @@ async function save(page: Page, label = "保存") {
   await page.getByRole("button", { name: label, exact: true }).click();
   await expect(saved).toBeVisible({ timeout: 20000 });
 }
+
+test("history rollback downloads a backup and removes the newer timeline without adding a record", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto("/map?panel=library");
+  const fixture = await call<{ id: string; path: string }>(
+    page,
+    "/api/test/edit-fixture",
+    {},
+  );
+  try {
+    const initial = await call<{
+      entry: { version_id: string; presentation_id: string };
+    }>(page, `/api/tracks/${fixture.id}`);
+    await tool(page, "轨迹库");
+    await filterTracks(page, fixture.path.split("/").at(-1)!);
+    await page
+      .getByRole("button", { name: `查看 ${fixture.path}`, exact: true })
+      .click();
+    await page.getByRole("button", { name: "编辑轨迹", exact: true }).click();
+    await page.getByRole("button", { name: "断开轨迹", exact: true }).click();
+    await pickEditorPoint(page, 1);
+    await save(page);
+    await page
+      .getByRole("button", { name: "返回编辑操作", exact: true })
+      .click();
+    await page.getByRole("button", { name: "返回详情", exact: true }).click();
+    await page.getByRole("button", { name: "历史记录", exact: true }).click();
+    const timeline = page.getByRole("list", { name: "操作时间线" });
+    const records = timeline.getByRole("listitem");
+    await expect(records).toHaveCount(2);
+    await expect(
+      page.getByRole("button", { name: "更多历史操作" }),
+    ).toHaveCount(0);
+    await timeline.getByRole("button", { name: /^导入轨迹/ }).click();
+    await records.last().getByRole("button", { name: "更多历史操作" }).click();
+    await page
+      .getByRole("button", { name: "回退到此状态并删除后续历史", exact: true })
+      .click();
+    const dialog = page.getByRole("dialog", {
+      name: "回退到此状态并删除后续历史",
+    });
+    await expect(dialog).toContainText(
+      "将永久删除 1 个轨迹版本和 1 个展示快照",
+    );
+    await expect(
+      dialog.getByRole("list", { name: "将删除的历史记录" }),
+    ).toContainText("断开轨迹");
+    const download = page.waitForEvent("download");
+    await dialog.getByRole("button", { name: "下载完整 SQLite 备份" }).click();
+    const backup = await download;
+    expect(
+      (await readFile((await backup.path())!)).subarray(0, 16).toString(),
+    ).toBe("SQLite format 3\0");
+    const beforeRollback = await call<{ events: unknown[] }>(
+      page,
+      `/api/tracks/${fixture.id}/history`,
+    );
+    expect(beforeRollback.events).toHaveLength(2);
+    await dialog.getByRole("button", { name: "确认回退并永久删除" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(records).toHaveCount(1);
+    await expect(records.first()).toContainText("导入轨迹 · 当前状态");
+    const result = await call<{ entry: unknown }>(
+      page,
+      `/api/tracks/${fixture.id}`,
+    );
+    expect(result.entry).toMatchObject({
+      version_id: initial.entry.version_id,
+      presentation_id: initial.entry.presentation_id,
+    });
+  } finally {
+    await call(page, "/api/test/edit-cleanup", { id: fixture.id });
+  }
+});
+
 for (const width of [1280, 390])
   test(`version editing, drawing, visibility and history preview at ${width}px`, async ({
     page,

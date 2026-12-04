@@ -5,8 +5,15 @@ import type { MapStore } from "../../services/map-service.js";
 import type { Catalog, CatalogSummary } from "../../shared/map.js";
 import type { ErrorInfo } from "../../shared/contracts.js";
 import { AppError, checkCancelled } from "../../domain/errors.js";
-import type { EditApply } from "../../shared/track-edit.js";
+import type { EditApply, TrackDetail } from "../../shared/track-edit.js";
 import type { TaskLease } from "../../services/work-ports.js";
+import type {
+  RollbackApply,
+  RollbackPreview,
+} from "../../shared/archive-actions.js";
+import type { EntrySnapshot } from "../../shared/track-edit.js";
+import type { ArchiveStamp } from "./full-backup.js";
+import type { trackDetail } from "./track-reader.js";
 import type { PublishResult } from "./versions.js";
 export type QueuedEdit = {
   stateFile: string;
@@ -15,6 +22,10 @@ export type QueuedEdit = {
 };
 type Request = {
   edit?: QueuedEdit;
+  detail?: Parameters<typeof trackDetail>;
+  operationId?: string;
+  rollback?: RollbackApply;
+  output?: string;
   cancelPush?: Int32Array<SharedArrayBuffer>;
   op: string;
   request?: ArchiveRequest;
@@ -167,6 +178,27 @@ export class ArchiveClient implements MapStore {
   }
   readObject(path: string, sha256: string, signal?: AbortSignal) {
     return this.call<Uint8Array>({ op: "raw", path, sha256 }, signal);
+  }
+  trackDetail(...detail: Parameters<typeof trackDetail>) {
+    return this.call<TrackDetail>({ op: "track-detail", detail });
+  }
+  previewRollback(path: string, entryId: string, operationId: string) {
+    return this.call<RollbackPreview>({
+      op: "rollback-preview",
+      path,
+      name: entryId,
+      operationId,
+    });
+  }
+  applyRollback(path: string, rollback: RollbackApply) {
+    return this.call<{ entry: EntrySnapshot }>({
+      op: "rollback-apply",
+      path,
+      rollback,
+    });
+  }
+  backupSnapshot(path: string, output: string) {
+    return this.call<ArchiveStamp>({ op: "backup-snapshot", path, output });
   }
   readTrackData(path: string, name: string, signal?: AbortSignal) {
     return this.call<{ data: TrackData; sha256: string }>(
