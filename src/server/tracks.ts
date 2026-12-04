@@ -31,7 +31,11 @@ import {
 import { TaskQueue } from "../infrastructure/task-queue.js";
 import { XmlWorkers } from "../infrastructure/xml/client.js";
 import { ArchiveRefSchema } from "../shared/archive-actions.js";
-import { EditApplySchema, EditRequestSchema } from "../shared/track-edit.js";
+import {
+  EditApplySchema,
+  EditRequestSchema,
+  GAP_DETECTION_THRESHOLDS,
+} from "../shared/track-edit.js";
 
 const id = z.string().min(1).max(200),
   page = z.object({
@@ -240,6 +244,7 @@ export function trackRoutes(
     return inputGeometry(await source(file, meta), undefined, q.raw === "true");
   });
   app.post("/api/tracks/detect", async (req) => {
+    const { gapSeconds, gapMeters } = GAP_DETECTION_THRESHOLDS.standard;
     const q = z
       .object({
         archive_id: id,
@@ -248,22 +253,15 @@ export function trackRoutes(
         kind: z.enum(["gaps", "drift"]),
         options: z
           .object({
-            gapSeconds: z.number().nonnegative().default(300),
-            gapMeters: z.number().nonnegative().default(500),
+            gapSeconds: z.number().nonnegative().default(gapSeconds),
+            gapMeters: z.number().nonnegative().default(gapMeters),
             speedMps: z.number().nonnegative().default(30),
             jumpMeters: z.number().nonnegative().default(100),
             returnMeters: z.number().nonnegative().default(30),
             maxSeconds: z.number().nonnegative().default(120),
           })
           .strict()
-          .default({
-            gapSeconds: 300,
-            gapMeters: 500,
-            speedMps: 30,
-            jumpMeters: 100,
-            returnMeters: 30,
-            maxSeconds: 120,
-          }),
+          .prefault({}),
       })
       .strict()
       .parse(req.body);
@@ -290,9 +288,13 @@ export function trackRoutes(
       (s) => s.segment_id === q.segment_id,
     );
     if (!segment) throw new AppError("USER_INPUT", "未知段");
-    return q.kind === "gaps"
-      ? { after_point_indices: detectSegmentGaps(segment, q.options) }
-      : { ranges: detectSegmentDrift(segment, q.options) };
+    if (q.kind === "drift")
+      return { ranges: detectSegmentDrift(segment, q.options) };
+    const candidates = detectSegmentGaps(segment, q.options);
+    return {
+      after_point_indices: candidates.map((point) => point.after_point_index),
+      candidates,
+    };
   });
   app.post(
     "/api/tracks/import-line",

@@ -75,6 +75,17 @@ export const PointRangeSchema = z
   .strict()
   .refine((r) => r.start < r.end, "Empty point range");
 export type PointRange = z.infer<typeof PointRangeSchema>;
+export const GAP_DETECTION_THRESHOLDS = {
+  standard: { gapSeconds: 120, gapMeters: 500 },
+  sensitive: { gapSeconds: 30, gapMeters: 250 },
+} as const;
+export type GapCandidate = {
+  after_point_index: number;
+  seconds: number;
+  meters: number;
+  time_ratio: number | null;
+  distance_ratio: number | null;
+};
 const coordinate = z.union([
   z.tuple([
     z.number().finite().min(-180).max(180),

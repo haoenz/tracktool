@@ -3,6 +3,7 @@ import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import sharp from "sharp";
+import { kmlRoot } from "../../dist/node/domain/kml-edit.js";
 import { transaction } from "../../dist/node/infrastructure/archive/database.js";
 import {
   deleteEntry,
@@ -107,6 +108,29 @@ app.post("/api/test/edit-fixture", async (request) => {
   ].slice(0, count);
   const raw = Buffer.from(
     `<kml xmlns="http://www.opengis.net/kml/2.2"><Document>${segments.map((coordinates) => `<Placemark><LineString><coordinates>${coordinates}</coordinates></LineString></Placemark>`).join("")}</Document></kml>`,
+  );
+  return transaction(archive, true, (db) => addEntry(db, name, raw, "Default"));
+});
+app.post("/api/test/breakpoint-fixture", async () => {
+  const name = `Default/2026-10-14 断点测试-${randomUUID()}.kml`;
+  const gaps = new Map<number, [number, number]>([
+    [5, [124, 0.006]],
+    [14, [174, 0.021]],
+    [23, [40, 0.0035]],
+  ]);
+  let time = Date.UTC(2026, 9, 14, 8);
+  let longitude = 120;
+  const points = Array.from({ length: 35 }, (_, i) => {
+    const point = { time: new Date(time).toISOString(), longitude };
+    const [seconds, degrees] = gaps.get(i) ?? [2, 0.00025];
+    time += seconds * 1000;
+    longitude += degrees;
+    return point;
+  });
+  const raw = Buffer.from(
+    kmlRoot(
+      `<Document><Placemark><gx:Track>${points.map((p) => `<when>${p.time}</when>`).join("")}${points.map((p) => `<gx:coord>${p.longitude} 30 0</gx:coord>`).join("")}</gx:Track></Placemark></Document>`,
+    ),
   );
   return transaction(archive, true, (db) => addEntry(db, name, raw, "Default"));
 });

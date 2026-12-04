@@ -424,8 +424,10 @@ for (const mobile of [false, true]) {
       ).toBeEnabled();
       await page.getByRole("button", { name: "删除", exact: true }).click();
       await expect(
-        page.getByRole("region", { name: "轨迹详情" }),
-      ).toContainText("编辑已保存", { timeout: 20000 });
+        page
+          .locator('[data-sonner-toast][data-type="success"]')
+          .getByText("编辑已保存，旧版本保留在历史中。", { exact: true }),
+      ).toBeVisible({ timeout: 20000 });
       await expect(page.locator(".map-stage")).toHaveCount(1);
       await page.screenshot({ path: info.outputPath("map-edit-range.png") });
       const detail = await call<{ segments: { point_count: number }[] }>(
@@ -509,7 +511,9 @@ test("an open edit draft pins its geometry version and refuses a concurrent libr
     await pickEditorPoint(page, 1);
     await page.getByRole("button", { name: "保存", exact: true }).click();
     await expect(
-      page.getByText("编辑已保存，旧版本保留在历史中。", { exact: true }),
+      page
+        .locator('[data-sonner-toast][data-type="success"]')
+        .getByText("编辑已保存，旧版本保留在历史中。", { exact: true }),
     ).toBeVisible({ timeout: 20000 });
   } finally {
     await call(page, "/api/test/edit-cleanup", { id: fixture.id });

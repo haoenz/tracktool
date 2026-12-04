@@ -814,7 +814,11 @@ for (const width of [1280, 390]) {
       await expect(capacity).toBeEnabled();
       await capacity.fill("256");
       await page.getByRole("button", { name: "保存", exact: true }).click();
-      await expect(page.getByText("缓存容量已保存并生效")).toBeVisible();
+      await expect(
+        page
+          .locator('[data-sonner-toast][data-type="success"]')
+          .getByText("缓存容量已保存并生效", { exact: true }),
+      ).toBeVisible();
       await page.getByRole("button", { name: "返回设置", exact: true }).click();
       await expect(serverSettings).toBeFocused();
       await page.reload();

@@ -1,4 +1,7 @@
-import { SegmentEditSchema } from "../../dist/node/shared/track-edit.js";
+import {
+  GAP_DETECTION_THRESHOLDS,
+  SegmentEditSchema,
+} from "../../dist/node/shared/track-edit.js";
 import { afterEach, expect, it } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -632,7 +635,10 @@ it("detects gaps and returning drift only within a fully timed segment and retur
   ).toEqual([{ start: 1, end: 2 }]);
   expect(
     detectSegmentGaps(modified, { gapSeconds: 0.5, gapMeters: 1000 }),
-  ).toEqual([0, 1]);
+  ).toMatchObject([
+    { after_point_index: 0, time_ratio: null, distance_ratio: null },
+    { after_point_index: 1, time_ratio: null, distance_ratio: null },
+  ]);
   expect(() =>
     detectSegmentGaps({ ...s, time_us: null }, { gapSeconds: 1, gapMeters: 1 }),
   ).toThrow("完整的轨迹时间戳");
@@ -650,6 +656,52 @@ it("detects gaps and returning drift only within a fully timed segment and retur
       returnMeters: 0,
       maxSeconds: 10,
     }),
+  ).toEqual([]);
+});
+
+it("finds short recording gaps using both thresholds and compares them with nearby sampling", () => {
+  const longitude = [179.995];
+  const time = [0n];
+  for (let i = 0; i < 22; i++) {
+    const [seconds, degrees] =
+      i === 4
+        ? [174, 0.018]
+        : i === 10
+          ? [116, 0.0001]
+          : i === 16
+            ? [36, 0.003]
+            : [2, 0.00025];
+    longitude.push(((longitude[i]! + degrees + 180) % 360) - 180);
+    time.push(time[i]! + BigInt(seconds * 1_000_000));
+  }
+  const segment = {
+    kind: "gx:Track" as const,
+    geometry_id: "gap-test",
+    longitude: Float64Array.from(longitude),
+    latitude: new Float64Array(longitude.length),
+    time_us: BigInt64Array.from(time),
+    altitude: null,
+  };
+  const standard = detectSegmentGaps(
+    segment,
+    GAP_DETECTION_THRESHOLDS.standard,
+  );
+  expect(standard).toMatchObject([
+    { after_point_index: 4, seconds: 174, time_ratio: 87 },
+  ]);
+  expect(standard[0]!.meters).toBeCloseTo(2003.75, 1);
+  expect(standard[0]!.distance_ratio).toBeCloseTo(72);
+
+  const sensitive = detectSegmentGaps(
+    segment,
+    GAP_DETECTION_THRESHOLDS.sensitive,
+  );
+  expect(sensitive).toMatchObject([
+    { after_point_index: 4, seconds: 174, time_ratio: 87 },
+    { after_point_index: 16, seconds: 36, time_ratio: 18 },
+  ]);
+  expect(
+    detectSegmentGaps(segment, { gapSeconds: 174.000001, gapMeters: 500 }),
   ).toEqual([]);
 });
 

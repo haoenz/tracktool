@@ -6,7 +6,7 @@
   "engines": {
     "node": ">=26.11.1 <27"
   },
-  "packageManager": "pnpm@12.10.1",
+  "packageManager": "pnpm@12.26.0",
   "bin": {
     "tracktool": "dist/node/cli/main.js",
     "tracktool-map": "dist/node/server/main.js"

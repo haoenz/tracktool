@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Download, LoaderCircle } from "lucide-react";
+import { toast } from "sonner";
 import {
   keepPreviousData,
   useQuery,
@@ -44,7 +45,6 @@ export function TrackHistory({
   const [cursor, setCursor] = useState(0),
     [selection, setSelected] = useState<HistoryEvent>(),
     [error, setError] = useState(""),
-    [notice, setNotice] = useState(""),
     [busy, setBusy] = useState(false),
     [confirmation, setConfirmation] = useState<{
       event: HistoryEvent;
@@ -161,10 +161,10 @@ export function TrackHistory({
       setPrepared(undefined);
       setSelected(undefined);
       setCursor(0);
-      setNotice("已恢复，恢复前的状态仍保留在历史中。");
+      toast.success("已恢复，恢复前的状态仍保留在历史中。");
       await cache.invalidateQueries({ queryKey: ["track-history"] });
       await cache.invalidateQueries({ queryKey: ["track-detail"] });
-      await workspace.refresh(workspace.archive);
+      await workspace.refresh(workspace.archive, { quiet: true });
     } catch (e) {
       setConfirmError(e instanceof Error ? e.message : String(e));
       setPrepared(undefined);
@@ -176,14 +176,6 @@ export function TrackHistory({
     <div className="track-history">
       {(error || history.error) && (
         <Alert type="error" title={error || history.error!.message} />
-      )}
-      {notice && (
-        <Alert
-          type="info"
-          title={notice}
-          closable
-          onClose={() => setNotice("")}
-        />
       )}
       {selected && (
         <section className="space-y-3" aria-label="历史状态">

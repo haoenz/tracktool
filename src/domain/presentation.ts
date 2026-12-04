@@ -1,3 +1,4 @@
+import type { GapCandidate } from "../shared/track-edit.js";
 import { AppError } from "./errors.js";
 import { distance } from "./kml-edit.js";
 import {
@@ -117,23 +118,63 @@ export function evaluatePresentation(
       totals.measured_timed_m / totals.measured_seconds;
   return { segments: visible, edges, connections, totals };
 }
-/** Detection returns explicit indices/ranges. Only subsequent editing changes content. */
+function median(values: number[]): number {
+  values.sort((a, b) => a - b);
+  const middle = Math.floor(values.length / 2);
+  return values.length % 2
+    ? values[middle]!
+    : (values[middle - 1]! + values[middle]!) / 2;
+}
+
 export function detectSegmentGaps(
   segment: TrackSegment,
   options: { gapSeconds: number; gapMeters: number },
-): number[] {
+): GapCandidate[] {
   timed(segment);
   thresholds(options);
-  const indices: number[] = [];
   const times = segment.time_us!;
-  for (let i = 0; i + 1 < times.length; i++) {
-    if (
-      Number(times[i + 1]! - times[i]!) / 1e6 >= options.gapSeconds &&
-      distance(point(segment, i), point(segment, i + 1)) >= options.gapMeters
-    )
-      indices.push(i);
+  const distances = new Float64Array(Math.max(0, times.length - 1)).fill(-1);
+  const secondsAt = (i: number) => Number(times[i + 1]! - times[i]!) / 1e6;
+  function metersAt(i: number) {
+    if (distances[i]! < 0)
+      distances[i] = distance(point(segment, i), point(segment, i + 1));
+    return distances[i]!;
   }
-  return indices;
+  function nearby(start: number, end: number) {
+    const seconds: number[] = [];
+    const meters: number[] = [];
+    for (let i = Math.max(0, start); i < Math.min(end, distances.length); i++) {
+      const interval = secondsAt(i);
+      if (interval <= 0) continue;
+      seconds.push(interval);
+      meters.push(metersAt(i));
+    }
+    return seconds.length >= 4
+      ? { seconds: median(seconds), meters: median(meters) }
+      : null;
+  }
+
+  const candidates: GapCandidate[] = [];
+  for (let i = 0; i + 1 < times.length; i++) {
+    const seconds = secondsAt(i);
+    if (seconds < options.gapSeconds) continue;
+    const meters = metersAt(i);
+    if (meters < options.gapMeters) continue;
+
+    // Use the sparser side as the reference when the sampling cadence changes.
+    const before = nearby(i - 8, i);
+    const after = nearby(i + 1, i + 9);
+    const typicalSeconds = Math.max(before?.seconds ?? 0, after?.seconds ?? 0);
+    const typicalMeters = Math.max(before?.meters ?? 0, after?.meters ?? 0);
+    candidates.push({
+      after_point_index: i,
+      seconds,
+      meters,
+      time_ratio: typicalSeconds > 0 ? seconds / typicalSeconds : null,
+      distance_ratio: typicalMeters > 0 ? meters / typicalMeters : null,
+    });
+  }
+  return candidates;
 }
 export function detectSegmentDrift(
   segment: TrackSegment,

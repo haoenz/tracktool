@@ -8,15 +8,18 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
 import type { PublicConfig } from "../shared/contracts.js";
 import { nearestPoint, previewAnnotations } from "../shared/edit-map.js";
 import { samePresentation } from "../shared/presentation-equality.js";
+import { GAP_DETECTION_THRESHOLDS } from "../shared/track-edit.js";
 import type {
   AltitudePreview,
   EditGeometry,
   EditPreview,
   EditRequest,
   EntrySnapshot,
+  GapCandidate,
   Presentation,
   TrackDetail,
   VersionRef,
@@ -30,6 +33,13 @@ import {
   LoadingPlaceholder,
 } from "./components/loading-feedback.js";
 import { PanelLoading } from "./components/panel-loading.js";
+import {
+  Select as BaseSelect,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "./components/ui/select.js";
 import { DisplaySettings } from "./display-settings.js";
 import { useEditSnapshot } from "./edit-snapshot.js";
 import { importError } from "./import-error.js";
@@ -70,12 +80,70 @@ const formatDistance = (meters: number) =>
     : `${(meters / 1000).toFixed(2)} 公里`;
 const formatInterval = (seconds: number) => {
   const s = Math.round(seconds);
-  return s < 60
-    ? `${s} 秒`
-    : s < 3600
-      ? `${Math.floor(s / 60)} 分 ${s % 60} 秒`
-      : `${(s / 3600).toFixed(1)} 小时`;
+  if (s < 60) return `${s} 秒`;
+  if (s >= 3600) return `${(s / 3600).toFixed(1)} 小时`;
+  const minutes = Math.floor(s / 60);
+  return s % 60 ? `${minutes} 分 ${s % 60} 秒` : `${minutes} 分钟`;
 };
+const formatGapRatio = new Intl.NumberFormat("zh-CN", {
+  maximumSignificantDigits: 2,
+  notation: "compact",
+});
+const gapSearchLabels = { standard: "标准", sensitive: "灵敏" };
+
+function BreakpointSearch({
+  sensitive,
+  onSensitivityChange,
+  onSearch,
+  disabled,
+}: {
+  sensitive: boolean;
+  onSensitivityChange: (sensitive: boolean) => void;
+  onSearch: () => void;
+  disabled: boolean;
+}) {
+  const mode = sensitive ? "sensitive" : "standard";
+  return (
+    <div className="inline-flex shrink-0 items-stretch">
+      <Button
+        className="relative rounded-r-none px-3 focus-visible:z-10"
+        disabled={disabled}
+        onClick={onSearch}
+      >
+        查找断点
+      </Button>
+      <BaseSelect
+        value={mode}
+        onValueChange={(value) => onSensitivityChange(value === "sensitive")}
+        disabled={disabled}
+      >
+        <SelectTrigger
+          aria-label="查找灵敏度"
+          className="relative gap-1 rounded-l-none border-l-0 bg-background px-2 text-muted-foreground hover:bg-accent focus-visible:z-10 data-[size=default]:h-auto"
+        >
+          <SelectValue>{gapSearchLabels[mode]}</SelectValue>
+        </SelectTrigger>
+        <SelectContent position="popper" align="end" side="top" sideOffset={4}>
+          {(["standard", "sensitive"] as const).map((value) => {
+            const { gapSeconds, gapMeters } = GAP_DETECTION_THRESHOLDS[value];
+            return (
+              <SelectItem key={value} value={value} className="py-2">
+                <span className="flex flex-col gap-0.5">
+                  <span className="font-medium">{gapSearchLabels[value]}</span>
+                  <span className="text-xs whitespace-nowrap text-muted-foreground">
+                    时间 ≥ {formatInterval(gapSeconds)} · 直线距离 ≥{" "}
+                    {formatDistance(gapMeters)}
+                  </span>
+                </span>
+              </SelectItem>
+            );
+          })}
+        </SelectContent>
+      </BaseSelect>
+    </div>
+  );
+}
+
 const fileSize = (bytes: number) =>
   bytes < 1024 * 1024
     ? `${Math.max(1, Math.ceil(bytes / 1024))} KB`
@@ -144,7 +212,10 @@ function TrackEditor({
     latitude: number;
   }>();
   const [locatedBreak, setLocatedBreak] = useState<number>();
-  const [automaticBreaks, setAutomaticBreaks] = useState<number[]>([]);
+  const [sensitiveGaps, setSensitiveGaps] = useState(false);
+  const [automaticBreaks, setAutomaticBreaks] = useState(
+    () => new Map<number, GapCandidate | undefined>(),
+  );
   const [journeys, setJourneys] = useState<SplitJourney[]>([]);
   const [drawMethod, setDrawMethod] = useState("map");
   const [importKml, setImportKml] = useState("");
@@ -268,7 +339,7 @@ function TrackEditor({
       }
       setPreview(undefined);
       setIndices("");
-      setAutomaticBreaks([]);
+      setAutomaticBreaks(new Map());
       setDrawing([]);
       setCandidates([]);
       if (view === "display") setMode("");
@@ -277,12 +348,12 @@ function TrackEditor({
       setTag(undefined);
       setDirectSave(false);
       setEditTouched(false);
-      setNote("编辑已保存，旧版本保留在历史中。");
+      toast.success("编辑已保存，旧版本保留在历史中。", { id: t.id });
       void cache.invalidateQueries({ queryKey: ["track-detail"] });
       void cache.invalidateQueries({ queryKey: ["track-history"] });
       void cache.invalidateQueries({ queryKey: ["track-catalog"] });
       void target.refetch();
-      void workspace.refresh(workspace.archive);
+      void workspace.refresh(workspace.archive, { quiet: true });
     }
   }, [task.data?.id, task.data?.status]);
   const d = target.data,
@@ -475,12 +546,20 @@ function TrackEditor({
   }
   function clearSelection() {
     setIndices("");
-    setAutomaticBreaks([]);
+    setAutomaticBreaks(new Map());
     setStart(0);
     setEnd(0);
     setCandidates([]);
     rangeAnchor.current = undefined;
     setNote("");
+  }
+  function forgetAutomaticBreak(point: number) {
+    setAutomaticBreaks((previous) => {
+      if (!previous.has(point)) return previous;
+      const next = new Map(previous);
+      next.delete(point);
+      return next;
+    });
   }
   function resetDraft() {
     setEditTouched(false);
@@ -780,7 +859,7 @@ function TrackEditor({
             : [...s.split(/[,，\s]+/).filter(Boolean), String(best)]),
         ].join(","),
       );
-      setAutomaticBreaks((points) => points.filter((point) => point !== best));
+      forgetAutomaticBreak(best);
     } else if (mode === "prune") {
       if (rangeAnchor.current === undefined) {
         rangeAnchor.current = best;
@@ -801,25 +880,38 @@ function TrackEditor({
     else setNote("");
     const result = await api<{
       after_point_indices?: number[];
+      candidates?: GapCandidate[];
       ranges?: { start: number; end: number }[];
     }>("/api/tracks/detect", {
       archive_id: d.archive_id,
       target: reference(d.entry),
       segment_id: segmentId,
       kind: mode === "prune" ? "drift" : "gaps",
-      options: {},
+      options:
+        mode === "split_segment" && sensitiveGaps
+          ? GAP_DETECTION_THRESHOLDS.sensitive
+          : {},
     });
     if (mode === "split_segment") {
+      const selected = new Set(breaks);
       const added = [...new Set(result.after_point_indices ?? [])].filter(
-        (point) => !breaks.includes(point),
+        (point) => !selected.has(point),
       );
-      setIndices([...breaks, ...added].sort((a, b) => a - b).join(","));
-      setAutomaticBreaks((points) => [...new Set([...points, ...added])]);
-      setNote(
-        added.length
-          ? `新增 ${added.length} 处自动断点，已保留原有选择，请检查后保存修改。`
-          : "未发现新的断点，已保留原有选择。",
-      );
+      if (added.length) {
+        const byPoint = new Map(
+          result.candidates?.map((point) => [point.after_point_index, point]),
+        );
+        setIndices([...breaks, ...added].sort((a, b) => a - b).join(","));
+        setAutomaticBreaks((previous) => {
+          const next = new Map(previous);
+          for (const point of added) next.set(point, byPoint.get(point));
+          return next;
+        });
+      } else {
+        toast.info("未发现新的断点，已保留原有选择。", {
+          id: "no-new-breakpoints",
+        });
+      }
     } else if (result.ranges?.length) {
       setCandidates(result.ranges);
       setStart(0);
@@ -827,7 +919,9 @@ function TrackEditor({
       setNote(
         `检测到 ${result.ranges.length} 个候选范围；可逐项排除，检查后保存修改。`,
       );
-    } else setNote("未检测到候选漂移点。");
+    } else {
+      toast.info("未检测到候选漂移点。", { id: "no-drift-candidates" });
+    }
   }
   const pruneCount = candidates.length
     ? candidates.reduce((n, r) => n + r.end - r.start, 0)
@@ -883,26 +977,50 @@ function TrackEditor({
           ],
         }
       : mapData;
-  const coords =
-    geometry.data?.segments.find((s) => s.segment_id === segmentId)
-      ?.coordinates ?? [];
-  const segmentTimes = geometry.data?.segments.find(
+  const selectedGeometry = geometry.data?.segments.find(
     (s) => s.segment_id === segmentId,
-  )?.time_us;
-  const breakRows = breaks.map((point) => {
-    const from = coords[point],
-      to = coords[point + 1],
-      start = segmentTimes?.[point],
-      end = segmentTimes?.[point + 1];
-    return {
-      point,
-      meters: from && to ? distanceMeters(from, to) : undefined,
-      seconds:
-        start === undefined || end === undefined
-          ? undefined
-          : (end - start) / 1e6,
-    };
-  });
+  );
+  const coords = selectedGeometry?.coordinates ?? [];
+  const segmentTimes = selectedGeometry?.time_us;
+  const breakRows = breaks
+    .map((point) => {
+      const from = coords[point],
+        to = coords[point + 1],
+        start = segmentTimes?.[point],
+        end = segmentTimes?.[point + 1];
+      const candidate = automaticBreaks.get(point);
+      const timeRatio = candidate?.time_ratio ?? null;
+      const distanceRatio = candidate?.distance_ratio ?? null;
+      return {
+        point,
+        coordinates: from && to ? [from, to] : undefined,
+        automatic: automaticBreaks.has(point),
+        meters:
+          candidate?.meters ??
+          (from && to ? distanceMeters(from, to) : undefined),
+        seconds:
+          candidate?.seconds ??
+          (start === undefined || end === undefined
+            ? undefined
+            : (end - start) / 1e6),
+        timeRatio,
+        distanceRatio,
+        priority:
+          timeRatio === null || distanceRatio === null
+            ? 0
+            : Math.min(timeRatio, distanceRatio),
+      };
+    })
+    .sort(
+      (a, b) =>
+        Number(b.automatic) - Number(a.automatic) ||
+        b.priority - a.priority ||
+        a.point - b.point,
+    );
+  const locatedBreakLine =
+    mode === "split_segment" && !preview && locatedBreak !== undefined
+      ? breakRows.find(({ point }) => point === locatedBreak)?.coordinates
+      : undefined;
   const marked =
     !preview && mode === "prune"
       ? (candidates.length ? candidates : [{ start, end }])
@@ -940,15 +1058,11 @@ function TrackEditor({
       ...(preview && !showBefore
         ? previewAnnotations(geometry.data, preview, mapData)
         : []),
-      ...(mode === "split_segment" &&
-      !preview &&
-      locatedBreak !== undefined &&
-      breaks.includes(locatedBreak) &&
-      coords[locatedBreak]
+      ...(locatedBreakLine
         ? [
             {
               segment_id: "ux-located",
-              coordinates: [coords[locatedBreak]!],
+              coordinates: locatedBreakLine,
             },
           ]
         : []),
@@ -1187,11 +1301,11 @@ function TrackEditor({
                     )}
                     {mode === "split_segment" && (
                       <>
-                        <p className="text-xs text-muted-foreground">
-                          {breaks.length > 0
-                            ? `已选${breaks.length}处断点，各断点距与下一个点的间隔如下`
-                            : "点击地图选择断开位置，重复点击同一位置可取消。"}
-                        </p>
+                        {breaks.length === 0 && (
+                          <p className="text-xs text-muted-foreground">
+                            点击地图选择断开位置，重复点击同一位置可取消。
+                          </p>
+                        )}
                         {breakRows.length > 0 && (
                           <div className="max-h-72 overflow-auto rounded-md border">
                             <table
@@ -1203,8 +1317,8 @@ function TrackEditor({
                                   <th className="p-2 text-left">
                                     <span className="sr-only">定位</span>
                                   </th>
-                                  <th className="p-2 text-left">距离</th>
-                                  <th className="p-2 text-left">时间</th>
+                                  <th className="p-2 text-left">断开距离</th>
+                                  <th className="p-2 text-left">断开时间</th>
                                   <th className="p-2 text-left">来源</th>
                                   <th className="w-10 p-2">
                                     <span className="sr-only">取消</span>
@@ -1213,17 +1327,29 @@ function TrackEditor({
                               </thead>
                               <tbody>
                                 {breakRows.map(
-                                  ({ point, meters, seconds }, i) => (
+                                  (
+                                    {
+                                      point,
+                                      coordinates,
+                                      meters,
+                                      seconds,
+                                      automatic,
+                                      timeRatio,
+                                      distanceRatio,
+                                    },
+                                    i,
+                                  ) => (
                                     <tr key={point} className="border-t">
                                       <td className="p-2">
                                         <Button
                                           variant="ghost"
                                           className="h-7 w-7 p-0"
                                           aria-label={`定位断点 ${i + 1}`}
-                                          title="定位"
+                                          title="定位断开后会消失的连线"
+                                          disabled={!coordinates}
                                           onClick={() => {
                                             setLocatedBreak(point);
-                                            locateRange(point, point + 1);
+                                            locateRange(point, point + 2);
                                           }}
                                         >
                                           <LocateFixed className="size-4" />
@@ -1233,16 +1359,30 @@ function TrackEditor({
                                         {meters === undefined
                                           ? "—"
                                           : formatDistance(meters)}
+                                        {distanceRatio !== null && (
+                                          <span className="block text-xs text-muted-foreground">
+                                            附近的{" "}
+                                            {formatGapRatio.format(
+                                              distanceRatio,
+                                            )}{" "}
+                                            倍
+                                          </span>
+                                        )}
                                       </td>
                                       <td className="p-2">
                                         {seconds === undefined
                                           ? "—"
                                           : formatInterval(seconds)}
+                                        {timeRatio !== null && (
+                                          <span className="block text-xs text-muted-foreground">
+                                            附近的{" "}
+                                            {formatGapRatio.format(timeRatio)}{" "}
+                                            倍
+                                          </span>
+                                        )}
                                       </td>
                                       <td className="p-2 text-xs text-muted-foreground">
-                                        {automaticBreaks.includes(point)
-                                          ? "自动"
-                                          : "手选"}
+                                        {automatic ? "自动" : "手选"}
                                       </td>
                                       <td className="p-2">
                                         <Button
@@ -1256,9 +1396,7 @@ function TrackEditor({
                                                 .filter((p) => p !== point)
                                                 .join(","),
                                             );
-                                            setAutomaticBreaks((points) =>
-                                              points.filter((p) => p !== point),
-                                            );
+                                            forgetAutomaticBreak(point);
                                           }}
                                         >
                                           <X className="size-4" />
@@ -1686,12 +1824,20 @@ function TrackEditor({
                         撤回
                       </Button>
                     )}
-                    {(mode === "prune" || mode === "split_segment") && (
+                    {mode === "split_segment" && (
+                      <BreakpointSearch
+                        sensitive={sensitiveGaps}
+                        onSensitivityChange={setSensitiveGaps}
+                        disabled={busy || !!active || !!preview}
+                        onSearch={() => void run(detect)}
+                      />
+                    )}
+                    {mode === "prune" && (
                       <Button
                         disabled={busy || !!active || !!preview}
                         onClick={() => void run(detect)}
                       >
-                        {mode === "split_segment" ? "查找断点" : "查找漂移点"}
+                        查找漂移点
                       </Button>
                     )}
                     {mode !== "fill_altitude" && (

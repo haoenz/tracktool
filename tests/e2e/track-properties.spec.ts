@@ -65,6 +65,14 @@ test("single-track panel previews and saves tag, split and cleanup with history"
     .getByRole("button", { name: "查看 Train/same.kml", exact: true })
     .click();
   const dialog = page.getByRole("region", { name: "轨迹详情", exact: true });
+  const saved = page
+    .locator('[data-sonner-toast][data-type="success"]')
+    .getByText("编辑已保存，旧版本保留在历史中。", { exact: true });
+  const apply = async (name: string) => {
+    await expect(saved).toHaveCount(0, { timeout: 10000 });
+    await dialog.getByRole("button", { name, exact: true }).click();
+    await expect(saved).toBeVisible({ timeout: 20000 });
+  };
   await expect(
     dialog.getByRole("button", { name: "编辑轨迹", exact: true }),
   ).toBeEnabled();
@@ -91,10 +99,7 @@ test("single-track panel previews and saves tag, split and cleanup with history"
   await choose("修改标签");
   await dialog.getByRole("tab", { name: "普通", exact: true }).click();
   await dialog.getByRole("button", { name: "徒步", exact: true }).click();
-  await dialog.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(dialog).toContainText("编辑已保存，旧版本保留在历史中。", {
-    timeout: 20000,
-  });
+  await apply("保存");
   await page.getByRole("button", { name: "返回编辑操作", exact: true }).click();
   await page.getByRole("button", { name: "返回详情", exact: true }).click();
   await page.getByRole("button", { name: "返回列表", exact: true }).click();
@@ -108,17 +113,22 @@ test("single-track panel previews and saves tag, split and cleanup with history"
   await dialog.getByRole("button", { name: "编辑轨迹", exact: true }).click();
   await choose("断开轨迹");
   await pickEditorPoint(page, 1);
-  await dialog.getByRole("button", { name: "保存", exact: true }).click();
-  await expect(dialog).toContainText("编辑已保存，旧版本保留在历史中。", {
-    timeout: 20000,
-  });
+  await apply("保存");
   await choose("删除轨迹点");
+  await page.route(
+    "**/api/tracks/detect",
+    (route) => route.fulfill({ json: { ranges: [] } }),
+    { times: 1 },
+  );
+  await dialog.getByRole("button", { name: "查找漂移点", exact: true }).click();
+  await expect(
+    page
+      .locator('[data-sonner-toast][data-type="info"]')
+      .getByText("未检测到候选漂移点。", { exact: true }),
+  ).toBeVisible();
   await pickEditorPoint(page, 0);
   await pickEditorPoint(page, 0, false);
-  await dialog.getByRole("button", { name: "删除", exact: true }).click();
-  await expect(dialog).toContainText("编辑已保存，旧版本保留在历史中。", {
-    timeout: 20000,
-  });
+  await apply("删除");
   await page.getByRole("button", { name: "返回编辑操作", exact: true }).click();
   await page.getByRole("button", { name: "返回详情", exact: true }).click();
   await page.getByRole("button", { name: "返回列表", exact: true }).click();

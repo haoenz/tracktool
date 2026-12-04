@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import {
   TileCacheCapacitySchema,
   TileCacheSettingsSchema,
@@ -45,7 +46,7 @@ export function TileCacheControl() {
       );
       setSettings(value);
       setDraft(String(value.capacityMiB));
-      setMessage("缓存容量已保存并生效");
+      toast.success("缓存容量已保存并生效", { id: "tile-cache-saved" });
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "保存缓存设置失败");
     } finally {

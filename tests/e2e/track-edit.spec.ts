@@ -22,10 +22,12 @@ async function call<T>(page: Page, url: string, body?: unknown): Promise<T> {
   ) as Promise<T>;
 }
 async function save(page: Page, label = "保存") {
+  const saved = page
+    .locator('[data-sonner-toast][data-type="success"]')
+    .getByText("编辑已保存，旧版本保留在历史中。", { exact: true });
+  await expect(saved).toHaveCount(0, { timeout: 10000 });
   await page.getByRole("button", { name: label, exact: true }).click();
-  await expect(
-    page.getByText("编辑已保存，旧版本保留在历史中。", { exact: true }),
-  ).toBeVisible({ timeout: 20000 });
+  await expect(saved).toBeVisible({ timeout: 20000 });
 }
 for (const width of [1280, 390])
   test(`version editing, drawing, visibility and history preview at ${width}px`, async ({
@@ -254,6 +256,7 @@ for (const width of [1280, 390])
       "/api/test/edit-fixture",
       { segmentCount: 3 },
     );
+    const splitEntries = new Set<string>();
     try {
       await tool(page, "轨迹库");
       await filterTracks(page, fixture.path.split("/").at(-1)!);
@@ -375,6 +378,7 @@ for (const width of [1280, 390])
       );
       expect(list.entries).toHaveLength(2);
       for (const entry of list.entries) {
+        splitEntries.add(entry.id);
         const d = await call<{
           entry: { version_id: string };
           segments: { point_count: number }[];
@@ -388,6 +392,22 @@ for (const width of [1280, 390])
           t.tag === "徒步" ? [4, 2] : [2],
         );
       }
+      if (width === 1280) {
+        await page
+          .getByRole("button", { name: "历史记录", exact: true })
+          .click();
+        await page
+          .getByRole("button", { name: "撤销拆分", exact: true })
+          .click();
+        await page
+          .getByRole("button", { name: "确认撤销拆分", exact: true })
+          .click();
+        await expect(
+          page
+            .locator('[data-sonner-toast][data-type="success"]')
+            .getByText("已恢复，恢复前的状态仍保留在历史中。", { exact: true }),
+        ).toBeVisible({ timeout: 20000 });
+      }
     } finally {
       const remaining = await call<{ entries: { id: string }[] }>(
         page,
@@ -398,9 +418,10 @@ for (const width of [1280, 390])
             .replace(/\.kml$/, ""),
         )}`,
       );
-      for (const entry of remaining.entries)
-        if (entry.id !== fixture.id)
-          await call(page, "/api/test/edit-cleanup", { id: entry.id });
+      for (const entry of remaining.entries) splitEntries.add(entry.id);
+      splitEntries.delete(fixture.id);
+      for (const id of splitEntries)
+        await call(page, "/api/test/edit-cleanup", { id });
       await call(page, "/api/test/edit-cleanup", { id: fixture.id });
     }
   });
@@ -654,23 +675,27 @@ test("breakpoint detection preserves manual selections and tracks only newly add
     await page.getByRole("button", { name: "编辑轨迹", exact: true }).click();
     await page.getByRole("button", { name: "断开轨迹", exact: true }).click();
     await pickEditorPoint(page, 2);
-    const sources = page
-      .getByRole("table", { name: "已选断点" })
-      .locator("tbody tr td:nth-child(4)");
+    const table = page.getByRole("table", { name: "已选断点" });
+    const sources = table.locator("tbody tr td:nth-child(4)");
     const detect = page.getByRole("button", { name: "查找断点", exact: true });
+    const noNewBreakpoints = page.locator("[data-sonner-toast]").filter({
+      hasText: "未发现新的断点，已保留原有选择。",
+    });
     await expect(sources).toHaveText(["手选"]);
+    await expect(
+      table.getByRole("columnheader", { name: "断开距离", exact: true }),
+    ).toBeVisible();
+    await expect(
+      table.getByRole("columnheader", { name: "断开时间", exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText(/已选 \d+ 处断点/)).toHaveCount(0);
     await detect.click();
     await expect(sources).toHaveText(["自动", "手选"]);
-    await expect(
-      page.getByText("新增 1 处自动断点，已保留原有选择，请检查后保存修改。", {
-        exact: true,
-      }),
-    ).toBeVisible();
+    await expect(page.getByText(/新增 \d+ 处自动断点/)).toHaveCount(0);
 
     await detect.click();
-    await expect(
-      page.getByText("未发现新的断点，已保留原有选择。", { exact: true }),
-    ).toBeVisible();
+    await expect(noNewBreakpoints).toBeVisible();
+    await expect(noNewBreakpoints).toHaveAttribute("data-type", "info");
     await expect(sources).toHaveText(["自动", "手选"]);
     detected = [];
     await detect.click();
@@ -698,17 +723,128 @@ test("breakpoint detection preserves manual selections and tracks only newly add
     });
     await pickEditorPoint(page, 1, false);
     await expect(sources).toHaveText(["手选", "手选"]);
+    await expect(noNewBreakpoints).toHaveCount(0, { timeout: 10000 });
     detected = [1, 2];
     await detect.click();
-    await expect(
-      page.getByText("未发现新的断点，已保留原有选择。", { exact: true }),
-    ).toBeVisible();
+    await expect(noNewBreakpoints).toBeVisible();
     await expect(sources).toHaveText(["手选", "手选"]);
 
     await page.getByRole("button", { name: "取消", exact: true }).click();
     await expect(sources).toHaveCount(0);
     await detect.click();
     await expect(sources).toHaveText(["自动", "自动"]);
+  } finally {
+    await call(page, "/api/test/edit-cleanup", { id: fixture.id });
+  }
+});
+
+test("breakpoint search prioritizes unusual gaps and offers more sensitive thresholds", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto("/map?panel=library");
+  const fixture = await call<{ id: string; path: string }>(
+    page,
+    "/api/test/breakpoint-fixture",
+    {},
+  );
+  try {
+    await tool(page, "轨迹库");
+    await filterTracks(page, fixture.path.split("/").at(-1)!);
+    await page
+      .getByRole("button", { name: `查看 ${fixture.path}`, exact: true })
+      .click();
+    await page.getByRole("button", { name: "编辑轨迹", exact: true }).click();
+    await page.getByRole("button", { name: "断开轨迹", exact: true }).click();
+
+    const sensitivity = page.getByRole("combobox", { name: "查找灵敏度" });
+    const standard = page.getByRole("option", { name: /^标准/ });
+    const sensitive = page.getByRole("option", { name: /^灵敏/ });
+    const detect = page.getByRole("button", { name: "查找断点", exact: true });
+    const rows = page
+      .getByRole("table", { name: "已选断点" })
+      .locator("tbody tr");
+    await expect(sensitivity).toHaveText("标准");
+    await sensitivity.press("Space");
+    await expect(standard).toContainText("时间 ≥ 2 分钟 · 直线距离 ≥ 500 m");
+    await expect(sensitive).toContainText("时间 ≥ 30 秒 · 直线距离 ≥ 250 m");
+    await standard.press("Escape");
+    await expect(sensitivity).toBeFocused();
+    await detect.click();
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0)).toContainText("2 分 54 秒");
+    await expect(rows.nth(0)).toContainText("附近的 87 倍");
+    await expect(rows.nth(0)).toContainText("附近的 84 倍");
+    await expect(rows.nth(1)).toContainText("2 分 4 秒");
+
+    await sensitivity.press("Space");
+    await expect(standard).toBeFocused();
+    await standard.press("ArrowDown");
+    await expect(sensitive).toBeFocused();
+    await sensitive.press("Enter");
+    await expect(sensitivity).toHaveText("灵敏");
+    await detect.click();
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(2)).toContainText("40 秒");
+    await expect(rows.nth(2)).toContainText("附近的 20 倍");
+
+    const highlighted = () =>
+      page.evaluate(() =>
+        window.renderer?.displayData.features
+          .filter((feature) => feature.properties?.segment_id === "ux-located")
+          .map((feature) => feature.geometry),
+      );
+    const line = await page.evaluate(() => {
+      const geometry = window.renderer?.displayData.features.find(
+        (feature) =>
+          feature.properties?.segment_id &&
+          !String(feature.properties.segment_id).startsWith("ux-"),
+      )?.geometry;
+      if (geometry?.type !== "MultiLineString")
+        throw new Error("Expected line");
+      return geometry.coordinates[0]!;
+    });
+    for (const [row, point] of [14, 5].entries()) {
+      const coordinates = line.slice(point, point + 2);
+      await rows
+        .nth(row)
+        .getByRole("button", { name: `定位断点 ${row + 1}` })
+        .click();
+      await expect
+        .poll(highlighted)
+        .toEqual([{ type: "MultiLineString", coordinates: [coordinates] }]);
+      await expect
+        .poll(() =>
+          page.evaluate((coordinates) => {
+            const { map } = window.renderer!;
+            const canvas = map.getCanvas();
+            const rect = canvas.getBoundingClientRect();
+            const scale = rect.width / canvas.clientWidth;
+            const panelTop = document
+              .getElementById("map-panel")!
+              .getBoundingClientRect().top;
+            const points = coordinates.map((coordinate) =>
+              map.project(coordinate),
+            );
+            const visible = points.every(({ x, y }) => {
+              const left = rect.left + x * scale;
+              const top = rect.top + y * scale;
+              return left > 0 && left < innerWidth && top > 0 && top < panelTop;
+            });
+            if (!visible) return false;
+            const [a, b] = points;
+            const [line] = map.queryRenderedFeatures(
+              [(a!.x + b!.x) / 2, (a!.y + b!.y) / 2],
+              { layers: ["track-lines"] },
+            );
+            return line?.properties.segment_id === "ux-located";
+          }, coordinates),
+        )
+        .toBe(true);
+    }
+    await rows.nth(1).getByRole("button", { name: "取消断点 2" }).click();
+    await expect.poll(highlighted).toEqual([]);
   } finally {
     await call(page, "/api/test/edit-cleanup", { id: fixture.id });
   }
