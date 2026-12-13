@@ -659,6 +659,49 @@ it("detects gaps and returning drift only within a fully timed segment and retur
   ).toEqual([]);
 });
 
+it("counts repeated fixes toward a gap but splits only at the jump", () => {
+  const segment = {
+    kind: "gx:Track" as const,
+    geometry_id: "frozen-fix",
+    longitude: Float64Array.of(0, 0, 0, 0.018, 0.036),
+    latitude: new Float64Array(5),
+    time_us: BigInt64Array.of(
+      0n,
+      60_000_000n,
+      150_000_000n,
+      164_000_000n,
+      166_000_000n,
+    ),
+    altitude: null,
+  };
+  for (const options of Object.values(GAP_DETECTION_THRESHOLDS)) {
+    expect(detectSegmentGaps(segment, options)).toMatchObject([
+      { after_point_index: 2, seconds: 164 },
+    ]);
+    const stop = {
+      ...segment,
+      longitude: Float64Array.of(0, 0, 0, 0.0001, 0.0002),
+    };
+    expect(detectSegmentGaps(stop, options)).toEqual([]);
+    const moving = {
+      ...segment,
+      latitude: Float64Array.of(0, 0, 0.0001, 0.0001, 0.0001),
+    };
+    expect(detectSegmentGaps(moving, options)).toEqual([]);
+    const reversed = {
+      ...segment,
+      time_us: BigInt64Array.of(
+        0n,
+        160_000_000n,
+        150_000_000n,
+        164_000_000n,
+        166_000_000n,
+      ),
+    };
+    expect(detectSegmentGaps(reversed, options)).toEqual([]);
+  }
+});
+
 it("finds short recording gaps using both thresholds and compares them with nearby sampling", () => {
   const longitude = [179.995];
   const time = [0n];

@@ -155,14 +155,21 @@ export function detectSegmentGaps(
   }
 
   const candidates: GapCandidate[] = [];
+  // A recorder may repeat its last fix until just before reception resumes.
+  let fixStart = 0;
   for (let i = 0; i + 1 < times.length; i++) {
-    const seconds = secondsAt(i);
+    const repeated =
+      segment.longitude[i] === segment.longitude[i + 1] &&
+      segment.latitude[i] === segment.latitude[i + 1];
+    const start = repeated || times[i + 1]! <= times[i]! ? i : fixStart;
+    if (!repeated || times[i + 1]! < times[i]!) fixStart = i + 1;
+    const seconds = Number(times[i + 1]! - times[start]!) / 1e6;
     if (seconds < options.gapSeconds) continue;
     const meters = metersAt(i);
     if (meters < options.gapMeters) continue;
 
     // Use the sparser side as the reference when the sampling cadence changes.
-    const before = nearby(i - 8, i);
+    const before = nearby(start - 8, start);
     const after = nearby(i + 1, i + 9);
     const typicalSeconds = Math.max(before?.seconds ?? 0, after?.seconds ?? 0);
     const typicalMeters = Math.max(before?.meters ?? 0, after?.meters ?? 0);
