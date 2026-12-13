@@ -75,7 +75,7 @@ export function TrackDetailToolbar({
         disabled={downloadDisabled}
         onClick={onDownload}
       >
-        {!downloading && <Download aria-hidden="true" />}
+        <Download aria-hidden="true" />
       </Button>
       <Popover>
         <PopoverTrigger asChild>

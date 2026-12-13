@@ -184,7 +184,7 @@ export function DeleteTrackDialog({
             }
             onClick={() => void remove()}
           >
-            {busy ? "正在删除…" : "删除"}
+            删除
           </Button>
         </DialogFooter>
       </DialogContent>

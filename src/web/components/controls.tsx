@@ -92,8 +92,19 @@ export function Button({
       aria-busy={loading || undefined}
       {...props}
     >
-      {loading && <LoaderCircleIcon className="size-4 animate-spin" />}
-      {children}
+      {loading ? (
+        <span className="relative inline-flex items-center justify-center">
+          <span className="inline-flex items-center gap-2 opacity-0">
+            {children}
+          </span>
+          <LoaderCircleIcon
+            aria-hidden="true"
+            className="absolute size-4 animate-spin"
+          />
+        </span>
+      ) : (
+        children
+      )}
     </BaseButton>
   );
 }

@@ -62,7 +62,7 @@ export function MapLocationButton({
       loading={locating}
       onClick={locate}
     >
-      {!locating && <LocateFixed aria-hidden="true" />}
+      <LocateFixed aria-hidden="true" />
     </Button>
   );
 }

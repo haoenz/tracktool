@@ -732,9 +732,11 @@ test("breakpoint detection preserves manual selections and tracks only newly add
     "/api/test/edit-fixture",
     {},
   );
+  const search = Promise.withResolvers<void>();
   let detected: number[] | null = [1, 2, 2];
-  await page.route("**/api/tracks/detect", (route) =>
-    route.fulfill({
+  await page.route("**/api/tracks/detect", async (route) => {
+    await search.promise;
+    return route.fulfill({
       status: detected === null ? 503 : 200,
       contentType: "application/json",
       body: JSON.stringify(
@@ -742,8 +744,8 @@ test("breakpoint detection preserves manual selections and tracks only newly add
           ? { error: { code: "TOOL", message: "查找失败测试", exitCode: 2 } }
           : { after_point_indices: detected },
       ),
-    }),
-  );
+    });
+  });
   try {
     await tool(page, "轨迹库");
     await filterTracks(page, fixture.path.split("/").at(-1)!);
@@ -767,7 +769,15 @@ test("breakpoint detection preserves manual selections and tracks only newly add
       table.getByRole("columnheader", { name: "断开时间", exact: true }),
     ).toBeVisible();
     await expect(page.getByText(/已选 \d+ 处断点/)).toHaveCount(0);
+    const saveButton = page.getByRole("button", { name: "保存", exact: true });
+    const initialBox = await saveButton.boundingBox();
     await detect.click();
+    try {
+      await expect(saveButton.locator(".animate-spin")).toBeVisible();
+      expect(await saveButton.boundingBox()).toEqual(initialBox);
+    } finally {
+      search.resolve();
+    }
     await expect(sources).toHaveText(["自动", "手选"]);
     await expect(page.getByText(/新增 \d+ 处自动断点/)).toHaveCount(0);
 
