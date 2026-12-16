@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { speedChartMaximum } from "../../src/shared/speed-chart.js";
+import { m4Indices, speedChartMaximum } from "../../src/shared/speed-chart.js";
 import { speedSpikes } from "../../src/domain/speed-spikes.js";
 
 const constant = (value: number, count = 20) =>
@@ -136,4 +136,40 @@ it("does not borrow across long gaps even when a short run contains a large valu
   for (let i = 20; i < t.length; i++) t[i]! += 120000;
   for (let i = 22; i < t.length; i++) t[i]! += 120000;
   expect(speedSpikes(values, t).has(20)).toBe(false);
+});
+
+it("keeps first, low, high and last in source order within each pixel and each continuous run", () => {
+  const values = [5, 9, 6, 1, 7, null, 0, 2, 1, 3, 10, 12, 11, 8, 9];
+  const render = (pixels: number) => {
+    const indices: number[] = [];
+    m4Indices(
+      values.length,
+      pixels,
+      values.length,
+      (i) => i,
+      (i) => values[i]!,
+      (i) => (i < 10 ? 0 : 1),
+      (i) => indices.push(i),
+    );
+    return indices;
+  };
+  expect(render(1)).toEqual([0, 1, 3, 4, 5, 6, 9, 10, 11, 13, 14]);
+  expect(render(values.length)).toEqual(values.map((_, i) => i));
+});
+it("buckets by the selected horizontal coordinate and clamps the final endpoint", () => {
+  const pick = (x: number[]) => {
+    const result: number[] = [];
+    m4Indices(
+      x.length,
+      2,
+      10,
+      (i) => x[i]!,
+      (i) => i,
+      () => 0,
+      (i) => result.push(i),
+    );
+    return result;
+  };
+  expect(pick([0, 0, 0, 0, 0, 10])).toEqual([0, 4, 5]);
+  expect(pick([0, 2, 4, 5, 7, 10])).toEqual([0, 2, 3, 5]);
 });

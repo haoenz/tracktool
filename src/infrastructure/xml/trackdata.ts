@@ -9,6 +9,7 @@ import type { TrackData, TrackSegment } from "../../domain/trackdata.js";
 import { namespaces, xpathLiteral } from "./document.js";
 import {
   markArrays,
+  recordedSpeeds,
   segmentSamples,
   type PointSamples,
 } from "./point-samples.js";
@@ -18,13 +19,16 @@ const text = (node: { content: string } | null) => node?.content.trim() ?? "";
 /** Keep historical reads tolerant. Imports and version publication require aligned samples. */
 export function readCheckedTrack(doc: XmlDocument, source = "") {
   const samples: PointSamples[] = [];
-  const data = readTrackData(doc, source, samples);
+  const data = readTrackData(doc, source, { samples, includeSpeeds: true });
   return { data, samples };
 }
 export function readTrackData(
   doc: XmlDocument,
   source = "",
-  samples?: PointSamples[],
+  {
+    samples,
+    includeSpeeds,
+  }: { samples?: PointSamples[]; includeSpeeds?: boolean } = {},
 ): TrackData {
   const uri = doc.root.namespaceUri;
   if (!uri)
@@ -159,7 +163,12 @@ export function readTrackData(
           if (missing) time = null;
         }
       }
+      const recorded =
+        gx && includeSpeeds
+          ? recordedSpeeds(element, count, uri, samples?.at(-1))
+          : undefined;
       segments.push({
+        ...(recorded ? { recorded_kmh: recorded } : {}),
         kind: gx ? "gx:Track" : "LineString",
         geometry_id: element.attr("id")?.content ?? "",
         longitude: count === capacity ? lon : lon.slice(0, count),

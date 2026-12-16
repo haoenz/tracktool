@@ -36,7 +36,10 @@ export function analyzeDocument(
   data?: TrackData,
   key: AnalysisCacheKey = CURRENT_ANALYSIS_KEY,
 ): TrackAnalysis {
-  return analyzeTrack(data ?? readTrackData(doc), key.params);
+  return analyzeTrack(
+    data ?? readTrackData(doc, "", { includeSpeeds: true }),
+    key.params,
+  );
 }
 
 /** Called by the common version publisher, within the same atomic write transaction. */

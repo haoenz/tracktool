@@ -7,7 +7,7 @@ export type AnalysisSample = {
   time_ms: number | null;
   altitude: number | null;
   speed_spike?: boolean; // Local statistical speed outlier; display only.
-  speed: number | null; // km/h, preceding interval within this segment
+  speed: number | null; // km/h, recorded point speed or preceding interval
 };
 export type TrackAnalysis = {
   distance_m: number;
@@ -29,6 +29,8 @@ export type TrackAnalysis = {
   time_complete: boolean;
   time_issues: { missing: boolean; duplicate: boolean; reversed: boolean };
   excluded_speed_intervals: number;
+  speed_range: { min: number; max: number; full_max: number } | null;
+  speed_source: "recorded" | "derived" | "mixed" | null;
   sampled: boolean;
   samples: AnalysisSample[];
 };

@@ -380,3 +380,74 @@ it("persists local speed outlier flags across ingestion and cache reads", async 
   expect(run).not.toHaveBeenCalled();
   expect(downloadBytes(file, { entry_id: entry.id }).bytes).toEqual(bytes);
 });
+
+it("reads native speeds consistently on ingest, on a cache miss and on uncached viewport requests", async () => {
+  const { file, cache, run } = await fixture();
+  const bytes = Buffer.from(
+    raw
+      .toString()
+      .replace(
+        "</gx:Track>",
+        '<ExtendedData><Data name="GxTrackExtendedData"><value>2,34;0,22;10,10;</value></Data></ExtendedData></gx:Track>',
+      ),
+  );
+  const e = transaction(file, true, (db) =>
+    addEntry(db, "native.kml", bytes, "Default"),
+  );
+  const initial = await cache.get(file, e.id, e.sha256);
+  expect(initial.speed_source).toBe("recorded");
+  expect(initial.samples.map((p) => p.speed)).toEqual([7.2, 0, 36]);
+  expect(initial.max_kmh).toBeLessThan(10);
+  expect(run).not.toHaveBeenCalled();
+  transaction(file, true, (db) => db.exec("DELETE FROM track_analysis_cache"));
+  expect(await cache.get(file, e.id, e.sha256)).toEqual(initial);
+  const before = rows(file);
+  const chart = await cache.get(file, e.id, e.sha256, undefined, {
+    axis: "time",
+    pixels: 1,
+  });
+  expect(chart.samples).toEqual(initial.samples);
+  const viewport = { axis: "time" as const, pixels: 1 };
+  const [map, profile, automatic] = await Promise.all([
+    cache.get(file, e.id, e.sha256, undefined, undefined, "derived"),
+    cache.get(file, e.id, e.sha256, undefined, viewport, "derived"),
+    cache.get(file, e.id, e.sha256, undefined, viewport),
+  ]);
+  expect(map.speed_source).toBe("derived");
+  expect(map.speed_range?.full_max).toBe(initial.max_kmh);
+  expect(map.samples[0]?.speed).toBeNull();
+  expect(profile.samples).toEqual(map.samples);
+  expect(automatic.samples).toEqual(initial.samples);
+  expect(await cache.get(file, e.id, e.sha256)).toEqual(initial);
+  expect(rows(file)).toEqual(before);
+  expect(run).toHaveBeenCalledTimes(5);
+  await expect(
+    cache.get(file, e.id, "a".repeat(64), undefined, {
+      axis: "time",
+      pixels: 2,
+    }),
+  ).rejects.toThrow("版本已不可用");
+});
+it("falls back by whole segment for unaligned or invalid historical extensions", async () => {
+  const workers = new XmlWorkers();
+  clean.push(() => workers.close());
+  const baseline = (await workers.run(raw, { kind: "analysis" })).analysis!;
+  for (const text of [
+    "0,1;1,2;",
+    "1,2;2,3;NaN,4;",
+    "1,2;2,3;-1,4;",
+    "1,2;1e308,3;4,5;",
+  ]) {
+    const input = Buffer.from(
+      raw
+        .toString()
+        .replace(
+          "</gx:Track>",
+          `<ExtendedData><Data name="GxTrackExtendedData"><value>${text}</value></Data></ExtendedData></gx:Track>`,
+        ),
+    );
+    expect((await workers.run(input, { kind: "analysis" })).analysis).toEqual(
+      baseline,
+    );
+  }
+});

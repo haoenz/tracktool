@@ -1,3 +1,4 @@
+import { metricRange } from "../shared/speed-chart.js";
 import type { Map as LibreMap, GeoJSONSource } from "maplibre-gl";
 import type { FeatureCollection, Feature, LineString, Point } from "geojson";
 import { displayCoordinate } from "../shared/coordinates.js";
@@ -31,7 +32,9 @@ export class AnalysisLayer {
     }
   }
   update(value?: AnalysisOverlay) {
-    const signature = value ? `${value.key}:${value.metric}` : "";
+    const signature = value
+      ? `${value.key}:${value.metric}:${value.fullSpeedRange}`
+      : "";
     if (
       signature !== this.signature ||
       value?.analysis !== this.value?.analysis
@@ -40,11 +43,11 @@ export class AnalysisLayer {
       this.geometry = { type: "FeatureCollection", features: [] };
       if (value && value.metric !== "original") {
         const metric = value.metric;
-        const values = value.analysis.samples.flatMap((p) =>
-          p[metric] === null ? [] : [p[metric]!],
-        );
-        const min = Math.min(...values),
-          max = Math.max(...values);
+        const [min, max] = metricRange(
+          value.analysis,
+          metric,
+          value.fullSpeedRange,
+        ) ?? [0, 0];
         const features: Feature<LineString>[] = [];
         for (let i = 1; i < value.analysis.samples.length; i++) {
           const a = value.analysis.samples[i - 1]!,
@@ -60,7 +63,13 @@ export class AnalysisLayer {
               ? null
               : b[metric];
           const ratio =
-            v === null ? null : max === min ? 0.5 : (v - min) / (max - min);
+            v === null
+              ? null
+              : v > max
+                ? 1
+                : max === min
+                  ? 0.5
+                  : Math.max(0, (v - min) / (max - min));
           features.push({
             type: "Feature",
             geometry: { type: "LineString", coordinates: [start, end] },

@@ -25,13 +25,17 @@ function run(
   transfer?: ArrayBuffer[];
 } {
   if (operation.kind === "analysis") {
-    const data = withDocument(bytes, (doc) => readTrackData(doc));
+    const data = withDocument(bytes, (doc) =>
+      readTrackData(doc, "", {
+        includeSpeeds: operation.speedMode !== "derived",
+      }),
+    );
     return {
       result: {
         name: data.name,
         placemarks: data.tracks.length,
         coordinateNodes: pointCount(data),
-        analysis: analyzeTrack(data, operation.params),
+        analysis: analyzeTrack(data, operation.params, operation.viewport),
       },
     };
   }

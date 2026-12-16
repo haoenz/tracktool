@@ -314,3 +314,76 @@ test("detects a high observation before a recording gap using preceding context"
   expect(result.samples[30]?.speed_spike).toBe(true);
   expect(result.samples[31]?.speed_spike).not.toBe(true);
 });
+
+test("uses aligned point speeds per segment, preserves gaps and never changes movement statistics", () => {
+  const measured = segment(
+    [0, 0.001, 0.002, 0.003, 0.004, 0.005, 0.006],
+    undefined,
+    [0, 1, 1, 2, 400, 401, 402],
+  );
+  const fallback = segment([0.007, 0.008], undefined, [403, 404]);
+  const baseline = analyzeTrack(data(measured, fallback));
+  measured.recorded_kmh = Float64Array.from([12, 0, 52, 13, 999, 15, 16]);
+  fallback.recorded_kmh = Float64Array.from([20]);
+  const analysis = analyzeTrack(data(measured, fallback));
+  expect(analysis.speed_source).toBe("mixed");
+  expect(analysis.samples.map((s) => s.speed)).toEqual([
+    12,
+    0,
+    null,
+    13,
+    null,
+    15,
+    16,
+    null,
+    baseline.samples.at(-1)!.speed,
+  ]);
+  for (const key of [
+    "max_kmh",
+    "distance_m",
+    "moving_s",
+    "average_kmh",
+    "moving_average_kmh",
+    "excluded_speed_intervals",
+  ] as const)
+    expect(analysis[key]).toEqual(baseline[key]);
+  const reduced = analyzeTrack(data(measured, fallback), ANALYSIS_PARAMS, {
+    axis: "distance",
+    pixels: 1,
+  });
+  expect(reduced.samples.map((p) => p.speed)).toEqual(
+    analysis.samples.map((p) => p.speed),
+  );
+  expect(() =>
+    analyzeTrack(data(measured), ANALYSIS_PARAMS, { axis: "time", pixels: 10 }),
+  ).toThrow("时间记录不完整");
+});
+test("computes speed ranges from all observations and keeps off-stride extrema and their coordinates on both axes", () => {
+  const n = 6010;
+  const source = segment(
+    Array.from({ length: n }, (_, i) => i * 0.00001),
+    undefined,
+    Array.from({ length: n }, (_, i) => i),
+  );
+  source.recorded_kmh = new Float64Array(n).fill(40);
+  source.recorded_kmh[301] = 400;
+  source.recorded_kmh[305] = 0;
+  const base = analyzeTrack(data(source));
+  expect(base.speed_range).toEqual({ min: 0, max: 40, full_max: 400 });
+  expect(base.samples.some((p) => p.speed === 400)).toBe(false);
+  for (const axis of ["time", "distance"] as const) {
+    const chart = analyzeTrack(data(source), ANALYSIS_PARAMS, {
+      axis,
+      pixels: 35,
+    });
+    expect(chart.speed_range).toEqual(base.speed_range);
+    expect(chart.samples.length).toBeLessThanOrEqual(140);
+    expect(chart.samples.find((p) => p.speed === 400)).toMatchObject({
+      longitude: source.longitude[301],
+      speed_spike: true,
+      time_ms: 301000,
+    });
+    expect(chart.samples.find((p) => p.speed === 0)?.time_ms).toBe(305000);
+    expect(chart.samples.at(-1)?.distance_m).toBe(base.distance_m);
+  }
+});

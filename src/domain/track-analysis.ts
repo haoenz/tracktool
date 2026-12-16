@@ -1,3 +1,5 @@
+import { SpeedProfile } from "./speed-profile.js";
+import { SpeedRange, type SpeedViewport } from "../shared/speed-chart.js";
 import { speedSpikes, SPEED_OUTLIER_DEFAULTS } from "./speed-spikes.js";
 import type { TrackData } from "./trackdata.js";
 import { distance } from "./kml-edit.js";
@@ -7,7 +9,7 @@ import type {
 } from "../shared/track-analysis.js";
 
 // Bump for changes to algorithm semantics or persisted result format.
-export const ANALYSIS_VERSION = 10;
+export const ANALYSIS_VERSION = 11;
 export const ANALYSIS_PARAMS = Object.freeze({
   moving_kmh: 1,
   maximum_interval_s: 300,
@@ -35,6 +37,7 @@ const finite = (n: number | undefined): number | null =>
 export function analyzeTrack(
   data: TrackData,
   params: AnalysisParams = ANALYSIS_PARAMS,
+  viewport?: SpeedViewport,
 ): TrackAnalysis {
   const segments = data.tracks.flatMap((t) => t.segments);
   const count = segments.reduce((n, s) => n + s.longitude.length, 0);
@@ -59,9 +62,15 @@ export function analyzeTrack(
     time_complete: count > 1,
     time_issues: { missing: false, duplicate: false, reversed: false },
     excluded_speed_intervals: 0,
+    speed_range: null,
+    speed_source: null,
     sampled: stride > 1,
     samples: [],
   };
+  const range = new SpeedRange(),
+    profile = viewport ? new SpeedProfile(count) : undefined;
+  let hasRecorded = false,
+    hasDerived = false;
   let global = 0,
     previousTime: number | null = null;
   let lastAcceptedEnd: bigint | undefined;
@@ -125,7 +134,12 @@ export function analyzeTrack(
     const speeds = new Float64Array(n).fill(NaN);
     const times = new Float64Array(n).fill(NaN);
     const sampledPoints = new Map<number, AnalysisSample>();
-    let previousSample: AnalysisSample | undefined;
+    const recorded =
+      segment.kind === "gx:Track" &&
+      segment.recorded_kmh?.length === n &&
+      segment.recorded_kmh.every((v) => Number.isFinite(v) && v >= 0)
+        ? segment.recorded_kmh
+        : undefined;
     let invalidSpeedSinceSample = false,
       invalidAltitudeSinceSample = false;
     for (let i = 0; i < n; i++, global++) {
@@ -178,8 +192,13 @@ export function analyzeTrack(
           if (seconds !== null && seconds <= 0) result.time_complete = false;
         }
       }
+      // Recorded observations have their own first point. Keep invalid intervals as breaks.
+      if (recorded && (speed !== null || (i === 0 && time !== null))) {
+        speed = recorded[i]!;
+        hasRecorded = true;
+      } else if (speed !== null) hasDerived = true;
       speeds[i] = speed ?? NaN;
-      // Associate interval speeds with their observation times for local windows.
+      profile?.add(global, segmentIndex, i, result.distance_m, speeds[i]!);
       times[i] = time ?? NaN;
       const altitude = finite(segment.altitude?.[i]);
       if (altitude !== null) {
@@ -208,6 +227,7 @@ export function analyzeTrack(
         }
       } else heightAnchor = smoothed;
       previousAltitude = smoothed;
+      if (profile) continue;
       if (speed === null && i > 0) invalidSpeedSinceSample = true;
       if (altitude === null) invalidAltitudeSinceSample = true;
       if (
@@ -223,22 +243,24 @@ export function analyzeTrack(
           distance_m: result.distance_m,
           time_ms: time,
           altitude: invalidAltitudeSinceSample ? null : altitude,
-          speed: invalidSpeedSinceSample || !previousSample ? null : speed,
+          speed: invalidSpeedSinceSample ? null : speed,
         };
         result.samples.push(sample);
         sampledPoints.set(i, sample);
-        previousSample = sample;
         invalidSpeedSinceSample = false;
         invalidAltitudeSinceSample = false;
       }
     }
-    for (const index of speedSpikes(speeds, times, {
+    const flags = speedSpikes(speeds, times, {
       radius_s: params.speed_outlier_radius_s,
       sigma: params.speed_outlier_sigma,
       relative_scale: params.speed_outlier_relative_scale,
       minimum_neighbors: params.speed_outlier_minimum_neighbors,
       maximum_neighbors: params.speed_outlier_maximum_neighbors,
-    })) {
+    });
+    for (let i = 0; i < n; i++) range.add(speeds[i]!, flags.has(i));
+    for (const index of flags) {
+      profile?.flag(global - n + index);
       const sample = sampledPoints.get(index);
       if (sample && sample.speed !== null) sample.speed_spike = true;
     }
@@ -272,5 +294,14 @@ export function analyzeTrack(
     };
   result.elevation_coverage =
     result.distance_m > 0 ? elevationDistance / result.distance_m : 0;
+  result.speed_range = range.range;
+  result.speed_source = hasRecorded
+    ? hasDerived
+      ? "mixed"
+      : "recorded"
+    : hasDerived
+      ? "derived"
+      : null;
+  if (viewport) profile!.render(result, segments, viewport);
   return result;
 }

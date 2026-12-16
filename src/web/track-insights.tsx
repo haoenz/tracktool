@@ -1,5 +1,13 @@
-import { speedChartMaximum } from "../shared/speed-chart.js";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  metricRange,
+  MAX_PROFILE_PIXELS,
+  m4Indices,
+  profileExtent,
+  profilePosition,
+  type ProfileAxis,
+  type SpeedMode,
+} from "../shared/speed-chart.js";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "./components/controls.js";
 import {
@@ -20,6 +28,7 @@ export type AnalysisOverlay = {
   key: string;
   metric: AnalysisMetric | "original";
   analysis: TrackAnalysis;
+  fullSpeedRange: boolean;
   sample?: AnalysisSample;
 };
 const number = (n: number | null | undefined, unit = "", digits = 1) =>
@@ -38,19 +47,14 @@ const date = (ms: number | null | undefined) =>
     ? "无数据"
     : new Date(ms).toLocaleString("zh-CN", { hour12: false });
 const unit = (metric: AnalysisMetric) => (metric === "speed" ? "km/h" : "m");
-export function metricRange(
-  data: TrackAnalysis,
-  metric: AnalysisMetric,
-): [number, number] | undefined {
-  const values = data.samples.flatMap((p) =>
-    p[metric] === null ? [] : [p[metric]!],
-  );
-  if (!values.length) return undefined;
-  return [
-    Math.min(...values),
-    metric === "speed" ? speedChartMaximum(data.samples) : Math.max(...values),
-  ];
-}
+const plot = {
+  width: 320,
+  height: 160,
+  left: 36,
+  right: 310,
+  top: 12,
+  bottom: 130,
+};
 function Stats({ rows }: { rows: [string, ReactNode][] }) {
   return (
     <dl className="analysis-stat-list">
@@ -86,24 +90,34 @@ export function TrackInsights({
   children: ReactNode;
 }) {
   const [metric, setMetric] = useState<AnalysisMetric>("altitude");
-  const [axis, setAxis] = useState<"distance" | "time">("distance");
+  const [axis, setAxis] = useState<ProfileAxis>("distance");
+  const [fullSpeedRange, setFullSpeedRange] = useState(false);
   const [overlay, setOverlay] = useState<AnalysisMetric | "original">(
     "original",
   );
   const [hover, setHover] = useState<AnalysisSample>();
+  const [selection, setSelection] = useState<SpeedMode>("auto");
+  const analysisUrl = `/api/tracks/${encodeURIComponent(entry.id)}/analysis?sha256=${entry.sha256}`;
+  const queryOptions = { staleTime: Infinity, gcTime: 60_000, retry: 1 };
   const query = useQuery({
+    ...queryOptions,
     queryKey: ["track-analysis", scope, entry.id, entry.sha256],
-    queryFn: ({ signal }) =>
-      api<TrackAnalysis>(
-        `/api/tracks/${encodeURIComponent(entry.id)}/analysis?sha256=${entry.sha256}`,
-        undefined,
-        signal,
-      ),
+    queryFn: ({ signal }) => api<TrackAnalysis>(analysisUrl, undefined, signal),
     enabled: active,
-    staleTime: Infinity,
-    gcTime: 60_000,
-    retry: 1,
   });
+  // Availability belongs to the original analysis, even while showing calculated speeds.
+  const canSwitch =
+    query.data?.speed_source === "recorded" ||
+    query.data?.speed_source === "mixed";
+  const requested = canSwitch && selection === "derived";
+  const derived = useQuery({
+    ...queryOptions,
+    queryKey: ["track-analysis", scope, entry.id, entry.sha256, "derived"],
+    queryFn: ({ signal }) =>
+      api<TrackAnalysis>(analysisUrl + "&source=derived", undefined, signal),
+    enabled: active && requested,
+  });
+  const speedMode: SpeedMode = requested && derived.data ? "derived" : "auto";
   const locations = useQuery({
     queryKey: [
       "track-detail",
@@ -137,7 +151,7 @@ export function TrackInsights({
   const endLabel = locationLabel(end);
   const sameEndpoint = startLabel === endLabel;
   const tag = <span className="track-tag">{entry.tags || "未设置 tag"}</span>;
-  const data = query.data;
+  const data = speedMode === "derived" ? derived.data : query.data;
   const timeIssues = [
     data?.time_issues.duplicate && "重复",
     data?.time_issues.missing && "缺失",
@@ -158,32 +172,36 @@ export function TrackInsights({
             key: entry.id + entry.sha256,
             metric: overlay,
             analysis: data,
+            fullSpeedRange,
           }
         : undefined,
     );
     return () => onOverlay(undefined);
-  }, [active, data, entry.id, entry.sha256, overlay, onOverlay]);
+  }, [
+    active,
+    data,
+    entry.id,
+    entry.sha256,
+    overlay,
+    fullSpeedRange,
+    onOverlay,
+  ]);
   useEffect(() => {
     onSample?.(hover);
   }, [hover, onSample]);
   const currentAxis = data?.time_complete ? axis : "distance";
-  const range = data && metricRange(data, metric);
+  const range = data && metricRange(data, metric, fullSpeedRange);
   const overlayRange =
     data && overlay !== "original"
-      ? (() => {
-          const values = data.samples.flatMap((p) =>
-            p[overlay] === null ? [] : [p[overlay]!],
-          );
-          return values.length
-            ? [Math.min(...values), Math.max(...values)]
-            : undefined;
-        })()
+      ? metricRange(data, overlay, fullSpeedRange)
       : undefined;
+  const clipped =
+    data?.speed_range && data.speed_range.full_max > data.speed_range.max;
   const timeRows: [string, string][] = [
     ["运动耗时", duration(data?.moving_s)],
     ["平均速度", number(data?.average_kmh, " km/h")],
     ["运动平均速度", number(data?.moving_average_kmh, " km/h")],
-    ["最高速度", number(data?.max_kmh, " km/h")],
+    ["最高速度（区间）", number(data?.max_kmh, " km/h")],
   ];
   const heightRows: [string, string][] = [
     ["最高海拔", number(data?.max_altitude, " m", 0)],
@@ -320,8 +338,64 @@ export function TrackInsights({
               ) : (
                 <p className="analysis-muted">地形占比无数据</p>
               ))}
+            {metric === "speed" && canSwitch && (
+              <>
+                <div className="analysis-chart-controls">
+                  <span>速度来源</span>
+                  <div
+                    className="analysis-switch"
+                    role="group"
+                    aria-label="速度来源"
+                    aria-busy={requested && derived.isFetching}
+                  >
+                    {(["auto", "derived"] as const).map((mode) => (
+                      <Button
+                        key={mode}
+                        size="sm"
+                        variant="ghost"
+                        aria-pressed={speedMode === mode}
+                        disabled={
+                          mode === "derived" &&
+                          (data.max_kmh === null || derived.isFetching)
+                        }
+                        onClick={() => {
+                          setHover(undefined);
+                          setSelection(mode);
+                          if (
+                            mode === "derived" &&
+                            requested &&
+                            derived.isError
+                          )
+                            void derived.refetch();
+                        }}
+                      >
+                        {mode === "auto" ? "轨迹自带" : "坐标计算"}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+                <LoadingFeedback
+                  active={requested && derived.isFetching}
+                  label="正在计算坐标速度…"
+                />
+                {requested && derived.isError && (
+                  <p role="alert">
+                    坐标速度计算失败，仍显示轨迹自带速度。可再次点击“坐标计算”重试。
+                  </p>
+                )}
+              </>
+            )}
             <div className="analysis-chart-controls">
               <span>{unit(metric)}</span>
+              {metric === "speed" && clipped && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setFullSpeedRange(!fullSpeedRange)}
+                >
+                  {fullSpeedRange ? "自动范围" : "完整范围"}
+                </Button>
+              )}
               <div
                 className="analysis-switch"
                 role="group"
@@ -331,7 +405,10 @@ export function TrackInsights({
                   size="sm"
                   variant="ghost"
                   aria-pressed={currentAxis === "distance"}
-                  onClick={() => setAxis("distance")}
+                  onClick={() => {
+                    setHover(undefined);
+                    setAxis("distance");
+                  }}
                 >
                   里程
                 </Button>
@@ -340,20 +417,47 @@ export function TrackInsights({
                   variant="ghost"
                   aria-pressed={currentAxis === "time"}
                   disabled={!data.time_complete || data.elapsed_s === null}
-                  onClick={() => setAxis("time")}
+                  onClick={() => {
+                    setHover(undefined);
+                    setAxis("time");
+                  }}
                 >
                   时间
                 </Button>
               </div>
             </div>
+            {metric === "speed" && data.speed_source && (
+              <div className="analysis-muted">
+                {data.speed_source === "mixed" && (
+                  <span>缺少自带速度的轨迹段按坐标计算。 </span>
+                )}
+                {!canSwitch && <span>按坐标与时间估算 </span>}
+                {clipped && !fullSpeedRange && <span>▲ 超出显示范围</span>}
+              </div>
+            )}
             {range ? (
-              <ProfileChart
-                data={data}
-                metric={metric}
-                axis={currentAxis}
-                hover={hover}
-                onHover={setHover}
-              />
+              metric === "speed" ? (
+                <SpeedChart
+                  speedMode={speedMode}
+                  active={active}
+                  entry={entry}
+                  scope={scope}
+                  data={data}
+                  range={range}
+                  axis={currentAxis}
+                  hover={hover}
+                  onHover={setHover}
+                />
+              ) : (
+                <ProfileChart
+                  range={range}
+                  data={data}
+                  metric={metric}
+                  axis={currentAxis}
+                  hover={hover}
+                  onHover={setHover}
+                />
+              )
             ) : (
               <div className="analysis-empty">
                 没有可用的{metric === "altitude" ? "海拔" : "速度"}数据
@@ -434,41 +538,141 @@ export function TrackInsights({
     </>
   );
 }
+type ChartProps = {
+  data: TrackAnalysis;
+  range: [number, number];
+  axis: ProfileAxis;
+  hover?: AnalysisSample;
+  onHover: (sample?: AnalysisSample) => void;
+};
+function SpeedChart({
+  speedMode,
+  entry,
+  scope,
+  active,
+  ...props
+}: ChartProps & {
+  speedMode: SpeedMode;
+  entry: OverviewEntry;
+  scope: string;
+  active: boolean;
+}) {
+  const { data, axis, onHover } = props;
+  const container = useRef<HTMLDivElement>(null);
+  const [pixels, setPixels] = useState(0);
+  useEffect(() => {
+    const element = container.current!;
+    const measure = () => {
+      const width = element.getBoundingClientRect().width;
+      if (width > 0)
+        setPixels(
+          Math.min(
+            MAX_PROFILE_PIXELS,
+            Math.ceil(
+              ((width * (plot.right - plot.left)) / plot.width) *
+                window.devicePixelRatio,
+            ),
+          ),
+        );
+    };
+    // A resize can otherwise start and cancel a worker for every intermediate width.
+    let timer: number | undefined;
+    const resize = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(measure, 120);
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(element);
+    window.addEventListener("resize", resize);
+    measure();
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+      window.removeEventListener("resize", resize);
+    };
+  }, []);
+  // The persistent map/elevation profile may have skipped peaks. Never resample that subset.
+  const query = useQuery({
+    queryKey: [
+      "speed-profile",
+      scope,
+      entry.id,
+      entry.sha256,
+      speedMode,
+      axis,
+      pixels,
+    ],
+    queryFn: ({ signal }) =>
+      api<TrackAnalysis>(
+        `/api/tracks/${encodeURIComponent(entry.id)}/analysis?sha256=${entry.sha256}&source=${speedMode}&axis=${axis}&pixels=${pixels}`,
+        undefined,
+        signal,
+      ),
+    enabled: active && data.sampled && pixels > 0,
+    staleTime: Infinity,
+    gcTime: 60000,
+    retry: 1,
+  });
+  const profile = useMemo(() => {
+    if (!pixels) return;
+    if (data.sampled) return query.data;
+    if (data.samples.length <= pixels) return data;
+    const samples: AnalysisSample[] = [];
+    m4Indices(
+      data.samples.length,
+      pixels,
+      profileExtent(data, axis),
+      (i) => profilePosition(data.samples[i]!, axis, data.start_ms),
+      (i) => data.samples[i]!.speed,
+      (i) => data.samples[i]!.segment,
+      (i) => samples.push(data.samples[i]!),
+    );
+    return { ...data, samples };
+  }, [pixels, data, axis, query.data]);
+  useEffect(() => {
+    onHover(undefined);
+  }, [profile, onHover]);
+  return (
+    <div ref={container}>
+      {profile ? (
+        <ProfileChart {...props} data={profile} metric="speed" />
+      ) : query.isError ? (
+        <div role="alert">
+          速度图读取失败，{query.error.message}
+          <Button size="sm" onClick={() => void query.refetch()}>
+            重试
+          </Button>
+        </div>
+      ) : (
+        <LoadingPlaceholder
+          active={active}
+          variant="chart"
+          label="正在绘制速度图…"
+        />
+      )}
+    </div>
+  );
+}
+
 function ProfileChart({
+  range,
   data,
   metric,
   axis,
   hover,
   onHover,
-}: {
-  data: TrackAnalysis;
-  metric: AnalysisMetric;
-  axis: "distance" | "time";
-  hover?: AnalysisSample;
-  onHover: (sample?: AnalysisSample) => void;
-}) {
-  const range = metricRange(data, metric)!;
-  const width = 320,
-    height = 160,
-    left = 36,
-    right = 310,
-    top = 12,
-    bottom = 130;
-  const min = range[0],
-    max = range[1];
-  const extent = Math.max(
-    axis === "distance" ? data.distance_m : (data.elapsed_s ?? 0) * 1000,
-    1,
-  );
-  const xValue = (p: AnalysisSample) =>
-    axis === "distance"
-      ? p.distance_m
-      : (p.time_ms ?? data.start_ms ?? 0) - (data.start_ms ?? 0);
+}: ChartProps & { metric: AnalysisMetric }) {
+  const { width, height, left, right, top, bottom } = plot;
+  const [min, max] = range;
+  const extent = profileExtent(data, axis);
+  const xValue = (p: AnalysisSample) => profilePosition(p, axis, data.start_ms);
   const x = (p: AnalysisSample) => left + (xValue(p) / extent) * (right - left);
   const y = (v: number) =>
-    bottom -
-    (max === min ? 0.5 : (Math.min(v, max) - min) / (max - min)) *
-      (bottom - top);
+    v > max
+      ? top
+      : bottom -
+        (max === min ? 0.5 : (Math.min(v, max) - min) / (max - min)) *
+          (bottom - top);
   const paths = useMemo(() => {
     const groups: AnalysisSample[][] = [];
     let current: AnalysisSample[] = [];
@@ -498,7 +702,7 @@ function ProfileChart({
       ),
     [paths, metric, extent, min, max],
   );
-  const pick = (clientX: number, rect: DOMRect) => {
+  const pick = (clientX: number, clientY: number, rect: DOMRect) => {
     const target =
       Math.max(
         0,
@@ -509,11 +713,27 @@ function ProfileChart({
         ),
       ) * extent;
     let closest: AnalysisSample | undefined,
-      difference = Infinity;
+      difference = Infinity,
+      horizontal = Infinity;
     for (const sample of data.samples) {
-      if (Math.abs(xValue(sample) - target) < difference) {
+      // Several extrema can share a pixel, especially at a stop on the distance axis.
+      const dx =
+        ((Math.abs(xValue(sample) - target) / extent) *
+          (right - left) *
+          rect.width) /
+        width;
+      const dy =
+        sample[metric] === null
+          ? Infinity
+          : Math.abs(
+              (y(sample[metric]!) * rect.height) / height + rect.top - clientY,
+            );
+      const rank =
+        metric === "speed" && dx <= 1 ? Math.min(dy / rect.height, 1) : dx;
+      if (rank < difference || (rank === difference && dx < horizontal)) {
+        horizontal = dx;
         closest = sample;
-        difference = Math.abs(xValue(sample) - target);
+        difference = rank;
       }
     }
     onHover(closest);
@@ -526,10 +746,10 @@ function ProfileChart({
       aria-label={`${metric === "altitude" ? "海拔" : "速度"}变化图，横轴为${axis === "distance" ? "累计里程" : "经过时间"}`}
       tabIndex={0}
       onPointerMove={(e) =>
-        pick(e.clientX, e.currentTarget.getBoundingClientRect())
+        pick(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect())
       }
       onPointerDown={(e) =>
-        pick(e.clientX, e.currentTarget.getBoundingClientRect())
+        pick(e.clientX, e.clientY, e.currentTarget.getBoundingClientRect())
       }
       onPointerLeave={(e) => {
         if (e.pointerType === "mouse") onHover(undefined);
@@ -555,7 +775,7 @@ function ProfileChart({
       }}
     >
       <title>{metric === "altitude" ? "海拔变化图" : "速度变化图"}</title>
-      {[min, (min + max) / 2, max]
+      {[min, min + (max - min) / 2, max]
         .filter((v, i, all) => all.indexOf(v) === i)
         .map((value) => (
           <g key={value}>
@@ -567,7 +787,7 @@ function ProfileChart({
               stroke="var(--border)"
             />
             <text x={left - 5} y={y(value) + 3} textAnchor="end">
-              {number(value, "", 0)}
+              {number(value, "", metric === "speed" ? 1 : 0)}
             </text>
           </g>
         ))}

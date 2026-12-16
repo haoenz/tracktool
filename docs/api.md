@@ -130,7 +130,13 @@ EditApply 只含 `{schema:1,archive_id,preview_id,preview_sha256,request_key}`�
 
 `GET /api/tracks/:entryId/analysis?sha256=<内容哈希>` 返回该条目所属内容版本的统计和抽样曲线。每次请求均检查内容与条目的归属，缓存命中也不能读取其他条目的任意对象。
 
-使用 `track_analysis_cache`，以 `(sha256, parser_version, analysis_version, params_hash)` 定位；命中不解析原始 KML。同进程并发未命中共用一次计算；独立进程由联合主键保证不重复存行。结果成功后短事务写入，计算失败不落库；损坏缓存重算后替换。写入失败也返回计算结果。
+可选参数 `source=auto`（默认）优先使用轨迹自带速度，缺失时逐段回退。`source=derived` 对全部轨迹段使用坐标和时间差，按需计算且不写入持久缓存。地图与速度图请求应使用相同的 `source`。切换来源不会改变统计值。
+
+响应中的 `speed_source` 为 `recorded`（两步路逐点速度）、`derived`（区间估算）、`mixed` 或 `null`。速度单位为 km/h。`speed_range` 给出抽样前的最小值 `min`、自动上限 `max` 和完整上限 `full_max`，无速度时为 `null`。`max_kmh` 仍是最高有效区间速度。
+
+默认曲线用于地图和海拔图。若 `sampled` 为真，绘制速度图时需在同一接口同时传入 `axis=distance` 或 `axis=time` 和 `pixels`（绘图区宽度，1 至 4096 的整数）。时间不完整时只能选里程。该请求从原始 KML 按横轴执行 M4，返回的 `samples` 专用于速度图。按连续区间分开取点，超过 32768 个输出点时会报告断点过多。此请求不会按屏幕宽度写入持久缓存。
+
+默认请求使用 `track_analysis_cache`，以 `(sha256, parser_version, analysis_version, params_hash)` 定位；命中不解析原始 KML。同进程并发未命中共用一次计算；独立进程由联合主键保证不重复存行。结果成功后短事务写入，计算失败不落库；损坏缓存重算后替换。写入失败也返回计算结果。
 
 前端收到结果之前显示“计算中...”，计算成功但必要数据缺失时显示“无数据”，请求失败显示“计算失败”并允许重试。已有前端缓存的值不被加载占位覆盖。
 

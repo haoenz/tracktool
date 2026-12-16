@@ -1,3 +1,4 @@
+import type { SpeedViewport, SpeedMode } from "../shared/speed-chart.js";
 import type {
   DriftOptions,
   PointRange,
@@ -44,7 +45,12 @@ export type XmlOperation =
       options: DriftOptions;
     }
   | { kind: "tracks"; source: string }
-  | { kind: "analysis"; params?: AnalysisParams }
+  | {
+      kind: "analysis";
+      params?: AnalysisParams;
+      viewport?: SpeedViewport;
+      speedMode?: SpeedMode;
+    }
   | { kind: "inspect" }
   | { kind: "rename"; name: string };
 export type XmlResult = {

@@ -54,6 +54,31 @@ export function twoBuluSamples(
   return { value, rows, suffix };
 }
 
+/** Imported versions already passed the strict check. A malformed historical column is unusable as a whole. */
+export function recordedSpeeds(
+  node: XmlElement,
+  count: number,
+  kml: string,
+  checked?: PointSamples,
+) {
+  let rows: string[] | undefined;
+  if (checked) rows = checked.columns.find((c) => c.field === name)?.rows;
+  else {
+    try {
+      rows = twoBuluSamples(node, count, kml, "当前段")?.rows;
+    } catch (error) {
+      if (error instanceof AppError && error.code === "USER_INPUT") return;
+      throw error;
+    }
+  }
+  if (!rows) return;
+  const speeds = Float64Array.from(
+    rows,
+    (row) => Number(row.slice(0, row.indexOf(","))) * 3.6,
+  );
+  return speeds.every(Number.isFinite) ? speeds : undefined;
+}
+
 export type PointSamples = {
   count: number;
   columns: { field: string; rows: string[] }[];

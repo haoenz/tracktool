@@ -6,6 +6,8 @@ export interface TrackSegment {
   latitude: Float64Array;
   altitude: Float64Array | null;
   time_us: BigInt64Array | null;
+  /** Optional analysis input only. Never used by movement statistics or the geometry index. */
+  recorded_kmh?: Float64Array;
 }
 export interface TrackFeature {
   index: number;

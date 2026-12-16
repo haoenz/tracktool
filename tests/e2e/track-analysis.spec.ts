@@ -111,6 +111,10 @@ for (const width of [1280, 390])
         .getByRole("button", { name: "速度", exact: true })
         .click();
       await expect(analysis).toContainText("运动耗时");
+      await expect(
+        analysis.getByRole("group", { name: "速度来源" }),
+      ).toHaveCount(0);
+      await expect(analysis).toContainText("按坐标与时间估算");
       await expect(analysis).toContainText("运动平均速度");
       await expect(analysis).not.toContainText("平路占比");
       const chart = analysis.getByRole("img", { name: /速度变化图/ });
@@ -193,6 +197,14 @@ test("tracks without time and elevation retain explicit missing-data states", as
     );
     await expect(panel.locator(".track-stats")).toContainText("无数据");
     await expect(panel.locator(".analysis-quality")).toContainText("存在缺失");
+    await panel
+      .getByRole("group", { name: "图表指标" })
+      .getByRole("button", { name: "速度" })
+      .click();
+    await expect(panel.locator(".analysis-empty")).toHaveText(
+      "没有可用的速度数据",
+    );
+    await expect(panel.getByRole("group", { name: "速度来源" })).toHaveCount(0);
     const coloring = panel.getByRole("group", { name: "地图着色" });
     await expect(
       coloring.getByRole("button", { name: "速度", exact: true }),
@@ -331,6 +343,151 @@ test("interior duplicate timestamps do not hide elapsed time", async ({
         .getByRole("group", { name: "图表横轴" })
         .getByRole("button", { name: "时间", exact: true }),
     ).toBeDisabled();
+  } finally {
+    await call(page, "/api/test/edit-cleanup", { id: fixture.id });
+  }
+});
+
+test("long recorded speed profiles retain short peaks and share the selected range with the map", async ({
+  page,
+}, info) => {
+  test.setTimeout(60000);
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto("/map");
+  const fixture = await call<{ id: string; path: string }>(
+    page,
+    "/api/test/analysis-fixture",
+    { longSpeed: true },
+  );
+  const queries: URLSearchParams[] = [];
+  page.on("request", (r) => {
+    const u = new URL(r.url());
+    if (
+      u.pathname === `/api/tracks/${fixture.id}/analysis` &&
+      u.searchParams.has("pixels")
+    )
+      queries.push(u.searchParams);
+  });
+  try {
+    await tool(page, "轨迹库");
+    await filterTracks(page, fixture.path.split("/").at(-1)!);
+    await page
+      .getByRole("button", { name: `查看 ${fixture.path}`, exact: true })
+      .click();
+    const panel = page.getByRole("region", { name: "轨迹分析" });
+    await panel
+      .getByRole("group", { name: "图表指标" })
+      .getByRole("button", { name: "速度" })
+      .click();
+    const chart = panel.getByRole("img", { name: /速度变化图/ });
+    await expect(chart).toBeVisible();
+    const sources = panel.getByRole("group", { name: "速度来源" });
+    const recorded = sources.getByRole("button", { name: "轨迹自带" });
+    const estimated = sources.getByRole("button", { name: "坐标计算" });
+    await expect(recorded).toHaveAttribute("aria-pressed", "true");
+    expect(queries.at(-1)?.get("axis")).toBe("distance");
+    const marker = chart.locator('path[fill="#b45309"]');
+    await expect(marker).toHaveCount(1);
+    await marker.hover({ force: true });
+    await expect(panel.locator(".analysis-hover")).toContainText("360 km/h");
+    await panel
+      .getByRole("group", { name: "地图着色" })
+      .getByRole("button", { name: "速度" })
+      .click();
+    const legend = panel.getByLabel("地图着色色标");
+    await expect(legend).toContainText("43.2 km/h");
+    const color = () =>
+      page.evaluate(async () => {
+        const data = await (
+          window.renderer!.map.getSource("analysis-profile") as GeoJSONSource
+        )?.getData();
+        return data?.type === "FeatureCollection"
+          ? data.features.at(-1)?.properties?.color
+          : null;
+      });
+    await expect.poll(color).toBe("hsl(30, 72%, 48%)");
+    await panel.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath("recorded.png") });
+    await panel.getByRole("button", { name: "完整范围" }).click();
+    await expect(legend).toContainText("360 km/h");
+    await expect(marker).toHaveCount(0);
+    await expect.poll(color).toMatch(/^hsl\(215/);
+    await panel
+      .getByRole("group", { name: "图表横轴" })
+      .getByRole("button", { name: "时间" })
+      .click();
+    await expect(chart).toHaveAttribute("aria-label", /经过时间/);
+    expect(queries.at(-1)?.get("axis")).toBe("time");
+    await panel.getByRole("button", { name: "自动范围" }).click();
+    await expect(marker).toHaveCount(1);
+    const statistics = panel.locator(".analysis-stat-list").first();
+    const initial = await statistics.innerText();
+    await estimated.click();
+    await expect(estimated).toHaveAttribute("aria-pressed", "true");
+    await expect(chart).toHaveAttribute("aria-label", /经过时间/);
+    expect(queries.at(-1)?.get("source")).toBe("derived");
+    expect(queries.at(-1)?.get("axis")).toBe("time");
+    await expect(legend).not.toContainText("43.2 km/h");
+    await expect.poll(color).not.toBe("hsl(30, 72%, 48%)");
+    await expect(chart).not.toContainText("360 km/h");
+    expect(await statistics.innerText()).toBe(initial);
+    await recorded.click();
+    await expect(recorded).toHaveAttribute("aria-pressed", "true");
+    await expect(marker).toHaveCount(1);
+    await expect(legend).toContainText("43.2 km/h");
+    await expect.poll(color).toBe("hsl(30, 72%, 48%)");
+    await sources.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath("source-switch.png") });
+    const width = Number(queries.at(-1)!.get("pixels"));
+    await page.setViewportSize({ width: 350, height: 900 });
+    await expect
+      .poll(() => Number(queries.at(-1)!.get("pixels")))
+      .toBeLessThan(width);
+    await expect(marker).toHaveCount(1);
+  } finally {
+    await call(page, "/api/test/edit-cleanup", { id: fixture.id });
+  }
+});
+
+test("mixed tracks can switch sources and preserve their per-segment fallback", async ({
+  page,
+}) => {
+  await page.goto("/map");
+  const fixture = await call<{ id: string; path: string }>(
+    page,
+    "/api/test/analysis-fixture",
+    { mixedSpeed: true },
+  );
+  try {
+    await tool(page, "轨迹库");
+    await filterTracks(page, fixture.path.split("/").at(-1)!);
+    await page
+      .getByRole("button", { name: `查看 ${fixture.path}`, exact: true })
+      .click();
+    const panel = page.getByRole("region", { name: "轨迹分析" });
+    await panel
+      .getByRole("group", { name: "图表指标" })
+      .getByRole("button", { name: "速度" })
+      .click();
+    const chart = panel.getByRole("img", { name: /速度变化图/ });
+    const sources = panel.getByRole("group", { name: "速度来源" });
+    const message = "缺少自带速度的轨迹段按坐标计算";
+    await expect(panel).toContainText(message);
+    await chart.press("Home");
+    const hover = panel.locator(".analysis-hover");
+    await expect(hover).toContainText("36 km/h");
+    await chart.press("End");
+    const last = await hover.innerText();
+    await sources.getByRole("button", { name: "坐标计算" }).click();
+    await expect(panel).not.toContainText(message);
+    await chart.press("Home");
+    await expect(hover).toContainText("无数据");
+    await chart.press("End");
+    await expect(hover).toHaveText(last, { useInnerText: true });
+    await sources.getByRole("button", { name: "轨迹自带" }).click();
+    await expect(panel).toContainText(message);
+    await chart.press("Home");
+    await expect(hover).toContainText("36 km/h");
   } finally {
     await call(page, "/api/test/edit-cleanup", { id: fixture.id });
   }

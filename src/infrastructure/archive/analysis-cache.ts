@@ -1,3 +1,5 @@
+import { MAX_SPEED_SAMPLES } from "../../domain/speed-profile.js";
+import type { SpeedViewport, SpeedMode } from "../../shared/speed-chart.js";
 import Database from "better-sqlite3";
 import { deflateSync, inflateSync } from "node:zlib";
 import { z } from "zod";
@@ -61,11 +63,20 @@ const summarySchema = z
       })
       .strict(),
     excluded_speed_intervals: count,
+    speed_range: z
+      .object({ min: nonnegative, max: nonnegative, full_max: nonnegative })
+      .strict()
+      .refine((r) => r.min <= r.max && r.max <= r.full_max)
+      .nullable(),
+    speed_source: z.enum(["recorded", "derived", "mixed"]).nullable(),
     sampled: z.boolean(),
   })
   .strict();
 const profileSchema = z.array(sampleSchema).max(10001);
 const resultSchema = summarySchema.extend({ samples: profileSchema });
+const speedProfileSchema = summarySchema.extend({
+  samples: z.array(sampleSchema).max(MAX_SPEED_SAMPLES),
+});
 
 export type AnalysisCacheKey = {
   parser_version: number;
@@ -135,6 +146,8 @@ export class TrackAnalysisCache {
     entryId: string,
     sha256: string,
     signal?: AbortSignal,
+    viewport?: SpeedViewport,
+    speedMode: SpeedMode = "auto",
   ): Promise<TrackAnalysis> {
     checkCancelled(signal);
     const paramsJson = canonical(this.key.params),
@@ -149,6 +162,7 @@ export class TrackAnalysisCache {
     const cached = readTransaction(file, (db) => {
       downloadReference(db, { entry_id: entryId, expected_sha256: sha256 });
 
+      if (viewport || speedMode === "derived") return undefined;
       try {
         const row = db
           .prepare(
@@ -180,14 +194,21 @@ export class TrackAnalysisCache {
       }
     });
     if (cached) return cached;
-    const identity = JSON.stringify([file, ...args]);
+    const identity = JSON.stringify([file, ...args, viewport, speedMode]);
     let job = this.pending.get(identity);
     if (!job || job.controller.signal.aborted) {
       const controller = new AbortController();
       const fresh: Pending = {
         controller,
         users: 0,
-        promise: this.compute(file, entryId, sha256, controller.signal),
+        promise: this.compute(
+          file,
+          entryId,
+          sha256,
+          controller.signal,
+          viewport,
+          speedMode,
+        ),
       };
       this.pending.set(identity, fresh);
       // Install both handlers so a fully cancelled request cannot leave an unhandled rejection.
@@ -230,6 +251,8 @@ export class TrackAnalysisCache {
     entryId: string,
     sha256: string,
     signal: AbortSignal,
+    viewport?: SpeedViewport,
+    speedMode: SpeedMode = "auto",
   ): Promise<TrackAnalysis> {
     const original = downloadBytes(file, {
       entry_id: entryId,
@@ -237,11 +260,19 @@ export class TrackAnalysisCache {
     });
     const response = await this.workers.run(
       original.bytes,
-      { kind: "analysis", params: this.key.params },
+      {
+        kind: "analysis",
+        params: this.key.params,
+        ...(viewport ? { viewport } : {}),
+        speedMode,
+      },
       signal,
     );
     checkCancelled(signal);
+    // Only the default map profile belongs in the persistent cache.
+    if (viewport) return speedProfileSchema.parse(response.analysis);
     const result = resultSchema.parse(response.analysis);
+    if (speedMode === "derived") return result;
     // Reads remain best effort; explicit ingestion/backfill uses writeAnalysis directly.
     let db: Database.Database | undefined;
     try {

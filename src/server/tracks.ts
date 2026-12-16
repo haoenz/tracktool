@@ -1,3 +1,4 @@
+import { MAX_PROFILE_PIXELS } from "../shared/speed-chart.js";
 import type { FastifyInstance } from "fastify";
 import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -105,10 +106,21 @@ export function trackRoutes(
   });
   app.get("/api/tracks/:entryId/analysis", async (req, reply) => {
     const { entryId } = z.object({ entryId: id }).parse(req.params);
-    const { sha256 } = z
-      .object({ sha256: z.string().regex(/^[a-f0-9]{64}$/) })
-      .strict()
+    const base = z
+      .object({
+        sha256: z.string().regex(/^[a-f0-9]{64}$/),
+        source: z.enum(["auto", "derived"]).default("auto"),
+      })
+      .strict();
+    const query = base
+      .or(
+        base.extend({
+          axis: z.enum(["time", "distance"]),
+          pixels: z.coerce.number().int().min(1).max(MAX_PROFILE_PIXELS),
+        }),
+      )
       .parse(req.query);
+    const { sha256 } = query;
     const controller = new AbortController();
     reply.raw.once("close", () => {
       if (!reply.raw.writableFinished) controller.abort();
@@ -118,6 +130,8 @@ export function trackRoutes(
       entryId,
       sha256,
       controller.signal,
+      "axis" in query ? { axis: query.axis, pixels: query.pixels } : undefined,
+      query.source,
     );
     return reply.header("Cache-Control", "no-store").send(result);
   });
