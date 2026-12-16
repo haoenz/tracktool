@@ -1,5 +1,9 @@
 import { AppError } from "./errors.js";
-import type { Presentation, SegmentManifest } from "./track-version.js";
+import type {
+  Presentation,
+  SegmentManifest,
+  SegmentSource,
+} from "./track-version.js";
 import {
   SegmentEditSchema,
   type GapReason,
@@ -14,14 +18,9 @@ export type SegmentInput = {
   segments: SegmentManifest[];
   settings: Presentation;
 };
-export type SegmentLineage = {
-  ordinal: number;
-  source_version_id: string;
-  source_segment_id: string;
+export type SegmentLineage = SegmentSource & {
   start: number;
   end_exclusive: number;
-  evidence_kind: "exact" | "ordered_subsequence" | "manual";
-  evidence: Record<string, unknown>;
 };
 export type SegmentEditResult = {
   raw: Uint8Array;

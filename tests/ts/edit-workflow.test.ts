@@ -999,10 +999,9 @@ it.each(["set_tag", "fill_altitude"] as const)(
       kind === "set_tag" ? { kind, tag: "徒步" } : { kind },
     );
     const transformed = Buffer.from(
-      raw
-        .toString()
-        .replace("<name>A</name>", "<name>徒步</name>")
-        .replace("120,30 ", "120,30,42 "),
+      kind === "set_tag"
+        ? raw.toString().replace("<name>A</name>", "<name>徒步</name>")
+        : raw.toString().replace("120,30 ", "120,30,42 "),
     );
     const before = snap(f.file);
     const p = await f.previews.create(

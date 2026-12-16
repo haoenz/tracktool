@@ -1,3 +1,4 @@
+import { twoBuluSamples } from "./point-samples.js";
 import { importLine } from "./import-line.js";
 import { randomUUID } from "node:crypto";
 import { XmlElement, type XmlDocument, type XmlNode } from "libxml2-wasm";
@@ -146,6 +147,21 @@ function sampleTemplate(node: XmlElement, count: number) {
         elements(array.find("./gx:value", namespacesForNode)),
         "gx:SimpleArrayData",
       );
+    const extension = twoBuluSamples(
+      root,
+      count,
+      namespacesForNode.kml,
+      "当前段",
+    );
+    if (extension) {
+      const mark = token();
+      replaceText(extension.value, mark + extension.suffix);
+      replacements.push({
+        mark,
+        values: extension.rows.map(xmlText),
+        separator: ";",
+      });
+    }
     const idMark = token(),
       oldId = root.attr("id")?.content;
     root.attr("id")?.remove();

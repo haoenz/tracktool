@@ -1,3 +1,4 @@
+import { seedLegacySamples } from "./legacy-samples.js";
 import { it, expect, afterEach } from "vitest";
 import type { XmlElement } from "libxml2-wasm";
 import { rdpSamples } from "../../dist/node/domain/rdp.js";
@@ -385,11 +386,13 @@ it("simplifies each collection segment in meters and keeps original aligned samp
     ${times.map((t) => `<when>${t}</when>`).join("")}
     ${coords.map((c) => `<gx:coord>${c}</gx:coord>`).join("")}
     <gx:angles>1</gx:angles><gx:angles>2</gx:angles><gx:angles>3</gx:angles>
-    <ExtendedData><SchemaData><gx:SimpleArrayData name="speed"><gx:value>11</gx:value><gx:value>22</gx:value><gx:value>33</gx:value></gx:SimpleArrayData></SchemaData></ExtendedData>
+    <ExtendedData><Data name="GxTrackExtendedData"><value>1.20,2;3.40,4;5.60,6;</value></Data><SchemaData><gx:SimpleArrayData name="speed"><gx:value>11</gx:value><gx:value>22</gx:value><gx:value>33</gx:value></gx:SimpleArrayData></SchemaData></ExtendedData>
     </gx:Track></Placemark><Placemark><LineString><coordinates>2,0,9.90 3,0,44 4,0,5.50</coordinates></LineString></Placemark>
     <Placemark><gx:Track><when>${times[0]}</when><gx:coord>4 0</gx:coord><gx:coord>5 0</gx:coord><gx:coord>6 0</gx:coord></gx:Track></Placemark>
     </Document></kml>`);
-  transaction(f.file, true, (db) => addEntry(db, entry, source, "Flight"));
+  transaction(f.file, true, (db) =>
+    seedLegacySamples(db, entry, source, "Flight"),
+  );
   for (const singlePlacemark of [true, false]) {
     for (const rdpToleranceMeters of [0, 5, 12.5]) {
       const result = await f.writer.execute({
@@ -414,6 +417,11 @@ it("simplifies each collection segment in meters and keeps original aligned samp
         expect(values(first + "/gx:angles")).toEqual(
           kept.map((i) => String(i + 1)),
         );
+        expect(
+          values(first + "//kml:Data[@name='GxTrackExtendedData']/kml:value"),
+        ).toEqual([
+          kept.map((i) => ["1.20,2;", "3.40,4;", "5.60,6;"][i]).join(""),
+        ]);
         expect(values(first + "//gx:value")).toEqual(
           kept.map((i) => String(11 * (i + 1))),
         );
@@ -445,7 +453,7 @@ it("opts into segment-linked Placemark samples in a single Placemark and preserv
   const id = transaction(
     f.file,
     true,
-    (db) => addEntry(db, entry, source, "Train").id,
+    (db) => seedLegacySamples(db, entry, source, "Train").id,
   );
   const hide = (id: string, indices: number[]) => {
     const settings = trackDetail(f.file, id).settings;

@@ -634,3 +634,36 @@ it("selected ZIP and collections export only selected entries without marking fu
     }),
   ).rejects.toThrow("重新选择");
 });
+
+it("rejects misaligned samples during ZIP preflight, ZIP publication and atomic batch push", async () => {
+  const { directory, writer, file } = await initialized();
+  const broken = Buffer.from(
+    `<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2"><Placemark><MultiGeometry><LineString><coordinates>0,0 1,1,2</coordinates></LineString><gx:Track><gx:coord>1 1</gx:coord><gx:coord>2 2 3</gx:coord><ExtendedData><Data name="GxTrackExtendedData"><value>0,2;</value></Data></ExtendedData></gx:Track></MultiGeometry></Placemark></kml>`,
+  );
+  const zip = path.join(directory, "test.zip"),
+    target = path.join(directory, "other");
+  const inputs: [string, Buffer][] = [
+    ["Train/2026-10-01 good.kml", raw],
+    ["Train/2026-10-02 bad.kml", broken],
+  ];
+  writeFileSync(zip, await zipBytes(inputs));
+  const error = "bad.kml：第 2 段的两步路扩展记录有 1 条，轨迹点有 2 个";
+  for (const preview of [true, false]) {
+    await expect(
+      writer.execute({ kind: "init", directory: target, zip, preview }),
+    ).rejects.toThrow(error);
+    expect(existsSync(path.join(target, "archive.sqlite3"))).toBe(false);
+    if (preview) expect(existsSync(target)).toBe(false);
+  }
+  const entries = inputs.map(([member, data]) => {
+    const source = path.join(directory, path.basename(member));
+    writeFileSync(source, data);
+    return { source, member, category: "Train" as const, sha256: digest(data) };
+  });
+  await expect(
+    writer.push({ kind: "push", database: file, entries }),
+  ).rejects.toThrow(error);
+  expect(writer.status(file)).toMatchObject({ entries: 0, revision: 0 });
+  for (const [i, entry] of entries.entries())
+    expect(readFileSync(entry.source)).toEqual(inputs[i]![1]);
+});

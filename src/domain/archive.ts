@@ -52,7 +52,7 @@ export type ArchiveInput = {
   sha256: string;
 };
 export type ArchiveRequest =
-  | { kind: "init"; directory: string; zip?: string }
+  | { kind: "init"; directory: string; zip?: string; preview?: boolean }
   | { kind: "status" | "recover"; database: string }
   | {
       kind: "push";

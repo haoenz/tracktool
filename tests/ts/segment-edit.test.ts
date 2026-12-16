@@ -1,3 +1,4 @@
+import { XmlElement } from "libxml2-wasm";
 import {
   GAP_DETECTION_THRESHOLDS,
   SegmentEditSchema,
@@ -58,7 +59,9 @@ const coords = [
   "120.00002 30.0 12.000",
   "120.00003 30.0 15",
 ];
-const track = `<gx:Track id="g"><altitudeMode>absolute</altitudeMode><gx:altitudeMode>relativeToSeaFloor</gx:altitudeMode>${times.map((t) => `<when>${t}</when>`).join("")}${coords.map((c, i) => `<gx:coord custom="p${i}">${c}</gx:coord>`).join("")}${coords.map((_, i) => `<gx:angles>${i} 0 0</gx:angles>`).join("")}<Model id="model"><Location><longitude>120</longitude><latitude>30</latitude></Location></Model><ExtendedData><SchemaData schemaUrl="#schema"><gx:SimpleArrayData name="speed">${["1.000", "", "3.00", "4"].map((v) => `<gx:value>${v}</gx:value>`).join("")}</gx:SimpleArrayData></SchemaData><custom:note xmlns:custom="urn:custom">保留 &amp; 元数据</custom:note></ExtendedData><!-- track note --></gx:Track>`;
+const recordsPath =
+  "//gx:Track/kml:ExtendedData/kml:Data[@name='GxTrackExtendedData']/kml:value";
+const track = `<gx:Track id="g"><altitudeMode>absolute</altitudeMode><gx:altitudeMode>relativeToSeaFloor</gx:altitudeMode>${times.map((t) => `<when>${t}</when>`).join("")}${coords.map((c, i) => `<gx:coord custom="p${i}">${c}</gx:coord>`).join("")}${coords.map((_, i) => `<gx:angles>${i} 0 0</gx:angles>`).join("")}<Model id="model"><Location><longitude>120</longitude><latitude>30</latitude></Location></Model><ExtendedData><Data name="GxTrackExtendedData"><value>0,1;1.230,2,a&amp;b;2,3;3,4;</value></Data><Data name="PauseTimes"><value>unrelated</value></Data><SchemaData schemaUrl="#schema"><gx:SimpleArrayData name="speed">${["1.000", "", "3.00", "4"].map((v) => `<gx:value>${v}</gx:value>`).join("")}</gx:SimpleArrayData></SchemaData><custom:note xmlns:custom="urn:custom">保留 &amp; 元数据</custom:note></ExtendedData><!-- track note --></gx:Track>`;
 const mixed = encode(
   kmlRoot(
     `<Document><name>原行程</name><description><![CDATA[a < b & c]]></description><Style id="style"><LineStyle><color>ff0000ff</color></LineStyle></Style><Schema id="schema"><gx:SimpleArrayField name="speed" type="double"/></Schema><ExtendedData><Data name="TrackTags"><value>徒步</value></Data></ExtendedData><Folder><name>层级</name><Placemark id="p"><name>混合</name><styleUrl>#style</styleUrl><MultiGeometry>${line("119,30 120,30", "same")}<gx:MultiTrack><gx:interpolate>1</gx:interpolate>${track}</gx:MultiTrack></MultiGeometry></Placemark></Folder><Placemark><description>untouched</description>${line("120.1,30 120.2,30", "same")}</Placemark></Document>`,
@@ -280,6 +283,14 @@ it("internally splits a nested Track into one KML, preserves aligned attributes,
     "3 0 0",
   ]);
   expect(values(result.raw, "//gx:value")).toEqual(["1.000", "", "3.00", "4"]);
+  expect(values(result.raw, recordsPath)).toEqual([
+    "0,1;",
+    "1.230,2,a&b;2,3;",
+    "3,4;",
+  ]);
+  expect(
+    values(result.raw, "//kml:Data[@name='PauseTimes']/kml:value"),
+  ).toEqual(["unrelated", "unrelated", "unrelated"]);
   expect(values(result.raw, "//gx:interpolate")).toEqual(["0"]);
   expect(unchanged(result.raw)).toBe(other);
   expect(Buffer.from(input.raw)).toEqual(before);
@@ -382,6 +393,7 @@ it("prunes non-overlapping ranges preserving aligned series without inventing ti
   expect(values(result.raw, "//gx:coord")).toEqual([coords[1], coords[3]]);
   expect(values(result.raw, "//kml:when")).toEqual([times[1], times[3]]);
   expect(values(result.raw, "//gx:value")).toEqual(["", "4"]);
+  expect(values(result.raw, recordsPath)).toEqual(["1.230,2,a&b;3,4;"]);
   expect(result.changes.removed_points).toBe(2);
   expect(
     result.sources
@@ -848,6 +860,22 @@ it("prepares without writes, publishes identities/settings/lineage atomically, r
   const before = snapshot(file),
     prepared = await prepareSegmentEdit(file, request);
   expect(snapshot(file)).toEqual(before);
+  for (const text of ["1.230,2,a&b;0,1;", ""]) {
+    const changed = structuredClone(prepared.publish);
+    const first = changed.outputs[0]!;
+    if (first.kind !== "version") throw new Error();
+    first.raw = withDocument(first.raw, (doc) => {
+      const value = doc.get(recordsPath, namespaces)!;
+      if (!(value instanceof XmlElement)) throw new Error();
+      if (text) {
+        value.get("text()")!.remove();
+        value.addText(text);
+      } else value.get("..")!.remove();
+      return encode(doc.toString());
+    });
+    expect(() => store.publish(changed)).toThrow("与来源不一致");
+    expect(snapshot(file)).toEqual(before);
+  }
   const output = store.publish(prepared.publish);
   expect(store.publish(prepared.publish)).toEqual(output);
   expect(output.entries[0]!.entry_id).toBe(ref.entry_id);
@@ -1213,4 +1241,96 @@ it("clears only gap annotations whose endpoint was pruned", () => {
     "pruned-middle",
   );
   expect(internal.settings.gaps).toEqual(input.settings.gaps);
+});
+
+it("keeps measured rows independent of a drawn line through prune and restore", async () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "tracktool-mixed-samples-"));
+  dirs.push(dir);
+  await new ArchiveWriter().init(dir);
+  const file = path.join(dir, "archive.sqlite3"),
+    store = new VersionStore(file);
+  const raw = encode(
+    kmlRoot(
+      `<Document><Placemark>${track.replace("0,1;1.230,2,a&amp;b;2,3;3,4;", "0,1; 1.230,2;2,3;3,4")}</Placemark></Document>`,
+    ),
+  );
+  const original = transaction(file, true, (db) =>
+    currentEntry(db, addEntry(db, "2026-01-01 mixed.kml", raw, "Default").id),
+  );
+  const archive_id = readTransaction(file, archiveId);
+  const segment_id = readTransaction(
+    file,
+    (db) =>
+      (
+        db
+          .prepare("SELECT segment_id FROM track_segments WHERE version_id=?")
+          .get(original.version_id) as { segment_id: string }
+      ).segment_id,
+  );
+  const ref = ({
+    entry_id,
+    version_id,
+    presentation_id,
+    generation,
+    sha256,
+  }: typeof original) => ({
+    entry_id,
+    version_id,
+    presentation_id,
+    generation,
+    sha256,
+  });
+  const draw = await prepareSegmentEdit(file, {
+    archive_id,
+    target: ref(original),
+    request_key: "draw",
+    operation: {
+      kind: "draw",
+      after_segment_id: segment_id,
+      snap_start: { segment_id, endpoint: "end" },
+      coordinates: [
+        [0, 0],
+        [121, 30],
+        [122, 31],
+      ],
+    },
+  });
+  const drawn = store.publish(draw.publish).entries[0]!;
+  const prune = await prepareSegmentEdit(file, {
+    archive_id,
+    target: ref(drawn),
+    request_key: "prune",
+    operation: {
+      kind: "prune",
+      segment_id,
+      ranges: [
+        { start: 0, end: 1 },
+        { start: 2, end: 3 },
+      ],
+    },
+  });
+  const trimmed = store.publish(prune.publish).entries[0]!;
+  const bytes = store.read(trimmed.version_id);
+  expect(values(bytes, recordsPath)).toEqual(["1.230,2;3,4"]);
+  expect(values(bytes, "//kml:when")).toEqual([times[1], times[3]]);
+  expect(values(bytes, "//kml:LineString/kml:coordinates")).toEqual([
+    "120.00003,30,15 121,30 122,31",
+  ]);
+  expect(
+    values(
+      bytes,
+      "//kml:LineString//kml:when | //kml:LineString//kml:ExtendedData",
+    ),
+  ).toEqual([]);
+  const restored = store.restoreVersion(
+    archive_id,
+    ref(trimmed),
+    drawn.version_id,
+    drawn.presentation_id,
+    "restore",
+  ).entries[0]!;
+  expect(store.read(restored.version_id)).toEqual(store.read(drawn.version_id));
+  expect(Buffer.from(store.read(original.version_id))).toEqual(
+    Buffer.from(raw),
+  );
 });

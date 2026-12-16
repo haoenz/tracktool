@@ -59,7 +59,10 @@ export class KmlService {
       ctx.mode === "plan" &&
       !["status", "delete-preview"].includes(request.kind)
     ) {
-      if (request.kind === "download")
+      if (
+        request.kind === "download" ||
+        (request.kind === "init" && request.zip)
+      )
         await this.archive.execute({ ...request, preview: true }, ctx.signal);
       this.log(ctx, `Would ${request.kind}: ${JSON.stringify(request)}`);
       return { message: `Would ${request.kind}` };

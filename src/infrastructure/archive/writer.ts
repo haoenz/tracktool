@@ -60,6 +60,7 @@ import {
   currentEntry,
   type SourceLocation,
 } from "./versions.js";
+import { withCheckedVersion } from "./verify-samples.js";
 import { readZip } from "./zip.js";
 export type FaultPoint =
   | Parameters<DeleteFault>[0]
@@ -93,6 +94,19 @@ export class ArchiveWriter {
   ): Promise<ArchiveResult> {
     switch (request.kind) {
       case "init":
+        if (request.preview) {
+          if (request.zip)
+            await readZip(request.zip, (name, bytes) => {
+              checkCancelled(signal);
+              withCheckedVersion(
+                name,
+                bytes,
+                () => undefined,
+                () => undefined,
+              );
+            });
+          return { message: "归档预检通过" };
+        }
         return this.init(request.directory, request.zip);
       case "status":
         return {

@@ -736,6 +736,12 @@ test("upload summarizes input errors and shows unexpected error details in the f
         '<kml xmlns="http://www.opengis.net/kml/2.2"><Document/></kml>',
       ),
     },
+    {
+      name: "2026-10-01 扩展错位.kml",
+      buffer: Buffer.from(
+        '<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2"><Placemark><gx:Track><gx:coord>1 2</gx:coord><gx:coord>2 3</gx:coord><ExtendedData><Data name="GxTrackExtendedData"><value>0,1;</value></Data></ExtendedData></gx:Track></Placemark></kml>',
+      ),
+    },
     { name: "存储失败.kml", buffer },
   ];
   await page
@@ -743,7 +749,7 @@ test("upload summarizes input errors and shows unexpected error details in the f
     .setInputFiles(
       files.map((file) => ({ ...file, mimeType: "application/octet-stream" })),
     );
-  await expect(page.getByText("共4个文件，待处理4个。")).toBeVisible({
+  await expect(page.getByText("共5个文件，待处理5个。")).toBeVisible({
     timeout: 20000,
   });
   for (const [name, label] of [
@@ -755,6 +761,20 @@ test("upload summarizes input errors and shows unexpected error details in the f
     await expect(row.locator(".import-file-meta")).toContainText(label);
     await expect(row.locator(".import-file-error")).toHaveCount(0);
   }
+  const invalid = page.getByRole("article", {
+    name: "2026-10-01 扩展错位.kml",
+    exact: true,
+  });
+  await expect(invalid.locator(".import-file-meta")).toContainText(
+    "逐点数据异常",
+  );
+  await invalid
+    .getByRole("button", { name: "2026-10-01 扩展错位.kml 更多操作" })
+    .click();
+  await expect(page.getByRole("note", { name: "错误说明" })).toContainText(
+    "第 1 段的两步路扩展记录有 1 条，轨迹点有 2 个",
+  );
+  await page.keyboard.press("Escape");
   const failed = page.getByRole("article", {
     name: "存储失败.kml",
     exact: true,

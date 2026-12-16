@@ -9,6 +9,8 @@ import {
   type EntrySnapshot,
   type EntryState,
   type Manifest,
+  type OperationKind,
+  type SegmentSource,
   type Presentation,
   type SegmentManifest,
   type VersionRef,
@@ -17,9 +19,8 @@ import { MAX_KML_BYTES } from "../../domain/trackdata.js";
 import type { TrackAnalysis } from "../../shared/track-analysis.js";
 import { digest } from "../durable-files.js";
 import { presentationFromDocument } from "../xml/display.js";
-import { withDocument } from "../xml/document.js";
 import { buildManifest, unavailableManifest } from "../xml/manifest.js";
-import { readTrackData } from "../xml/trackdata.js";
+import { sampleVerifier, withCheckedVersion } from "./verify-samples.js";
 import { writeAnalysis } from "./analysis-cache.js";
 import {
   analyzeDocument,
@@ -34,33 +35,15 @@ import {
   stableId,
 } from "./identity.js";
 
-export type OperationKind =
-  | "import"
-  | "split_segment"
-  | "prune"
-  | "draw"
-  | "compose"
-  | "split_journey"
-  | "restore"
-  | "presentation"
-  | "source_link"
-  | "reindex_manifest"
-  | "set_tag"
-  | "fill_altitude";
+export type {
+  OperationKind,
+  SegmentSource,
+} from "../../domain/track-version.js";
 export type SourceLocation = {
   container: string;
   member: string | null;
   display_name: string;
   source_role: "imported_file" | "earlier_candidate" | "verified_original";
-  evidence: Record<string, unknown>;
-};
-export type SegmentSource = {
-  ordinal: number;
-  source_version_id: string;
-  source_segment_id: string;
-  start?: number;
-  end_exclusive?: number;
-  evidence_kind: "exact" | "ordered_subsequence" | "manual";
   evidence: Record<string, unknown>;
 };
 type VersionOutput = {
@@ -349,23 +332,23 @@ function parseVersionOutput(
   output: VersionOutput,
   version: string,
   sha256: string,
+  verify: ReturnType<typeof sampleVerifier>,
 ): {
   manifest: Manifest;
   presentation?: Presentation;
   analysis?: TrackAnalysis;
 } {
-  // A failure before the manifest exists means the XML itself is unusable;
-  // later failures are validation errors and must abort the publish.
-  const state = { built: false };
-  try {
-    return withDocument(output.raw, (doc) => {
-      const data = readTrackData(doc);
+  return withCheckedVersion(
+    output.path,
+    output.raw,
+    (doc, checked) => {
+      const { data } = checked;
+      if (output.sources) verify(checked, output.sources);
       const manifest = buildManifest(
         doc,
         (n) => stableId(`${version}:segment:${n}`),
         data,
       );
-      state.built = true;
       if (manifest.status === "ready") {
         if (output.segment_ids) {
           if (
@@ -397,11 +380,11 @@ function parseVersionOutput(
             ? analyzeDocument(doc, data)
             : undefined,
       };
-    });
-  } catch (error) {
-    if (state.built) throw error;
-    return { manifest: unavailableManifest(error) };
-  }
+    },
+    output.origin === "imported" && output.location?.member !== null
+      ? (error) => ({ manifest: unavailableManifest(error) })
+      : undefined,
+  );
 }
 /** Called inside one reserved transaction. All outputs and pointer changes commit together. */
 export function publishVersions(
@@ -451,6 +434,7 @@ export function publishVersions(
       `${request.archive_id}:operation:${request.request_key}`,
     ),
     created = new Date().toISOString();
+  const verify = sampleVerifier(db, request.kind);
   const prepared = request.outputs.map((output, index) => {
     const old = output.entry_id ? before.get(output.entry_id) : undefined;
     if (output.entry_id && !old)
@@ -488,7 +472,7 @@ export function publishVersions(
       throw new AppError("USER_INPUT", "轨迹库条目必须是 KML");
     const parsed =
       output.kind === "version"
-        ? parseVersionOutput(db, output, version, entry.sha256)
+        ? parseVersionOutput(db, output, version, entry.sha256, verify)
         : undefined;
     return {
       output,

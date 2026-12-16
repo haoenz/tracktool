@@ -167,6 +167,8 @@ tracktool archive rebuild             # SQLite → 聚合 KML
 tracktool archive recover             # 完成中断文件操作
 ```
 
+`kml push` 和 `archive import-zip` 在预演和入库时逐段检查时间、方向、`gx:SimpleArrayData` 和两步路 `GxTrackExtendedData`。这些字段可整段省略，存在时记录数须与该段点数一致。时间戳不能为空。两步路记录以分号分隔，前两列须为有限数值，速度不能为负。单个点可以没有高程。逐点数据异常会阻止整批入库。分段、删点和简化导出时，保留点对应的扩展记录会整条保留。
+
 当前版本、默认展示或状态变化使日常导出过期；历史来源变化通过 storage_revision 使完整备份过期，解析缓存不影响修订。push/delete 不改 ZIP/集合。`--archive` 可指定归档目录或 SQLite 文件。
 
 `kml download` 不修改归档，默认下载当前版本完整原字节；`--entry-id` 可定位非活动来源条目，`--version` 指定该条目的历史版本，`--output` 为目录且不覆盖已有文件。`kml delete` 预览和执行都检查来源与待恢复操作依赖，删除只清理无引用对象。已有下载和备份保留，已删除历史只能从之前的完整备份恢复。

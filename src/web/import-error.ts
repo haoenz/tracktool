@@ -62,6 +62,8 @@ export function importError(
     return { label: "轨迹坐标无效", detail: message };
   if (/: Invalid timestamp /.test(message))
     return { label: "轨迹时间无效", detail: message };
+  if (/^第 \d+ 段/.test(message) || message.startsWith("地标级逐点数据"))
+    return { label: "逐点数据异常", detail: message };
   if (message.startsWith("只能上传一条 LineString，当前有"))
     return { label: "包含多条 LineString", detail: message };
   if (message.startsWith("LineString 至少需要两个点，当前有"))

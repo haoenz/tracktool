@@ -14,7 +14,7 @@ export type PlacemarkSamples = {
 export const placemarkGeometries =
   ".//gx:Track | .//kml:LineString | .//kml:Point | .//kml:Polygon | .//kml:Model[not(ancestor::gx:Track)] | .//kml:LinearRing";
 
-function sampleOwners(mark: XmlElement, renamed?: Map<string, string>) {
+export function sampleOwners(mark: XmlElement, renamed?: Map<string, string>) {
   const ns = { ...namespaces, kml: mark.doc.root.namespaceUri, tt: DISPLAY_NS };
   const geometries = mark
     .find(placemarkGeometries, ns)

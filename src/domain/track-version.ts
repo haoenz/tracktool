@@ -9,6 +9,28 @@ export type {
   SegmentManifest,
   Manifest,
 } from "../shared/track-edit.js";
+export type OperationKind =
+  | "import"
+  | "split_segment"
+  | "prune"
+  | "draw"
+  | "compose"
+  | "split_journey"
+  | "restore"
+  | "presentation"
+  | "source_link"
+  | "reindex_manifest"
+  | "set_tag"
+  | "fill_altitude";
+export type SegmentSource = {
+  ordinal: number;
+  source_version_id: string;
+  source_segment_id: string;
+  start?: number;
+  end_exclusive?: number;
+  evidence_kind: "exact" | "ordered_subsequence" | "manual";
+  evidence: Record<string, unknown>;
+};
 export function validatePresentation(
   input: unknown,
   segments: string[],

@@ -1,3 +1,4 @@
+import { seedLegacySamples } from "./legacy-samples.js";
 import { readTransaction } from "../../dist/node/infrastructure/archive/database.js";
 import {
   resolveTrack,
@@ -239,7 +240,7 @@ it("rebuilds old parser errors for empty time slots and preserves raw data and s
     db = new Database(archive),
     payload = deflateSync(raw);
   const schema = db.pragma("user_version", { simple: true });
-  db.transaction(() => addEntry(db, entry, raw, "Default"))();
+  db.transaction(() => seedLegacySamples(db, entry, raw, "Default"))();
   db.prepare("INSERT INTO kml_index VALUES (?,?, 'error', '{}', NULL, ?)").run(
     digest,
     2,

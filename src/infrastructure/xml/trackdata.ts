@@ -7,10 +7,25 @@ import {
 } from "../../domain/trackdata.js";
 import type { TrackData, TrackSegment } from "../../domain/trackdata.js";
 import { namespaces, xpathLiteral } from "./document.js";
+import {
+  markArrays,
+  segmentSamples,
+  type PointSamples,
+} from "./point-samples.js";
 import { displayMetadata } from "./display-metadata.js";
 
 const text = (node: { content: string } | null) => node?.content.trim() ?? "";
-export function readTrackData(doc: XmlDocument, source = ""): TrackData {
+/** Keep historical reads tolerant. Imports and version publication require aligned samples. */
+export function readCheckedTrack(doc: XmlDocument, source = "") {
+  const samples: PointSamples[] = [];
+  const data = readTrackData(doc, source, samples);
+  return { data, samples };
+}
+export function readTrackData(
+  doc: XmlDocument,
+  source = "",
+  samples?: PointSamples[],
+): TrackData {
   const uri = doc.root.namespaceUri;
   if (!uri)
     throw new AppError("USER_INPUT", "Expected a namespaced KML document");
@@ -40,6 +55,7 @@ export function readTrackData(doc: XmlDocument, source = ""): TrackData {
   let totalPoints = 0;
   for (const [i, placemark] of placemarks.entries()) {
     if (!(placemark instanceof XmlElement)) continue;
+    const arrays = samples ? markArrays(placemark) : undefined;
     const name = text(placemark.get("kml:name", ns)),
       segments: TrackSegment[] = [];
     for (const element of placemark.find(
@@ -119,8 +135,18 @@ export function readTrackData(doc: XmlDocument, source = ""): TrackData {
           `${location}: Empty line geometry; no coordinates`,
         );
       let time: BigInt64Array | null = null;
+      const times = gx ? element.find("kml:when | gx:when", ns) : [];
+      if (samples)
+        samples.push(
+          segmentSamples(
+            element,
+            count,
+            samples.length,
+            times,
+            arrays?.get(element.attr("id")?.content ?? ""),
+          ),
+        );
       if (gx) {
-        const times = element.find("kml:when | gx:when", ns);
         if (times.length && times.length === count) {
           time = new BigInt64Array(count);
           let missing = false;

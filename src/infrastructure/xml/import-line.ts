@@ -1,6 +1,6 @@
 import { AppError } from "../../domain/errors.js";
 import { withDocument, namespaces } from "./document.js";
-import { readTrackData } from "./trackdata.js";
+import { readCheckedTrack } from "./trackdata.js";
 
 export function importLine(
   bytes: Uint8Array,
@@ -32,7 +32,9 @@ export function importLine(
     const lines = count("//kml:LineString");
     if (lines === 0) fail("KML 中没有 LineString");
     if (lines > 1) fail(`只能上传一条 LineString，当前有 ${lines} 条`);
-    const segments = readTrackData(doc).tracks.flatMap((t) => t.segments);
+    const segments = readCheckedTrack(doc).data.tracks.flatMap(
+      (t) => t.segments,
+    );
     if (segments.length !== 1 || segments[0]!.kind !== "LineString")
       fail("LineString 无法解析，请检查坐标格式");
     const points = segments[0]!.longitude.length;

@@ -4,7 +4,7 @@ import { analyzeTrack } from "../../domain/track-analysis.js";
 import { executeEdit, readContent } from "./edit.js";
 import { composeGroups, editSegments } from "./segment-edit.js";
 import { parentPort } from "node:worker_threads";
-import { readTrackData } from "./trackdata.js";
+import { readTrackData, readCheckedTrack } from "./trackdata.js";
 import { pointCount } from "../../domain/trackdata.js";
 import { executeXml, withDocument } from "./document.js";
 import { AppError, errorInfo } from "../../domain/errors.js";
@@ -38,7 +38,7 @@ function run(
   if (operation.kind === "import-summary")
     return {
       result: withDocument(bytes, (doc) => {
-        const data = readTrackData(doc, operation.source);
+        const { data } = readCheckedTrack(doc, operation.source);
         const points = pointCount(data);
         if (!points) throw new AppError("USER_INPUT", "KML 中没有有效轨迹点");
         return {

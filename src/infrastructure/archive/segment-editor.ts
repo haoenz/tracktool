@@ -132,7 +132,7 @@ export async function prepareSegmentEdit(
       archive_id: request.archive_id,
       request_key: request.request_key,
       kind: request.operation.kind,
-      algorithm_version: "segments-v1",
+      algorithm_version: "segments-v2",
       params: { operation: request.operation },
       inputs: [request.target],
       historical_inputs: request.sources

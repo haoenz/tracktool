@@ -55,12 +55,12 @@ type WirePublish = Omit<PublishRequest, "outputs"> & {
   )[];
 };
 type Manifest = Omit<EditPreview, "preview_sha256"> & {
-  algorithm_version: "edit-preview-v1";
+  algorithm_version: "edit-preview-v2";
   request: EditRequest;
   publish?: WirePublish;
   objects: { sha256: string; size: number }[];
 };
-const SPLIT_JOURNEY_ALGORITHM = "split-journey-v2";
+const SPLIT_JOURNEY_ALGORITHM = "split-journey-v3";
 const noChanges = (): SegmentEditResult["changes"] => ({
   added_points: 0,
   removed_points: 0,
@@ -540,7 +540,7 @@ export class EditPreviews {
       archive_id: request.archive_id,
       created_at: new Date(this.now()).toISOString(),
       expires_at: new Date(this.now() + 86400000).toISOString(),
-      algorithm_version: "edit-preview-v1",
+      algorithm_version: "edit-preview-v2",
       request,
       operation: request.operation,
       before,
@@ -624,8 +624,8 @@ export class EditPreviews {
     });
     if (Date.parse(m.expires_at) < this.now())
       fail("PREVIEW_EXPIRED", "预览已过期，请重新预览");
-    if (m.algorithm_version !== "edit-preview-v1")
-      fail("PREVIEW_CHANGED", "预览算法版本不再支持");
+    if (m.algorithm_version !== "edit-preview-v2")
+      fail("PREVIEW_CHANGED", "编辑规则已更新，请重新预览");
     if (
       m.request.operation.kind === "split_journey" &&
       m.publish?.algorithm_version !== SPLIT_JOURNEY_ALGORITHM

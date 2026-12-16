@@ -23,7 +23,6 @@ import { EditError, editReceipt } from "./archive/edit-receipt.js";
 import { EditPreviews } from "./archive/edit-previews.js";
 import { archiveId } from "./archive/versions.js";
 import { fillEndpointLocations } from "./archive/endpoint-locations.js";
-import { readZip } from "./archive/zip.js";
 import { GoogleElevation } from "./elevation.js";
 import { GoogleGeocode } from "./geocode.js";
 import { ImportPreviewCache } from "./import-preview-cache.js";
@@ -465,7 +464,6 @@ export class BusinessRunner implements WorkRunner {
               if ((error as NodeJS.ErrnoException).code !== "ENOENT")
                 throw error;
             }
-            if (kind === "import-zip") await readZip(first, () => {});
           }
           output.data = await kml.archiveOperation(ctx, {
             kind: "init",
