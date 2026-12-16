@@ -189,20 +189,20 @@ export function overviewRoutes(
         .object({
           version: OverviewVersion,
           ids: ids.optional(),
-          hiddenTunnels: ids,
+          showTunnels: z.boolean().default(true),
           compact: z.boolean().optional(),
         })
         .strict()
         .parse(request.body);
       const service = await required();
-      if (body.compact && !body.ids && !body.hiddenTunnels.length) {
+      if (body.compact && !body.ids && body.showTunnels) {
         const { bounds, summary } = await service.manifest(body.version);
         return { bounds, count: summary.valid };
       }
       const result = await service.selectionBounds(
         body.version,
         body.ids,
-        body.hiddenTunnels,
+        body.showTunnels,
       );
       return body.compact
         ? {

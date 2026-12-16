@@ -584,6 +584,11 @@ export function mapStyle(
       });
     }
   }
+  const tunnelFilter = [
+    "any",
+    state.style.tracks.showTunnels,
+    ["!=", ["get", "gapReason"], "tunnel"],
+  ];
   // Fixed order: foundation, optional geometry, ordinary annotation, themes, user tracks.
   return {
     version: 8,
@@ -601,22 +606,7 @@ export function mapStyle(
         id: "track-lines",
         type: "line",
         source: "tracks",
-        filter: [
-          "all",
-          ["==", ["geometry-type"], "LineString"],
-          [
-            "!",
-            [
-              "all",
-              ["==", ["get", "gapReason"], "tunnel"],
-              [
-                "in",
-                ["get", "trackId"],
-                ["literal", state.style.tracks.hiddenTunnelEntries],
-              ],
-            ],
-          ],
-        ],
+        filter: ["all", ["==", ["geometry-type"], "LineString"], tunnelFilter],
         layout: { "line-cap": "round", "line-join": "round" },
         paint: {
           "line-color": state.style.tracks.current.color,
@@ -627,22 +617,7 @@ export function mapStyle(
         id: "track-points",
         type: "circle",
         source: "tracks",
-        filter: [
-          "all",
-          ["==", ["geometry-type"], "Point"],
-          [
-            "!",
-            [
-              "all",
-              ["==", ["get", "gapReason"], "tunnel"],
-              [
-                "in",
-                ["get", "trackId"],
-                ["literal", state.style.tracks.hiddenTunnelEntries],
-              ],
-            ],
-          ],
-        ],
+        filter: ["all", ["==", ["geometry-type"], "Point"], tunnelFilter],
         paint: {
           "circle-color": state.style.tracks.current.color,
           "circle-radius":

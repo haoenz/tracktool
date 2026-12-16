@@ -88,6 +88,48 @@ async function clickMapAt(page: Page, coordinate: [number, number]) {
   await page.mouse.click(point.x, point.y);
 }
 
+test("closing the editor releases map selection and drops the editing view", async ({
+  page,
+}) => {
+  await loaded(page);
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  await button("查看 Train/same.kml").click();
+  await expect.poll(() => selectedTrackId(page)).toBeTruthy();
+  const id = await selectedTrackId(page);
+  const prompts: string[] = [];
+  page.on("dialog", async (dialog) => {
+    prompts.push(dialog.message());
+    await dialog.dismiss();
+  });
+  await button("编辑轨迹").click();
+  await expect(button("断开轨迹")).toBeVisible();
+  await button("打开轨迹列表").click();
+  await expect(page.locator("#map-panel")).toBeHidden();
+  await expect.poll(() => selectedTrackId(page)).toBe(id);
+  await tool(page, "轨迹库");
+  await button("编辑轨迹").click();
+  await button("断开轨迹").click();
+  await expect(
+    page.getByRole("heading", { name: "断开轨迹", exact: true }),
+  ).toBeVisible();
+  await tool(page, "设置");
+  await tool(page, "轨迹库");
+  await button("编辑轨迹").click();
+  await expect(button("断开轨迹")).toBeVisible();
+  await page.goBack();
+  await expect(button("设置")).toHaveAttribute("aria-expanded", "true");
+  await tool(page, "轨迹库");
+  await button("编辑轨迹").click();
+  await expect(button("断开轨迹")).toBeVisible();
+  await clickMapAt(page, [101, 27]);
+  await expect(page.locator("#map-panel")).toBeVisible();
+  await expect.poll(() => selectedTrackId(page)).not.toBe(id);
+  await page.keyboard.press("Escape");
+  await expect.poll(() => selectedTrackId(page)).toBe("");
+  expect(prompts).toEqual([]);
+});
+
 for (const width of [1280, 390]) {
   test(`selection survives panels and clears explicitly at ${width}px`, async ({
     page,

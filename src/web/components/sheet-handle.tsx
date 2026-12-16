@@ -30,6 +30,7 @@ export function SheetPanel({
   activePanel,
   value,
   onChange,
+  beforeClose,
   onClose,
   children,
   ...props
@@ -38,6 +39,7 @@ export function SheetPanel({
   activePanel: string | undefined;
   value: string;
   onChange: (value: string) => void;
+  beforeClose?: () => boolean;
   onClose: () => void;
 }) {
   const drag = useRef<{
@@ -68,7 +70,7 @@ export function SheetPanel({
   }, [activePanel, panel]);
   const close = () => {
     const element = panel.current;
-    if (!element || closing.current) return;
+    if (!element || closing.current || beforeClose?.() === false) return;
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
       onClose();
       return;

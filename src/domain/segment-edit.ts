@@ -2,6 +2,7 @@ import { AppError } from "./errors.js";
 import type { Presentation, SegmentManifest } from "./track-version.js";
 import {
   SegmentEditSchema,
+  type GapReason,
   type SegmentEdit,
   type PointRange,
 } from "../shared/track-edit.js";
@@ -77,21 +78,27 @@ export function keptRanges(removed: PointRange[], count: number): PointRange[] {
     );
   return kept;
 }
-/** Preserve endpoint annotations on the first/last child; new internal gaps remain unclassified. */
+/** Move existing endpoint annotations to the children that retain those endpoints. */
 export function splitSettings(
   settings: Presentation,
   id: string,
   children: string[],
+  reasons: (GapReason | undefined)[],
 ): Presentation {
   return {
     ...settings,
     order: settings.order.flatMap((s) => (s === id ? children : [s])),
     ignored: settings.ignored.flatMap((s) => (s === id ? children : [s])),
-    gaps: settings.gaps.map((e) => ({
-      ...e,
-      from: e.from === id ? children.at(-1)! : e.from,
-      to: e.to === id ? children[0]! : e.to,
-    })),
+    gaps: [
+      ...settings.gaps.map((e) => ({
+        ...e,
+        from: e.from === id ? children.at(-1)! : e.from,
+        to: e.to === id ? children[0]! : e.to,
+      })),
+      ...reasons.flatMap((reason, i) =>
+        reason ? [{ from: children[i]!, to: children[i + 1]!, reason }] : [],
+      ),
+    ],
   };
 }
 export function insertSettings(

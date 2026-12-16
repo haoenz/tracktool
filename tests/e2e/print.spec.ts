@@ -63,12 +63,21 @@ for (const basemap of ["vector", "amap-road"]) {
       );
       const browsing = await camera(page);
       await hideAllTracks(page);
+      await tool(page, "设置");
+      await page.getByRole("button", { name: "轨迹样式", exact: true }).click();
+      await page.getByRole("switch", { name: "显示隧道连接线" }).uncheck();
       await tool(page, "出图");
       await expect(page.getByText("轨迹概览", { exact: true })).toBeVisible();
       await expect(page.locator(".map-stage.print")).toHaveCount(0);
       await page.getByLabel("标题", { exact: true }).fill("上海附近");
       await page.getByLabel("输出宽度（像素）").fill("1001");
+      const bounds = page.waitForRequest((request) =>
+        request.url().endsWith("/api/overview/selection-bounds"),
+      );
       await range(page);
+      expect((await bounds).postDataJSON()).toMatchObject({
+        showTunnels: false,
+      });
       await expect(previewButton(page)).toBeEnabled();
       await expect(page.getByText("轨迹库中的全部轨迹")).toBeVisible();
       await expect(
@@ -161,6 +170,7 @@ for (const basemap of ["vector", "amap-road"]) {
         title: "上海附近",
         output: { width: 1001, height: 751 },
         tracks: [],
+        style: { tracks: { showTunnels: false } },
       });
       expect(payload.scope.ids.toSorted()).toEqual(
         fixtures

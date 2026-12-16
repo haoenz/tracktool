@@ -94,6 +94,15 @@ export function editTracks(
       geojson: {
         type: "FeatureCollection",
         features: [
+          // Draw the connections first so a focused gap stays visible above its tunnel line.
+          {
+            type: "Feature",
+            properties: {},
+            geometry: {
+              type: "MultiLineString",
+              coordinates: geometry.connections.map(unwrap),
+            },
+          },
           ...geometry.segments.map((s): Feature => ({
             type: "Feature",
             properties: {
@@ -110,14 +119,6 @@ export function editTracks(
                     coordinates: [unwrap(s.coordinates)],
                   },
           })),
-          {
-            type: "Feature",
-            properties: {},
-            geometry: {
-              type: "MultiLineString",
-              coordinates: [...geometry.connections.map(unwrap)],
-            },
-          },
         ],
       },
     },

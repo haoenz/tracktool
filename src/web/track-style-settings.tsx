@@ -10,7 +10,13 @@ import {
   TRACK_STYLES,
 } from "../shared/track-style.js";
 import type { MapState } from "../shared/map-state.js";
-import { Button, Input, InputNumber, Select } from "./components/controls.js";
+import {
+  Button,
+  Input,
+  InputNumber,
+  Select,
+  Switch,
+} from "./components/controls.js";
 
 function WidthControl({
   label,
@@ -95,6 +101,23 @@ export function TrackStyleSettings({
       <fieldset className="settings-group">
         <legend>全部轨迹</legend>
         <div className="settings-track-fields">
+          <div className="flex items-center justify-between gap-3">
+            <label
+              className="settings-choice-label cursor-pointer"
+              htmlFor="show-tunnel-connections"
+            >
+              显示隧道连接线
+            </label>
+            <Switch
+              id="show-tunnel-connections"
+              checked={style.showTunnels}
+              onCheckedChange={(show) =>
+                change((next) => {
+                  next.style.tracks.showTunnels = show;
+                })
+              }
+            />
+          </div>
           <WidthControl
             label="全部轨迹线宽"
             value={style.width}

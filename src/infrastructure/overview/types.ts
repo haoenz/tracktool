@@ -78,5 +78,5 @@ export type OverviewCommand =
       root: string;
       version: string;
       ids: string[];
-      hiddenTunnels: string[];
+      showTunnels: boolean;
     };

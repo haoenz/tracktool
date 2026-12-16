@@ -72,7 +72,6 @@ async function run(command: OverviewCommand) {
     };
   const { manifest } = snapshot;
   if (command.op === "bounds") {
-    const hidden = new Set(command.hiddenTunnels);
     const selected = new OverviewExtent();
     for (const id of command.ids) {
       const track =
@@ -83,7 +82,7 @@ async function run(command: OverviewCommand) {
           "部分可见轨迹已更新，请刷新轨迹库后重试",
         );
       selected.includeSnapshot(track.visible);
-      if (!hidden.has(id)) selected.includeSnapshot(track.tunnels);
+      if (command.showTunnels) selected.includeSnapshot(track.tunnels);
     }
     return selected.bounds();
   }

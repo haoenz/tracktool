@@ -111,6 +111,23 @@ app.post("/api/test/edit-fixture", async (request) => {
   );
   return transaction(archive, true, (db) => addEntry(db, name, raw, "Default"));
 });
+app.post("/api/test/drift-fixture", async () => {
+  const name = `Default/2026-10-14 漂移测试-${randomUUID()}.kml`;
+  const offsets = [
+    0, 0, 0, 0, 130, 130, 120, 110, 110, 0, 0, 0, -92, -92, -92, -92, -92, -92,
+    0, 0,
+  ];
+  const times = offsets.map((_, i) => {
+    const seconds = i < 4 ? i * 40 : 120 + (i - 3) * 10;
+    return new Date(Date.UTC(2026, 9, 14, 8, 0, seconds)).toISOString();
+  });
+  const raw = Buffer.from(
+    kmlRoot(
+      `<Document><Placemark><gx:Track>${times.map((t) => `<when>${t}</when>`).join("")}${offsets.map((x) => `<gx:coord>${120 + x / 100000} 30 0</gx:coord>`).join("")}</gx:Track></Placemark></Document>`,
+    ),
+  );
+  return transaction(archive, true, (db) => addEntry(db, name, raw, "Default"));
+});
 app.post("/api/test/breakpoint-fixture", async () => {
   const name = `Default/2026-10-14 断点测试-${randomUUID()}.kml`;
   const gaps = new Map<number, [number, number]>([

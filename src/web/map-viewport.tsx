@@ -109,6 +109,8 @@ export const MapViewport = memo(
         if (map.map.getLayer(layer!)) {
           const color: unknown[] = [
             "case",
+            ["==", ["get", "segment_id"], "ux-drift-focus"],
+            "#9333ea",
             ["==", ["get", "segment_id"], "ux-delete"],
             "#dc2626",
             ["==", ["get", "segment_id"], "ux-add"],
@@ -144,7 +146,11 @@ export const MapViewport = memo(
       if (map.map.getLayer("track-points")) {
         map.map.setPaintProperty("track-points", "circle-radius", [
           "case",
-          ["==", ["get", "segment_id"], "ux-located"],
+          [
+            "in",
+            ["get", "segment_id"],
+            ["literal", ["ux-located", "ux-drift-focus"]],
+          ],
           7 * map.displayScale,
           (map.state.style.tracks.current.width / 2) * map.displayScale,
         ]);

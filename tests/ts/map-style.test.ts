@@ -2,7 +2,11 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createRequire } from "node:module";
 import type { SymbolLayerSpecification } from "maplibre-gl";
 import { MAP_CATALOG } from "../../src/shared/map-catalog.js";
-import { defaultMapState, type MapState } from "../../src/shared/map-state.js";
+import {
+  defaultMapState,
+  MapStyleSchema,
+  type MapState,
+} from "../../src/shared/map-state.js";
 import type { MapConfig, MapPreset } from "../../src/shared/map.js";
 import {
   canvasCrs,
@@ -548,26 +552,45 @@ describe("map content controls", () => {
   });
 });
 
-it("hides only the selected journey's tunnel features and keeps the preference in print documents", async () => {
+it("hides tunnel lines and points across all journeys and keeps the preference in print documents", async () => {
   const { printDocument, PrintDocumentSchema } =
     await import("../../src/shared/print.js");
   const state = defaultMapState();
-  state.style.tracks.hiddenTunnelEntries = ["journey-a"];
+  state.style.tracks.showTunnels = false;
   const style = mapStyle(state, config());
   expect(styleSpec.validateStyleMin(style)).toEqual([]);
-  const layer = style.layers.find((layer) => layer.id === "track-lines")!;
-  const compiled = styleSpec.createExpression(
-    "filter" in layer ? layer.filter : undefined,
-  );
-  if (compiled.result !== "success")
-    throw new Error(JSON.stringify(compiled.value));
-  const visible = (properties: Record<string, unknown>) =>
-    compiled.value.evaluate({ zoom: 10 }, { type: 2, properties });
-  expect(visible({ trackId: "journey-a", gapReason: "tunnel" })).toBe(false);
-  expect(visible({ trackId: "journey-b", gapReason: "tunnel" })).toBe(true);
-  expect(visible({ trackId: "journey-a" })).toBe(true);
+  for (const [id, type] of [
+    ["track-lines", 2],
+    ["track-points", 1],
+  ] as const) {
+    const layer = style.layers.find((layer) => layer.id === id)!;
+    const compiled = styleSpec.createExpression(
+      "filter" in layer ? layer.filter : undefined,
+    );
+    if (compiled.result !== "success")
+      throw new Error(JSON.stringify(compiled.value));
+    const visible = (properties: Record<string, unknown>) =>
+      compiled.value.evaluate({ zoom: 10 }, { type, properties });
+    for (const trackId of ["journey-a", "journey-b"]) {
+      expect(visible({ trackId, gapReason: "tunnel" })).toBe(false);
+      expect(visible({ trackId })).toBe(true);
+    }
+  }
   const document = PrintDocumentSchema.parse(
     JSON.parse(JSON.stringify(printDocument(state, "archive", []))),
   );
-  expect(document.style.tracks.hiddenTunnelEntries).toEqual(["journey-a"]);
+  expect(document.style.tracks.showTunnels).toBe(false);
+});
+
+it("uses the global default when loading a legacy per-journey tunnel preference", () => {
+  const { tracks, ...style } = defaultMapState().style;
+  const legacyTracks = {
+    width: 5,
+    categories: tracks.categories,
+    current: tracks.current,
+    hiddenTunnelEntries: ["journey-a"],
+  };
+  expect(
+    MapStyleSchema.parse({ ...style, tracks: legacyTracks }).tracks,
+  ).toEqual({ ...tracks, width: 5, showTunnels: true });
 });

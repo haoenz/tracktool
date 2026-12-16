@@ -20,6 +20,8 @@ import type {
   EditRequest,
   EntrySnapshot,
   GapCandidate,
+  GapReason,
+  PointRange,
   Presentation,
   TrackDetail,
   VersionRef,
@@ -40,7 +42,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "./components/ui/select.js";
-import { DisplaySettings } from "./display-settings.js";
+import { DisplaySettings, gapReasonOptions } from "./display-settings.js";
+import { DriftReviewList, type DriftReview } from "./drift-review.js";
+import { distanceMeters, formatDistance } from "./edit-distance.js";
 import { useEditSnapshot } from "./edit-snapshot.js";
 import { importError } from "./import-error.js";
 import {
@@ -65,19 +69,6 @@ const editActions: Record<string, string> = {
 // Draw mode colors the track before and after the insertion point differently.
 const drawBeforeColor = "#0891b2";
 const drawAfterColor = "#9333ea";
-const distanceMeters = (a: [number, number], b: [number, number]) => {
-  const rad = Math.PI / 180;
-  const h =
-    Math.sin(((b[1] - a[1]) * rad) / 2) ** 2 +
-    Math.cos(a[1] * rad) *
-      Math.cos(b[1] * rad) *
-      Math.sin(((b[0] - a[0]) * rad) / 2) ** 2;
-  return 6371008.8 * 2 * Math.asin(Math.sqrt(Math.min(1, h)));
-};
-const formatDistance = (meters: number) =>
-  meters < 1000
-    ? `${Math.round(meters)} m`
-    : `${(meters / 1000).toFixed(2)} 公里`;
 const formatInterval = (seconds: number) => {
   const s = Math.round(seconds);
   if (s < 60) return `${s} 秒`;
@@ -90,6 +81,11 @@ const formatGapRatio = new Intl.NumberFormat("zh-CN", {
   notation: "compact",
 });
 const gapSearchLabels = { standard: "标准", sensitive: "灵敏" };
+type Breakpoint = {
+  automatic: boolean;
+  candidate?: GapCandidate;
+  reason?: GapReason;
+};
 
 function BreakpointSearch({
   sensitive,
@@ -190,7 +186,6 @@ function TrackEditor({
   const [entryId, setEntry] = useState(initialEntry),
     [segmentId, setSegment] = useState(""),
     [mode, setMode] = useState(""),
-    [indices, setIndices] = useState(""),
     [start, setStart] = useState(0),
     [end, setEnd] = useState(0),
     [drawing, setDrawing] = useState<[number, number][]>([]),
@@ -200,7 +195,6 @@ function TrackEditor({
     [draftSettings, setSettings] = useState<Presentation>(),
     [settingsRef, setSettingsRef] = useState(""),
     [error, setError] = useState(""),
-    [note, setNote] = useState(""),
     [busy, setBusy] = useState(false),
     [directSave, setDirectSave] = useState(false),
     [preview, setPreview] = useState<EditPreview>(),
@@ -213,8 +207,8 @@ function TrackEditor({
   }>();
   const [locatedBreak, setLocatedBreak] = useState<number>();
   const [sensitiveGaps, setSensitiveGaps] = useState(false);
-  const [automaticBreaks, setAutomaticBreaks] = useState(
-    () => new Map<number, GapCandidate | undefined>(),
+  const [breakpoints, setBreakpoints] = useState(
+    () => new Map<number, Breakpoint>(),
   );
   const [journeys, setJourneys] = useState<SplitJourney[]>([]);
   const [drawMethod, setDrawMethod] = useState("map");
@@ -226,13 +220,16 @@ function TrackEditor({
   const [importFailure, setImportFailure] = useState("");
   const [importDragging, setImportDragging] = useState(false);
   const [taskId, taskLink] = useState<string | null>(null);
-  const [editTouched, setEditTouched] = useState(false);
   const rangeAnchor = useRef<number | undefined>(undefined);
   const importInput = useRef<HTMLInputElement>(null);
   const importDragDepth = useRef(0);
-  const [candidates, setCandidates] = useState<
-    { start: number; end: number }[]
-  >([]);
+  const [review, setReview] = useState<DriftReview>();
+  const pruneRanges = review
+    ? review.ranges.filter((r) => review.selected.has(r.start))
+    : end > start
+      ? [{ start, end }]
+      : [];
+  const pruneCount = pruneRanges.reduce((n, r) => n + r.end - r.start, 0);
   const [tag, setTag] = useState<string>();
   const config = useQuery({
     queryKey: ["work-bootstrap"],
@@ -295,6 +292,9 @@ function TrackEditor({
     setSettings(structuredClone(d.settings));
     setSettingsRef(`${d.entry.entry_id}:${d.entry.generation}`);
     setSegment(d.settings.order[0] ?? "");
+    setReview(undefined);
+    setBreakpoints(new Map());
+    setLocatedBreak(undefined);
     setAfter(d.settings.order[0] ?? null);
     setJourneys([
       {
@@ -338,16 +338,15 @@ function TrackEditor({
         }
       }
       setPreview(undefined);
-      setIndices("");
-      setAutomaticBreaks(new Map());
+      setBreakpoints(new Map());
+      setLocatedBreak(undefined);
       setDrawing([]);
-      setCandidates([]);
+      setReview(undefined);
       if (view === "display") setMode("");
       setStart(0);
       setEnd(0);
       setTag(undefined);
       setDirectSave(false);
-      setEditTouched(false);
       toast.success("编辑已保存，旧版本保留在历史中。", { id: t.id });
       void cache.invalidateQueries({ queryKey: ["track-detail"] });
       void cache.invalidateQueries({ queryKey: ["track-history"] });
@@ -363,15 +362,23 @@ function TrackEditor({
       ? draftSettings
       : d?.settings;
   const draftDirty =
-    !!tag ||
-    (mode === "split_journey" && editTouched) ||
+    (!!tag && tag !== tagData.data?.tag) ||
+    (mode === "split_journey" &&
+      !!d &&
+      !!journeys[0] &&
+      (journeys.length > 1 ||
+        !!journeys[0].tag ||
+        journeyName(journeys[0]) !==
+          d.entry.path
+            .split("/")
+            .at(-1)!
+            .replace(/\.kml$/i, "-行程1"))) ||
     !!preview ||
     !!drawing.length ||
-    !!indices.trim() ||
+    breakpoints.size > 0 ||
     end > start ||
-    !!candidates.length ||
+    !!review ||
     (!!settings && !!d && !samePresentation(settings, d.settings));
-  const draftKey = `editor:${entryId}`;
   useEffect(() => {
     if (!mode || view === "history") return;
     onHeaderChange?.({
@@ -387,16 +394,17 @@ function TrackEditor({
     });
     return () => onHeaderChange?.(undefined);
   }, [view, mode, busy, active, d, draftDirty, onHeaderChange]);
+  const saving =
+    (busy && (directSave || !!preview)) ||
+    (!!taskId &&
+      (task.isPending ||
+        (!!active && task.data?.request.operation === "track:apply")));
   useEffect(() => {
-    workspace.draft?.(draftKey, draftDirty);
-    return () => workspace.draft?.(draftKey, false);
-  }, [workspace.draft, draftKey, draftDirty]);
+    workspace.editorStatus(saving ? "saving" : draftDirty ? "dirty" : "clean");
+    return () => workspace.editorStatus("clean");
+  }, [workspace.editorStatus, draftDirty, saving]);
   const currentTag = tagData.data?.tag;
-  const breaks = indices
-    .split(/[,，\s]+/)
-    .filter(Boolean)
-    .map(Number)
-    .sort((a, b) => a - b);
+  const breaks = [...breakpoints].sort(([a], [b]) => a - b);
   const journeySegments = journeys.map(
     (journey, index) =>
       settings?.order.slice(
@@ -499,8 +507,7 @@ function TrackEditor({
     (mode === "split_segment"
       ? breaks.length > 0
       : mode === "prune"
-        ? candidates.length > 0 ||
-          (end > start && rangeAnchor.current === undefined)
+        ? pruneRanges.length > 0 && rangeAnchor.current === undefined
         : mode === "draw"
           ? drawing.length >= 2 && (drawMethod === "map" || !!importKml)
           : mode === "set_tag"
@@ -545,24 +552,32 @@ function TrackEditor({
     return `${[category ?? "Default", ...folders].join("/")}/${name.replace(/[\\/]/g, "-").replace(/\.kml$/i, "")}.kml`;
   }
   function clearSelection() {
-    setIndices("");
-    setAutomaticBreaks(new Map());
+    setBreakpoints(new Map());
+    setLocatedBreak(undefined);
     setStart(0);
     setEnd(0);
-    setCandidates([]);
+    setReview(undefined);
     rangeAnchor.current = undefined;
-    setNote("");
   }
-  function forgetAutomaticBreak(point: number) {
-    setAutomaticBreaks((previous) => {
-      if (!previous.has(point)) return previous;
+  function removeBreakpoint(point: number) {
+    setBreakpoints((previous) => {
       const next = new Map(previous);
       next.delete(point);
       return next;
     });
+    setLocatedBreak((located) => (located === point ? undefined : located));
+  }
+  function classifyBreakpoint(point: number, reason: GapReason | "unknown") {
+    setBreakpoints((previous) => {
+      const breakpoint = previous.get(point);
+      if (!breakpoint) return previous;
+      return new Map(previous).set(point, {
+        ...breakpoint,
+        reason: reason === "unknown" ? undefined : reason,
+      });
+    });
   }
   function resetDraft() {
-    setEditTouched(false);
     clearSelection();
     setDrawing([]);
     setImportKml("");
@@ -575,7 +590,6 @@ function TrackEditor({
     setPreview(undefined);
     taskLink(null);
     setError("");
-    setNote("");
     if (d) {
       setSettings(structuredClone(d.settings));
       setJourneys([
@@ -600,7 +614,6 @@ function TrackEditor({
     setDrawing([]);
     setImportDragging(false);
     setError("");
-    setNote("");
   }
   function acceptImport(file: File) {
     if (busy || active || preview) return;
@@ -655,7 +668,7 @@ function TrackEditor({
   }, [preview?.preview_id]);
   useEffect(() => {
     setLocatedBreak(undefined);
-  }, [entryId, segmentId, mode, indices, preview?.preview_id]);
+  }, [entryId, segmentId, mode, preview?.preview_id]);
   function locateAltitudePoint(point: {
     segment_id: string;
     longitude: number;
@@ -674,6 +687,7 @@ function TrackEditor({
     );
   }
   function chooseSegment(id: string) {
+    if (id === segmentId && review) return locateSegment(id);
     setSegment(id);
     clearSelection();
     locateSegment(id);
@@ -719,7 +733,6 @@ function TrackEditor({
             sources: [],
             operation,
           };
-    setNote("");
     const saveNow = [
       "split_segment",
       "prune",
@@ -756,20 +769,22 @@ function TrackEditor({
     if (!d || !settings) return;
     if (mode === "presentation")
       return make({ kind: "presentation", settings });
-    if (mode === "split_segment")
+    if (mode === "split_segment") {
+      const gap_annotations = breaks.flatMap(([point, { reason }]) =>
+        reason ? [{ after_point_index: point, reason }] : [],
+      );
       return make({
         kind: "split_segment",
         segment_id: segmentId,
-        after_point_indices: indices
-          .split(/[,，\s]+/)
-          .filter(Boolean)
-          .map(Number),
+        after_point_indices: breaks.map(([point]) => point),
+        ...(gap_annotations.length ? { gap_annotations } : {}),
       });
+    }
     if (mode === "prune")
       return make({
         kind: "prune",
         segment_id: segmentId,
-        ranges: candidates.length ? candidates : [{ start, end }],
+        ranges: pruneRanges,
       });
     if (mode === "draw")
       return make({
@@ -789,7 +804,7 @@ function TrackEditor({
       if (!tag) throw new Error("请选择活动标签");
       return make({ kind: "set_tag", tag });
     }
-    if (mode === "split_journey" && editTouched)
+    if (mode === "split_journey" && journeys.length > 1)
       return make({
         kind: "split_journey",
         outputs: journeys.map((j, i) => ({
@@ -812,6 +827,7 @@ function TrackEditor({
       busy ||
       active ||
       !mode ||
+      (mode === "prune" && review) ||
       (preview && !showBefore)
     )
       return;
@@ -849,17 +865,12 @@ function TrackEditor({
     if (!coords?.length) return;
     const best = nearestPoint(coords, p);
     if (mode === "split_segment" && best < coords.length - 1) {
-      setIndices((s) =>
-        [
-          ...(s
-            .split(/[,，\s]+/)
-            .filter(Boolean)
-            .includes(String(best))
-            ? s.split(/[,，\s]+/).filter((x) => x && x !== String(best))
-            : [...s.split(/[,，\s]+/).filter(Boolean), String(best)]),
-        ].join(","),
-      );
-      forgetAutomaticBreak(best);
+      setBreakpoints((previous) => {
+        const next = new Map(previous);
+        if (!next.delete(best)) next.set(best, { automatic: false });
+        return next;
+      });
+      setLocatedBreak(undefined);
     } else if (mode === "prune") {
       if (rangeAnchor.current === undefined) {
         rangeAnchor.current = best;
@@ -870,18 +881,15 @@ function TrackEditor({
         setEnd(Math.max(rangeAnchor.current, best) + 1);
         rangeAnchor.current = undefined;
       }
-      setCandidates([]);
     }
-    setNote("");
   }
   async function detect() {
     if (!d) return;
     if (mode === "prune") clearSelection();
-    else setNote("");
     const result = await api<{
       after_point_indices?: number[];
       candidates?: GapCandidate[];
-      ranges?: { start: number; end: number }[];
+      ranges?: PointRange[];
     }>("/api/tracks/detect", {
       archive_id: d.archive_id,
       target: reference(d.entry),
@@ -893,18 +901,17 @@ function TrackEditor({
           : {},
     });
     if (mode === "split_segment") {
-      const selected = new Set(breaks);
       const added = [...new Set(result.after_point_indices ?? [])].filter(
-        (point) => !selected.has(point),
+        (point) => !breakpoints.has(point),
       );
       if (added.length) {
         const byPoint = new Map(
           result.candidates?.map((point) => [point.after_point_index, point]),
         );
-        setIndices([...breaks, ...added].sort((a, b) => a - b).join(","));
-        setAutomaticBreaks((previous) => {
+        setBreakpoints((previous) => {
           const next = new Map(previous);
-          for (const point of added) next.set(point, byPoint.get(point));
+          for (const point of added)
+            next.set(point, { automatic: true, candidate: byPoint.get(point) });
           return next;
         });
       } else {
@@ -913,25 +920,21 @@ function TrackEditor({
         });
       }
     } else if (result.ranges?.length) {
-      setCandidates(result.ranges);
-      setStart(0);
-      setEnd(0);
-      setNote(
-        `检测到 ${result.ranges.length} 个候选范围；可逐项排除，检查后保存修改。`,
-      );
+      setReview({
+        ranges: result.ranges,
+        selected: new Set(result.ranges.map((r) => r.start)),
+      });
     } else {
       toast.info("未检测到候选漂移点。", { id: "no-drift-candidates" });
     }
   }
-  const pruneCount = candidates.length
-    ? candidates.reduce((n, r) => n + r.end - r.start, 0)
-    : Math.max(0, end - start);
 
   const segmentOptions =
     d?.segments.map((s) => ({
       value: s.segment_id,
       label: `段 ${s.ordinal + 1} · ${s.point_count} 点`,
     })) ?? [];
+  const { showTunnels } = workspace;
   let mapData = preview ? resultGeometry.data : geometry.data;
   if (!preview && view === "display" && geometry.data && settings) {
     const byId = new Map(
@@ -946,7 +949,6 @@ function TrackEditor({
         const a = byId.get(from)?.coordinates.at(-1),
           b = byId.get(to)?.coordinates[0];
         return reason === "tunnel" &&
-          !workspace.hiddenTunnelEntries.includes(entryId) &&
           !ignored.has(from) &&
           !ignored.has(to) &&
           a &&
@@ -956,45 +958,27 @@ function TrackEditor({
       }),
     };
   }
-  if (mapData && workspace.hiddenTunnelEntries.includes(entryId))
-    mapData = { ...mapData, connections: [] };
-  const visualDrawing = [...drawing];
-  const snapA = geometry.data?.segments
-      .find((s) => s.segment_id === snapStart)
-      ?.coordinates.at(-1),
-    snapB = geometry.data?.segments.find((s) => s.segment_id === snapEnd)
-      ?.coordinates[0];
-  if (visualDrawing.length && snapA) visualDrawing[0] = snapA;
-  if (visualDrawing.length > 1 && snapB)
-    visualDrawing[visualDrawing.length - 1] = snapB;
-  const drawn =
-    mapData && mode === "draw" && drawing.length && !preview
-      ? {
-          ...mapData,
-          segments: [
-            ...mapData.segments,
-            { segment_id: "new-drawing", coordinates: visualDrawing },
-          ],
-        }
-      : mapData;
+  if (mapData && !showTunnels) mapData = { ...mapData, connections: [] };
   const selectedGeometry = geometry.data?.segments.find(
     (s) => s.segment_id === segmentId,
   );
   const coords = selectedGeometry?.coordinates ?? [];
   const segmentTimes = selectedGeometry?.time_us;
   const breakRows = breaks
-    .map((point) => {
+    .map(([point, { automatic, candidate, reason }]) => {
       const from = coords[point],
         to = coords[point + 1],
         start = segmentTimes?.[point],
         end = segmentTimes?.[point + 1];
-      const candidate = automaticBreaks.get(point);
+      const coordinates: [[number, number], [number, number]] | undefined =
+        from && to ? [from, to] : undefined;
       const timeRatio = candidate?.time_ratio ?? null;
       const distanceRatio = candidate?.distance_ratio ?? null;
       return {
         point,
-        coordinates: from && to ? [from, to] : undefined,
-        automatic: automaticBreaks.has(point),
+        coordinates,
+        automatic,
+        reason,
         meters:
           candidate?.meters ??
           (from && to ? distanceMeters(from, to) : undefined),
@@ -1017,46 +1001,97 @@ function TrackEditor({
         b.priority - a.priority ||
         a.point - b.point,
     );
+  if (mapData && !preview && mode === "split_segment" && breakRows.length) {
+    let start = 0;
+    const pieces = [...breaks.map(([point]) => point + 1), coords.length].map(
+      (end) => {
+        const coordinates = coords.slice(start, end);
+        start = end;
+        return { segment_id: segmentId, coordinates };
+      },
+    );
+    const tunnels =
+      showTunnels && !settings?.ignored.includes(segmentId)
+        ? breakRows.flatMap(({ reason, coordinates }) => {
+            if (reason !== "tunnel" || !coordinates) return [];
+            const [from, to] = coordinates;
+            return from[0] === to[0] && from[1] === to[1] ? [] : [coordinates];
+          })
+        : [];
+    mapData = {
+      ...mapData,
+      segments: mapData.segments.flatMap((s) =>
+        s.segment_id === segmentId ? pieces : [s],
+      ),
+      connections: [...mapData.connections, ...tunnels],
+    };
+  }
+  const visualDrawing = [...drawing];
+  const snapA = geometry.data?.segments
+      .find((s) => s.segment_id === snapStart)
+      ?.coordinates.at(-1),
+    snapB = geometry.data?.segments.find((s) => s.segment_id === snapEnd)
+      ?.coordinates[0];
+  if (visualDrawing.length && snapA) visualDrawing[0] = snapA;
+  if (visualDrawing.length > 1 && snapB)
+    visualDrawing[visualDrawing.length - 1] = snapB;
+  const drawn =
+    mapData && mode === "draw" && drawing.length && !preview
+      ? {
+          ...mapData,
+          segments: [
+            ...mapData.segments,
+            { segment_id: "new-drawing", coordinates: visualDrawing },
+          ],
+        }
+      : mapData;
   const locatedBreakLine =
     mode === "split_segment" && !preview && locatedBreak !== undefined
       ? breakRows.find(({ point }) => point === locatedBreak)?.coordinates
       : undefined;
+  // Repeated fixes form a zero-length line, so draw them as a single point.
+  function driftCoordinates(range: PointRange) {
+    const points = coords.slice(range.start, range.end);
+    const first = points[0];
+    return first && points.every(([x, y]) => x === first[0] && y === first[1])
+      ? [first]
+      : points;
+  }
+  const focusedDrift =
+    mode === "prune" && !preview && review?.located
+      ? driftCoordinates(review.located)
+      : [];
   const marked =
     !preview && mode === "prune"
-      ? (candidates.length ? candidates : [{ start, end }])
+      ? pruneRanges
           .map((r) => ({
             segment_id: "ux-delete",
-            coordinates: coords.slice(r.start, r.end),
+            coordinates: driftCoordinates(r),
           }))
           .filter((s) => s.coordinates.length)
       : !preview && mode === "split_segment"
-        ? indices
-            .split(/[,，\s]+/)
-            .filter(Boolean)
-            .map(Number)
-            .filter((i) => coords[i])
-            .map((i) => ({ segment_id: "ux-break", coordinates: [coords[i]!] }))
+        ? breakRows.flatMap(({ coordinates }) =>
+            coordinates
+              ? [{ segment_id: "ux-break", coordinates: [coordinates[0]] }]
+              : [],
+          )
         : [];
   const displayed = drawn && {
     ...drawn,
     segments: [
       ...drawn.segments,
       ...marked,
-      ...(!preview && ["split_segment", "prune"].includes(mode)
-        ? (() => {
-            const line = mapData?.segments.find(
-              (s) => s.segment_id === segmentId,
-            )?.coordinates;
-            return line?.length
-              ? [
-                  { segment_id: "ux-add", coordinates: [line[0]!] },
-                  { segment_id: "ux-break", coordinates: [line.at(-1)!] },
-                ]
-              : [];
-          })()
+      ...(!preview && ["split_segment", "prune"].includes(mode) && coords.length
+        ? [
+            { segment_id: "ux-add", coordinates: [coords[0]!] },
+            { segment_id: "ux-break", coordinates: [coords.at(-1)!] },
+          ]
         : []),
       ...(preview && !showBefore
         ? previewAnnotations(geometry.data, preview, mapData)
+        : []),
+      ...(focusedDrift.length
+        ? [{ segment_id: "ux-drift-focus", coordinates: focusedDrift }]
         : []),
       ...(locatedBreakLine
         ? [
@@ -1096,9 +1131,6 @@ function TrackEditor({
         .map((e, i) => (
           <Alert key={i} type="error" title={e} />
         ))}
-      {note && (
-        <Alert type="info" title={note} closable onClose={() => setNote("")} />
-      )}
       {(error || task.data?.error) &&
         !fillAltitudeFailure &&
         mode !== "prune" && (
@@ -1162,10 +1194,6 @@ function TrackEditor({
           )}
           {view === "display" && !mode && (
             <DisplaySettings
-              showTunnels={!workspace.hiddenTunnelEntries.includes(entryId)}
-              onShowTunnels={(show) =>
-                workspace.setTunnelVisible(entryId, show)
-              }
               settings={settings}
               segments={d.segments}
               geometry={geometry.data}
@@ -1195,7 +1223,6 @@ function TrackEditor({
               onDiscard={() => {
                 setSettings(structuredClone(d.settings));
                 setError("");
-                setNote("");
               }}
               onSave={() =>
                 void run(() => make({ kind: "presentation", settings }))
@@ -1282,7 +1309,7 @@ function TrackEditor({
                         disabled={busy || !!active || !!preview}
                       />
                     )}
-                    {mode === "prune" && (
+                    {mode === "prune" && segmentOptions.length > 1 && (
                       <div className="space-y-2" aria-label="选择编辑片段">
                         {segmentOptions.map((option) => (
                           <Button
@@ -1314,13 +1341,16 @@ function TrackEditor({
                             >
                               <thead className="sticky top-0 bg-muted">
                                 <tr>
-                                  <th className="p-2 text-left">
+                                  <th className="w-10 px-1 py-2">
                                     <span className="sr-only">定位</span>
                                   </th>
                                   <th className="p-2 text-left">断开距离</th>
                                   <th className="p-2 text-left">断开时间</th>
-                                  <th className="p-2 text-left">来源</th>
-                                  <th className="w-10 p-2">
+                                  <th className="p-2 text-left whitespace-nowrap">
+                                    来源
+                                  </th>
+                                  <th className="p-2 text-left">中断原因</th>
+                                  <th className="w-10 px-1 py-2">
                                     <span className="sr-only">取消</span>
                                   </th>
                                 </tr>
@@ -1334,18 +1364,19 @@ function TrackEditor({
                                       meters,
                                       seconds,
                                       automatic,
+                                      reason,
                                       timeRatio,
                                       distanceRatio,
                                     },
                                     i,
                                   ) => (
                                     <tr key={point} className="border-t">
-                                      <td className="p-2">
+                                      <td className="px-1 py-2 text-center">
                                         <Button
                                           variant="ghost"
                                           className="h-7 w-7 p-0"
                                           aria-label={`定位断点 ${i + 1}`}
-                                          title="定位断开后会消失的连线"
+                                          title="定位断开位置"
                                           disabled={!coordinates}
                                           onClick={() => {
                                             setLocatedBreak(point);
@@ -1381,23 +1412,32 @@ function TrackEditor({
                                           </span>
                                         )}
                                       </td>
-                                      <td className="p-2 text-xs text-muted-foreground">
+                                      <td className="p-2 text-xs whitespace-nowrap text-muted-foreground">
                                         {automatic ? "自动" : "手选"}
                                       </td>
                                       <td className="p-2">
+                                        <Select
+                                          aria-label={`断点 ${i + 1} 的中断原因`}
+                                          value={reason ?? "unknown"}
+                                          options={gapReasonOptions}
+                                          className="w-fit gap-1 px-2 text-xs data-[size=default]:h-8"
+                                          disabled={
+                                            busy || !!active || !!preview
+                                          }
+                                          onChange={(value) =>
+                                            classifyBreakpoint(point, value)
+                                          }
+                                        />
+                                      </td>
+                                      <td className="px-1 py-2 text-center">
                                         <Button
                                           variant="ghost"
                                           className="h-7 w-7 p-0"
                                           aria-label={`取消断点 ${i + 1}`}
                                           title="取消断点"
-                                          onClick={() => {
-                                            setIndices(
-                                              breaks
-                                                .filter((p) => p !== point)
-                                                .join(","),
-                                            );
-                                            forgetAutomaticBreak(point);
-                                          }}
+                                          onClick={() =>
+                                            removeBreakpoint(point)
+                                          }
                                         >
                                           <X className="size-4" />
                                         </Button>
@@ -1413,32 +1453,44 @@ function TrackEditor({
                     )}
                     {mode === "prune" && (
                       <>
-                        {rangeAnchor.current !== undefined ? (
-                          <p>请选择删除范围的终点。</p>
-                        ) : !(end > start || candidates.length) ? (
-                          <p>请在地图选择删除范围的起点，然后选择终点。</p>
-                        ) : null}
-                        {(end > start || !!candidates.length) && (
-                          <p className="text-xs text-destructive">
-                            {`将删除${pruneCount}个轨迹点`}
-                          </p>
-                        )}
-                        {candidates.map((r, i) => (
-                          <div key={i} className="flex items-center gap-2">
-                            <Button onClick={() => locateRange(r.start, r.end)}>
-                              查看范围 {i + 1}（{r.end - r.start} 点）
-                            </Button>
-                            <Button
-                              onClick={() =>
-                                setCandidates(
-                                  candidates.filter((_, j) => j !== i),
-                                )
+                        {review ? (
+                          <>
+                            <p
+                              role="status"
+                              className={
+                                pruneCount
+                                  ? "text-xs text-destructive"
+                                  : "text-xs text-muted-foreground"
                               }
                             >
-                              保留此范围
-                            </Button>
-                          </div>
-                        ))}
+                              {`发现${review.ranges.length}段可能的漂移，`}
+                              {pruneCount > 0 &&
+                                pruneRanges.length < review.ranges.length &&
+                                `已选${pruneRanges.length}段，`}
+                              {pruneCount
+                                ? `将删除${pruneCount}个轨迹点`
+                                : "未选择删除范围"}
+                            </p>
+                            <DriftReviewList
+                              review={review}
+                              segment={selectedGeometry}
+                              onChange={setReview}
+                              onLocate={(range) => {
+                                setReview({ ...review, located: range });
+                                locateRange(
+                                  Math.max(0, range.start - 1),
+                                  range.end + 1,
+                                );
+                              }}
+                            />
+                          </>
+                        ) : rangeAnchor.current !== undefined ? (
+                          <p>请选择删除范围的终点。</p>
+                        ) : end > start ? (
+                          <p className="text-xs text-destructive">{`将删除${pruneCount}个轨迹点`}</p>
+                        ) : (
+                          <p>请在地图选择删除范围的起点，然后选择终点。</p>
+                        )}
                       </>
                     )}
                     {mode === "draw" && (
@@ -1728,7 +1780,6 @@ function TrackEditor({
                         disabled={busy || !!active || !!preview}
                         error={splitError}
                         onName={(index, name) => {
-                          setEditTouched(true);
                           setJourneys(
                             journeys.map((j, i) =>
                               i === index
@@ -1738,7 +1789,6 @@ function TrackEditor({
                           );
                         }}
                         onTag={(index, value) => {
-                          setEditTouched(true);
                           const category = tagCategory(value);
                           setJourneys(
                             journeys.map((j, i) =>
@@ -1762,7 +1812,6 @@ function TrackEditor({
                             return;
                           const group = assign[id];
                           if (group === undefined) return;
-                          setEditTouched(true);
                           let number = journeys.length + 1;
                           const baseName = d.entry.path
                             .split("/")
@@ -1790,7 +1839,6 @@ function TrackEditor({
                         }}
                         onMerge={(index) => {
                           if (index < 1) return;
-                          setEditTouched(true);
                           setJourneys(journeys.filter((_, i) => i !== index));
                         }}
                       />
@@ -1834,7 +1882,7 @@ function TrackEditor({
                     )}
                     {mode === "prune" && (
                       <Button
-                        disabled={busy || !!active || !!preview}
+                        disabled={busy || !!active || !!preview || !!review}
                         onClick={() => void run(detect)}
                       >
                         查找漂移点

@@ -225,18 +225,7 @@ export class OverviewLayer {
       const filter: ExpressionSpecification = [
         "all",
         ["==", ["get", "role"], role],
-        [
-          "!",
-          [
-            "all",
-            ["==", ["get", "gapReason"], "tunnel"],
-            [
-              "in",
-              ["get", "trackId"],
-              ["literal", this.style.hiddenTunnelEntries],
-            ],
-          ],
-        ],
+        ["any", this.style.showTunnels, ["!=", ["get", "gapReason"], "tunnel"]],
       ];
       const visibility = this.visibility;
       const ids = Object.keys(visibility?.exceptions ?? {});

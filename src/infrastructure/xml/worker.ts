@@ -1,4 +1,5 @@
 import { importLine } from "./import-line.js";
+import { bindSegments, detectSegmentDrift } from "../../domain/presentation.js";
 import { analyzeTrack } from "../../domain/track-analysis.js";
 import { executeEdit, readContent } from "./edit.js";
 import { composeGroups, editSegments } from "./segment-edit.js";
@@ -48,6 +49,21 @@ function run(
         };
       }),
     };
+  if (operation.kind === "drift") {
+    const data = withDocument(bytes, (doc) => readTrackData(doc, "detect"));
+    const segment = bindSegments(data, operation.segments).find(
+      (s) => s.segment_id === operation.segment_id,
+    );
+    if (!segment) throw new AppError("USER_INPUT", "未知段");
+    return {
+      result: {
+        name: data.name,
+        placemarks: data.tracks.length,
+        coordinateNodes: pointCount(data),
+        drift: detectSegmentDrift(segment, operation.options),
+      },
+    };
+  }
   if (operation.kind === "tracks") {
     const data = withDocument(bytes, (doc) =>
       readTrackData(doc, operation.source),

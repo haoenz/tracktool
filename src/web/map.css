@@ -968,16 +968,16 @@ button.settings-layer-toggle:focus-visible {
     opacity: 1;
   }
 }
-.overview-row [data-slot="checkbox"] {
+:is(.overview-row, .drift-review) [data-slot="checkbox"] {
   position: relative;
 }
-.overview-row [data-slot="checkbox"]::after {
+:is(.overview-row, .drift-review) [data-slot="checkbox"]::after {
   content: "";
   position: absolute;
   inset: -14px;
 }
 @media (min-width: 701px) {
-  .overview-row [data-slot="checkbox"]::after {
+  :is(.overview-row, .drift-review) [data-slot="checkbox"]::after {
     inset: -10px;
   }
 }

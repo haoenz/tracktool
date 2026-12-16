@@ -1,4 +1,9 @@
-import type { GapCandidate } from "../shared/track-edit.js";
+import { seqScan } from "./seqscan.js";
+import {
+  DriftOptionsSchema,
+  type DriftOptions,
+  type GapCandidate,
+} from "../shared/track-edit.js";
 import { AppError } from "./errors.js";
 import { distance } from "./kml-edit.js";
 import {
@@ -185,38 +190,12 @@ export function detectSegmentGaps(
 }
 export function detectSegmentDrift(
   segment: TrackSegment,
-  options: {
-    speedMps: number;
-    jumpMeters: number;
-    returnMeters: number;
-    maxSeconds: number;
-  },
+  options: Partial<DriftOptions> = {},
 ): PointRange[] {
   timed(segment);
-  thresholds(options);
-  const times = segment.time_us!;
-  const ranges: PointRange[] = [];
-  for (let i = 0; i + 1 < times.length; i++) {
-    const origin = point(segment, i);
-    const meters = distance(origin, point(segment, i + 1));
-    const seconds = Number(times[i + 1]! - times[i]!) / 1e6;
-    if (
-      meters < options.jumpMeters &&
-      (seconds <= 0 || meters / seconds < options.speedMps)
-    )
-      continue;
-    for (let end = i + 1; end < times.length; end++) {
-      if (Number(times[end]! - times[i]!) / 1e6 > options.maxSeconds) break;
-      if (distance(origin, point(segment, end)) <= options.returnMeters) {
-        if (end > i + 1) {
-          ranges.push({ start: i + 1, end });
-          i = end - 1;
-        }
-        break;
-      }
-    }
-  }
-  return ranges;
+  const result = DriftOptionsSchema.safeParse(options);
+  if (!result.success) throw new AppError("USER_INPUT", "漂移检测参数无效");
+  return seqScan(segment, result.data);
 }
 function timed(s: TrackSegment) {
   if (!s.time_us || s.time_us.length !== s.longitude.length)

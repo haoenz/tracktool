@@ -2,17 +2,15 @@ import { z } from "zod";
 import { ArchiveRefSchema } from "./archive-actions.js";
 import type { EndpointLocation } from "./endpoint-location.js";
 const id = z.string().min(1).max(200);
+const GapReasonSchema = z.enum(["tunnel", "other"]);
+export type GapReason = z.infer<typeof GapReasonSchema>;
 export const PresentationSchema = z
   .object({
     schema: z.literal(1),
     order: z.array(id).max(10000),
     ignored: z.array(id).max(10000),
     gaps: z
-      .array(
-        z
-          .object({ from: id, to: id, reason: z.enum(["tunnel", "other"]) })
-          .strict(),
-      )
+      .array(z.object({ from: id, to: id, reason: GapReasonSchema }).strict())
       .max(20000),
   })
   .strict()
@@ -79,6 +77,14 @@ export const GAP_DETECTION_THRESHOLDS = {
   standard: { gapSeconds: 120, gapMeters: 500 },
   sensitive: { gapSeconds: 30, gapMeters: 250 },
 } as const;
+export const DriftOptionsSchema = z
+  .object({
+    radiusMeters: z.number().min(0.01).default(20),
+    minPoints: z.number().int().min(2).default(4),
+    minStaySeconds: z.number().int().positive().default(120),
+  })
+  .strict();
+export type DriftOptions = z.infer<typeof DriftOptionsSchema>;
 export type GapCandidate = {
   after_point_index: number;
   seconds: number;
@@ -106,8 +112,28 @@ export const SegmentEditSchema = z.discriminatedUnion("kind", [
       kind: z.literal("split_segment"),
       segment_id: id,
       after_point_indices: z.array(index).min(1).max(10000),
+      gap_annotations: z
+        .array(
+          z
+            .object({ after_point_index: index, reason: GapReasonSchema })
+            .strict(),
+        )
+        .max(10000)
+        .optional(),
     })
-    .strict(),
+    .strict()
+    .superRefine(({ after_point_indices, gap_annotations }, ctx) => {
+      if (!gap_annotations?.length) return;
+      const cuts = new Set(after_point_indices);
+      for (const [i, annotation] of gap_annotations.entries()) {
+        if (cuts.delete(annotation.after_point_index)) continue;
+        ctx.addIssue({
+          code: "custom",
+          path: ["gap_annotations", i, "after_point_index"],
+          message: "中断原因必须对应一处已选断点，且每处只能标注一次",
+        });
+      }
+    }),
   z
     .object({
       kind: z.literal("prune"),

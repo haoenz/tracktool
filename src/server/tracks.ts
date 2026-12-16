@@ -6,11 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import { AppError } from "../domain/errors.js";
-import {
-  bindSegments,
-  detectSegmentDrift,
-  detectSegmentGaps,
-} from "../domain/presentation.js";
+import { bindSegments, detectSegmentGaps } from "../domain/presentation.js";
 import { TrackAnalysisCache } from "../infrastructure/archive/analysis-cache.js";
 import { ArchiveClient } from "../infrastructure/archive/client.js";
 import { readTransaction } from "../infrastructure/archive/database.js";
@@ -40,6 +36,7 @@ import {
   RollbackPreviewSchema,
 } from "../shared/archive-actions.js";
 import {
+  DriftOptionsSchema,
   EditApplySchema,
   EditRequestSchema,
   GAP_DETECTION_THRESHOLDS,
@@ -324,25 +321,27 @@ export function trackRoutes(
   });
   app.post("/api/tracks/detect", async (req) => {
     const { gapSeconds, gapMeters } = GAP_DETECTION_THRESHOLDS.standard;
+    const base = z.strictObject({
+      archive_id: id,
+      target: ArchiveRefSchema,
+      segment_id: id,
+    });
     const q = z
-      .object({
-        archive_id: id,
-        target: ArchiveRefSchema,
-        segment_id: id,
-        kind: z.enum(["gaps", "drift"]),
-        options: z
-          .object({
-            gapSeconds: z.number().nonnegative().default(gapSeconds),
-            gapMeters: z.number().nonnegative().default(gapMeters),
-            speedMps: z.number().nonnegative().default(30),
-            jumpMeters: z.number().nonnegative().default(100),
-            returnMeters: z.number().nonnegative().default(30),
-            maxSeconds: z.number().nonnegative().default(120),
-          })
-          .strict()
-          .prefault({}),
-      })
-      .strict()
+      .discriminatedUnion("kind", [
+        base.extend({
+          kind: z.literal("gaps"),
+          options: z
+            .strictObject({
+              gapSeconds: z.number().nonnegative().default(gapSeconds),
+              gapMeters: z.number().nonnegative().default(gapMeters),
+            })
+            .prefault({}),
+        }),
+        base.extend({
+          kind: z.literal("drift"),
+          options: DriftOptionsSchema.prefault({}),
+        }),
+      ])
       .parse(req.body);
     const { file } = await get(),
       meta = readTransaction(file, (db) => {
@@ -357,6 +356,15 @@ export function trackRoutes(
         );
       }),
       input = await source(file, meta);
+    if (q.kind === "drift") {
+      const result = await analysisWorkers.run(input.raw, {
+        kind: "drift",
+        segments: input.segments,
+        segment_id: q.segment_id,
+        options: q.options,
+      });
+      return { ranges: result.drift! };
+    }
     const data = (
       await analysisWorkers.run(input.raw, {
         kind: "tracks",
@@ -367,8 +375,6 @@ export function trackRoutes(
       (s) => s.segment_id === q.segment_id,
     );
     if (!segment) throw new AppError("USER_INPUT", "未知段");
-    if (q.kind === "drift")
-      return { ranges: detectSegmentDrift(segment, q.options) };
     const candidates = detectSegmentGaps(segment, q.options);
     return {
       after_point_indices: candidates.map((point) => point.after_point_index),

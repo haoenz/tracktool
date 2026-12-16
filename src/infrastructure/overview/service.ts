@@ -322,12 +322,12 @@ export class OverviewService {
   async selectionBounds(
     version: string,
     ids: string[] | undefined,
-    hiddenTunnels: string[],
+    showTunnels: boolean,
   ) {
     const manifest = await this.manifest(version);
     if (!ids) {
       const valid = manifest.entries.filter((e) => !e.error).map((e) => e.id);
-      if (!hiddenTunnels.length) return { bounds: manifest.bounds, ids: valid };
+      if (showTunnels) return { bounds: manifest.bounds, ids: valid };
       ids = valid;
     }
     if (manifest.summary.invalid) {
@@ -346,7 +346,7 @@ export class OverviewService {
       root: this.cache.root,
       version,
       ids,
-      hiddenTunnels,
+      showTunnels,
     });
     return { bounds, ids: bounds ? ids : [] };
   }

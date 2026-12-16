@@ -120,10 +120,10 @@ export function usePrintSession({
   );
   const trackCount =
     trackIds?.length ?? overview?.summary?.entries ?? catalog?.count ?? 0;
-  const hiddenTunnels = state.style.tracks.hiddenTunnelEntries;
+  const showTunnels = state.style.tracks.showTunnels;
   const version = overview?.version;
   const bounds = useQuery({
-    queryKey: ["print-bounds", version, trackIds, hiddenTunnels],
+    queryKey: ["print-bounds", version, trackIds, showTunnels],
     enabled: inRange && !!version && trackCount > 0,
     gcTime: 0,
     staleTime: Infinity,
@@ -135,7 +135,7 @@ export function usePrintSession({
         count: number;
       }>(
         "/api/overview/selection-bounds",
-        { version, ids: trackIds, hiddenTunnels, compact: true },
+        { version, ids: trackIds, showTunnels, compact: true },
         signal,
       ),
   });

@@ -57,7 +57,7 @@ try {
 
 网页的 `archive:rebuild` 任务通过 `options.collection` 选择地标组织方式和类别。例如 `{"singlePlacemark":true,"categories":["Default","Train"]}` 会生成 `Default.SinglePlacemark.kml` 和 `Train.SinglePlacemark.kml`，每个文件只有一个地标。单地标模式支持可选布尔值 `includePlacemarkSamples`，默认关闭。开启时，输出地标的 `ExtendedData/SchemaData` 会包含可归属到可见轨迹段的 `gx:SimpleArrayData`。同级的 `tt:sampleSource`（命名空间 `urn:tracktool:display:2`）以 `data` 和 `geometry` 两个本地片段引用关联数据与几何，区分不同轨迹的同名字段。`singlePlacemark` 为 `false` 时按年月分组，文件名为 `类别.kml`。类别须从 `Default`、`Train`、`Flight` 中至少选择一项。可选字段 `options.collection.rdpToleranceMeters` 是以米为单位的非负有限数，两种布局均支持。省略或取 0 时保留全部点，正数按水平偏差逐段简化。提供 `options.entries` 时只汇总所选条目。省略 `collection` 时生成三类的两种布局，单地标文件沿用 `.Mobile.kml` 后缀。
 
-地图样式仅包含底图、深浅配色、地图要素、叠加层和电力图层设置；轨迹样式不提供自定义配置。样式与出图文档按当前字段解析，未支持的字段不会保留到保存或导出结果中。
+地图样式包含底图、深浅配色、地图要素、叠加层、电力图层和轨迹样式。`style.tracks.showTunnels` 控制所有行程的隧道连接线，缺省时显示。样式与出图文档按当前字段解析。
 
 `archive:push` 支持 `options.importFiles: [{path, tag?, name?}]`：每个 `path` 必须唯一且属于本次 `inputs`，名称必须为不含路径分隔符的 KML 文件名，`tag` 必须是配置中已有的活动标签。逐文件标签会写入该文件的 `TrackTags`（网页上传场景即其暂存副本），并据此推导 `Default`、`Train` 或 `Flight` 分类；未指定时沿用文件原有标签。校验和实际导入使用同一设置。提交成功后，若 `auto_fill_locations` 未关闭且已配置 Google API key，会为本批新增轨迹创建独立的起终点行政区补全任务。入库结果立即可用，其他任务可继续执行。返回的 `output.locationTaskId` 可用于查询补全状态、查看错误日志或取消补全。补全失败、中断或取消后，可以对该任务调用 `retry`，已保存的端点会复用。导入结果的 `import_items` 包含 `entryId`，可直接打开轨迹详情。同一个入库预览重复调用 `apply` 会返回原提交任务，便于网络中断后查询结果。
 
@@ -90,7 +90,19 @@ HTTP 契约面向本地单用户应用，不是公网身份认证方案。上传
 
 EditRequest 为 `{schema:1,archive_id,target,sources:[],operation}`；target 含 entry_id/version_id/presentation_id/generation/sha256，额外来源固定历史引用省略 generation。operation 使用 kind 判别，支持 split_segment、prune、draw、presentation、split_journey、restore_version；restore_group 使用 `{schema:1,archive_id,operation:{kind:"restore_group",operation_id,expected:[完整引用]}}`。未知字段拒绝。
 
+`split_segment` 可用 `gap_annotations` 随断开操作一起保存中断原因。每项含 `after_point_index` 和 `reason`（`tunnel` 或 `other`）。索引须出现在 `after_point_indices` 中，且每个索引最多标注一次。省略标注的断点显示为“未知”。
+
 `POST /api/tracks/detect` 的 `kind: "gaps"` 要求时间间隔和直线距离同时达到门槛。若跳变前连续多点经纬度完全相同，检测和返回的 `seconds` 从首次记录该位置算起，`after_point_index` 仍指向跳变前的最后一个点。默认值为 120 秒和 500 米，可通过 `options.gapSeconds`、`options.gapMeters` 覆盖。响应包含按点序排列的 `after_point_indices` 和对应的 `candidates`。每项提供 `after_point_index`、`seconds`、`meters` 以及相对附近采样的 `time_ratio` 和 `distance_ratio`。缺少有效参考的倍数为 `null`。
+
+`POST /api/tracks/detect` 的 `kind: "drift"` 使用 [SeqScan](drift-detection.md) 查找当前片段停留期间的偏离。请求包含 `archive_id`、`target`、`segment_id`、`kind` 和可选的 `options`。省略 `options` 或传入 `{}` 使用默认值。旧的 `speedMps`、`jumpMeters`、`returnMeters`、`maxSeconds` 不再接受，传入会返回 400。
+
+| 参数 | 默认值 | 含义 |
+|---|---|---|
+| `options.radiusMeters` | 20 | 空间邻域半径，单位米，至少 0.01 |
+| `options.minPoints` | 4 | 邻域最少点数，含采样点自身，整数且至少为 2 |
+| `options.minStaySeconds` | 120 | 最短累计停留时间，单位秒，正整数 |
+
+响应形如 `{"ranges":[{"start":4,"end":6}]}`，表示第 5、6 个点为候选。范围按原始点序排列，索引从 0 开始，含起点、不含终点；无候选时返回 `{"ranges":[]}`。检测要求完整时间戳，时间倒退时从该点重新检测。结果需要人工复核，调用本身不修改轨迹。
 
 `POST /api/tracks/:entryId/rollback/preview` 接收所选历史记录的 `operation_id`，返回目标、后续记录、删除数量、阻塞原因和 `request`。将该 `request` 原样提交到 `rollback/apply` 才会永久截断历史。事务内重新检查当前快照、删除范围和依赖，已变更的计划需要重新预览。`rollback/backup` 接收同一请求并下载当前库的完整 SQLite 快照。
 
@@ -102,7 +114,7 @@ EditApply 只含 `{schema:1,archive_id,preview_id,preview_sha256,request_key}`�
 
 `POST /api/print` 接收 `{document}`。出图文档必填 `format: "tracktool-print"`、`version: 2`、`template: "overview"`、`templateVersion: 1`，以及 `archive`、`title`、`camera`、`frame`、`output`、`style` 和 `tracks: [{entry, sha256}]`。服务端在当前配置的轨迹库中按成员路径匹配轨迹，用概览矢量瓦片渲染 PNG，成功返回 `{job,warnings}`。传入取景时的 `overviewVersion` 后，若概览版本、归档路径或选中轨迹发生变化，请求会失败，需重新取景。省略该字段时，缺失的轨迹会跳过，更新的轨迹使用当前内容，变更通过 warnings 返回。
 
-网页使用固定概览版本提交 `{document, scope}`，其中 `document.tracks` 为空数组。提供 `scope.ids` 时按条目 ID 出图，传入空对象 `scope: {}` 时使用该概览的全部可绘制轨迹。`POST /api/overview/selection-bounds` 的 `ids` 也可省略以计算全部轨迹范围。使用 `compact: true` 时返回 `bounds` 和 `count`，指定 `ids` 时还返回实际用于取景的 ID。
+网页使用固定概览版本提交 `{document, scope}`，其中 `document.tracks` 为空数组。提供 `scope.ids` 时按条目 ID 出图，传入空对象 `scope: {}` 时使用该概览的全部可绘制轨迹。`POST /api/overview/selection-bounds` 的 `ids` 也可省略以计算全部轨迹范围。设置 `showTunnels: false` 时，取景范围排除所有隧道连接线。使用 `compact: true` 时返回 `bounds` 和 `count`，指定 `ids` 时还返回实际用于取景的 ID。
 
 | 请求                           | 作用                                |
 | ------------------------------ | ----------------------------------- |
@@ -124,4 +136,4 @@ EditApply 只含 `{schema:1,archive_id,preview_id,preview_sha256,request_key}`�
 
 新入库和编辑后发布的新内容版本，会于发布事务内完成统计计算并写入缓存；相同内容与算法参数复用现有缓存。正常可解析轨迹的统计写入失败会回滚本次发布，避免入库成功但统计未保存。为兼容原始文件归档，无法解析的导入成员仍保留原字节，不伪造统计。
 
-展示设置 `settings` 包含 `{schema:1,order,ignored,gaps}`；`gaps` 每项为 `{from,to,reason}`，`reason` 只接受 `tunnel` 或 `other`。缺少记录表示未分类；不接受 `default_connect` 或逐处 `connect`。显隐偏好不属于编辑请求。
+展示设置 `settings` 包含 `{schema:1,order,ignored,gaps}`；`gaps` 每项为 `{from,to,reason}`，`reason` 只接受 `tunnel` 或 `other`。缺少记录时显示为“未知”；不接受 `default_connect` 或逐处 `connect`。显隐偏好不属于编辑请求。

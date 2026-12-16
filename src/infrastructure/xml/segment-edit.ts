@@ -447,7 +447,18 @@ export function editSegments(
           );
         }
         patches.push(patch(node, replacement));
-        settings = splitSettings(settings, s.segment_id, children);
+        const reasons = new Map(
+          op.gap_annotations?.map(({ after_point_index, reason }) => [
+            after_point_index,
+            reason,
+          ]),
+        );
+        settings = splitSettings(
+          settings,
+          s.segment_id,
+          children,
+          cuts.map((point) => reasons.get(point)),
+        );
         ids.splice(at, 1, ...children);
         kinds.splice(at, 1, ...children.map(() => s.source_kind));
         sources.splice(

@@ -16,7 +16,7 @@ const category = z.object({
   opacity: z.number().finite().min(0.05).max(1),
 });
 export const TrackAppearanceSchema = z.object({
-  hiddenTunnelEntries: z.array(z.string().min(1)).max(50000).default([]),
+  showTunnels: z.boolean().default(true),
   width,
   categories: z.object({
     Default: category,
@@ -29,7 +29,7 @@ export type TrackAppearance = z.infer<typeof TrackAppearanceSchema>;
 
 export function defaultTrackAppearance(): TrackAppearance {
   return {
-    hiddenTunnelEntries: [],
+    showTunnels: true,
     width: 2.5,
     categories: {
       Default: {

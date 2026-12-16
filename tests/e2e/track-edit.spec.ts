@@ -1,6 +1,7 @@
 import { filterTracks, tool, pickEditorPoint } from "./map-tools.js";
 import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
+import { resetDisplay } from "./display-reset.js";
 test.use({ actionTimeout: 10000 });
 async function call<T>(page: Page, url: string, body?: unknown): Promise<T> {
   return page.evaluate(
@@ -110,11 +111,13 @@ test("history rollback downloads a backup and removes the newer timeline without
 for (const width of [1280, 390])
   test(`version editing, drawing, visibility and history preview at ${width}px`, async ({
     page,
+    request,
   }) => {
     test.setTimeout(90000);
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.setViewportSize({ width, height: 900 });
+    await resetDisplay(request);
     await page.goto("/map?panel=library");
     const fixture = await call<{ id: string; path: string }>(
       page,
@@ -149,21 +152,32 @@ for (const width of [1280, 390])
       };
       await classify("隧道");
       await expect(insert).toBeDisabled();
-      await classify("未分类");
+      await classify("未知");
       await expect(insert).toBeEnabled();
-      await classify("其他中断");
-      if (width <= 700) {
-        await page.getByRole("button", { name: /调整面板高度/ }).press("Home");
-        await expect(page.locator("#map-panel")).toBeHidden();
-        await tool(page, "轨迹库");
-        await expect(connection).toContainText("其他中断");
-        await expect(
-          page.getByRole("button", { name: "保存", exact: true }),
-        ).toBeEnabled();
+      await classify("其它");
+      const closeEditor = () =>
+        width <= 700
+          ? page.getByRole("button", { name: /调整面板高度/ }).press("Home")
+          : page.getByRole("button", { name: "收起菜单", exact: true }).click();
+      for (const discard of [false, true]) {
+        const prompt = page.waitForEvent("dialog");
+        const closing = closeEditor();
+        const dialog = await prompt;
+        expect(dialog.message()).toContain("放弃并结束编辑");
+        if (discard) await dialog.accept();
+        else await dialog.dismiss();
+        await closing;
+        if (!discard) {
+          await expect(connection).toContainText("其它");
+          await expect(
+            page.getByRole("button", { name: "保存", exact: true }),
+          ).toBeEnabled();
+        }
       }
-      await page.getByRole("button", { name: "返回详情", exact: true }).click();
+      await expect(page.locator("#map-panel")).toBeHidden();
+      await tool(page, "轨迹库");
       await page.getByRole("button", { name: "分段管理", exact: true }).click();
-      await expect(connection).toContainText("未分类");
+      await expect(connection).toContainText("未知");
       await expect(insert).toBeEnabled();
       await page
         .getByRole("button", {
@@ -209,7 +223,7 @@ for (const width of [1280, 390])
       const annotation = display.getByRole("combobox", {
         name: "片段 1与片段 4的中断原因",
       });
-      await expect(annotation).toContainText("未分类");
+      await expect(annotation).toContainText("未知");
       await annotation.click();
       await page.getByRole("option", { name: "隧道", exact: true }).click();
       await expect(
@@ -217,44 +231,15 @@ for (const width of [1280, 390])
       ).toBeDisabled();
       await display.getByRole("button", { name: "取消", exact: true }).click();
       await expect(displaySave).toBeDisabled();
-      await expect(annotation).toContainText("未分类");
+      await expect(annotation).toContainText("未知");
       await annotation.click();
       await page.getByRole("option", { name: "隧道", exact: true }).click();
       await save(page);
-      const snapshot = await call<{
-        entry: { generation: number };
-        settings: unknown;
-      }>(page, `/api/tracks/${fixture.id}`);
-      const tunnelSwitch = display.getByRole("checkbox", {
-        name: "显示本行程的隧道连接线",
-      });
-      await tunnelSwitch.uncheck();
-      await expect
-        .poll(() =>
-          page.evaluate(
-            (id) =>
-              JSON.stringify(
-                window.renderer!.map.getFilter("track-lines"),
-              ).includes(id),
-            fixture.id,
-          ),
-        )
-        .toBe(true);
       await expect(displaySave).toBeDisabled();
-      expect(await call(page, `/api/tracks/${fixture.id}`)).toEqual(snapshot);
-      await tunnelSwitch.check();
+      await expect(display.getByText(/显示.*隧道连接线/)).toHaveCount(0);
       await expect
-        .poll(() =>
-          page.evaluate(
-            (id) =>
-              JSON.stringify(
-                window.renderer!.map.getFilter("track-lines"),
-              ).includes(id),
-            fixture.id,
-          ),
-        )
-        .toBe(false);
-      await expect(displaySave).toBeDisabled();
+        .poll(async () => (await draftConnections(page))?.length)
+        .toBe(1);
 
       await page
         .getByRole("button", { name: "隐藏片段 4", exact: true })
@@ -505,7 +490,7 @@ for (const width of [1280, 390])
   });
 
 for (const segmentCount of [1, 3] as const)
-  test(`split journey handles ${segmentCount} source segments`, async ({
+  test(`prune and split journey handle ${segmentCount} source segments`, async ({
     page,
   }) => {
     await page.setViewportSize({ width: 390, height: 900 });
@@ -522,6 +507,18 @@ for (const segmentCount of [1, 3] as const)
         .getByRole("button", { name: `查看 ${fixture.path}`, exact: true })
         .click();
       await page.getByRole("button", { name: "编辑轨迹", exact: true }).click();
+      await page
+        .getByRole("button", { name: "删除轨迹点", exact: true })
+        .click();
+      await expect(
+        page.getByRole("button", { name: "查找漂移点" }),
+      ).toBeVisible();
+      const segments = page.getByLabel("选择编辑片段", { exact: true });
+      if (segmentCount === 1) await expect(segments).toHaveCount(0);
+      else await expect(segments.getByRole("button")).toHaveCount(segmentCount);
+      await page
+        .getByRole("button", { name: "返回编辑操作", exact: true })
+        .click();
       await page.getByRole("button", { name: "拆分行程", exact: true }).click();
       if (segmentCount === 1) {
         await expect(
@@ -721,11 +718,13 @@ for (const width of [1280, 390])
     }
   });
 
-test("breakpoint detection preserves manual selections and tracks only newly added automatic points", async ({
+test("breakpoint detection preserves selections and annotations with tunnel display off", async ({
   page,
+  request,
 }) => {
   test.setTimeout(60000);
   await page.setViewportSize({ width: 1280, height: 900 });
+  await resetDisplay(request);
   await page.goto("/map?panel=library");
   const fixture = await call<{ id: string; path: string }>(
     page,
@@ -747,6 +746,15 @@ test("breakpoint detection preserves manual selections and tracks only newly add
     });
   });
   try {
+    const snapshot = await call(page, `/api/tracks/${fixture.id}`);
+    await tool(page, "设置");
+    await page.getByRole("button", { name: "轨迹样式", exact: true }).click();
+    const saved = page.waitForResponse(
+      (response) => response.url().endsWith("/api/display") && response.ok(),
+    );
+    await page.getByRole("switch", { name: "显示隧道连接线" }).uncheck();
+    await saved;
+    expect(await call(page, `/api/tracks/${fixture.id}`)).toEqual(snapshot);
     await tool(page, "轨迹库");
     await filterTracks(page, fixture.path.split("/").at(-1)!);
     await page
@@ -756,7 +764,16 @@ test("breakpoint detection preserves manual selections and tracks only newly add
     await page.getByRole("button", { name: "断开轨迹", exact: true }).click();
     await pickEditorPoint(page, 2);
     const table = page.getByRole("table", { name: "已选断点" });
-    const sources = table.locator("tbody tr td:nth-child(4)");
+    await expect(table.getByRole("columnheader")).toHaveText([
+      "定位",
+      "断开距离",
+      "断开时间",
+      "来源",
+      "中断原因",
+      "取消",
+    ]);
+    const sources = table.locator("tbody tr > td:nth-child(4)");
+    const reasons = table.getByRole("combobox", { name: /的中断原因$/ });
     const detect = page.getByRole("button", { name: "查找断点", exact: true });
     const noNewBreakpoints = page.locator("[data-sonner-toast]").filter({
       hasText: "未发现新的断点，已保留原有选择。",
@@ -779,12 +796,17 @@ test("breakpoint detection preserves manual selections and tracks only newly add
       search.resolve();
     }
     await expect(sources).toHaveText(["自动", "手选"]);
+    await expect(reasons).toHaveText(["未知", "未知"]);
+    await reasons.first().click();
+    await page.getByRole("option", { name: "隧道", exact: true }).click();
+    await expect.poll(() => draftConnections(page)).toEqual([]);
     await expect(page.getByText(/新增 \d+ 处自动断点/)).toHaveCount(0);
 
     await detect.click();
     await expect(noNewBreakpoints).toBeVisible();
     await expect(noNewBreakpoints).toHaveAttribute("data-type", "info");
     await expect(sources).toHaveText(["自动", "手选"]);
+    await expect(reasons).toHaveText(["隧道", "未知"]);
     detected = [];
     await detect.click();
     await expect(detect).toBeEnabled();
@@ -811,6 +833,7 @@ test("breakpoint detection preserves manual selections and tracks only newly add
     });
     await pickEditorPoint(page, 1, false);
     await expect(sources).toHaveText(["手选", "手选"]);
+    await expect(reasons).toHaveText(["未知", "未知"]);
     await expect(noNewBreakpoints).toHaveCount(0, { timeout: 10000 });
     detected = [1, 2];
     await detect.click();
@@ -821,16 +844,147 @@ test("breakpoint detection preserves manual selections and tracks only newly add
     await expect(sources).toHaveCount(0);
     await detect.click();
     await expect(sources).toHaveText(["自动", "自动"]);
+    const prompt = page.waitForEvent("dialog", { timeout: 5000 });
+    const back = page.goBack();
+    const dialog = await prompt;
+    await dialog.dismiss();
+    expect(dialog.message()).toContain("放弃并结束编辑");
+    await back;
+    await expect(page).toHaveURL(/panel=library/);
+    await expect(sources).toHaveText(["自动", "自动"]);
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("button", { name: "上传轨迹", exact: true }).click();
+    await tool(page, "轨迹库");
+    await page
+      .getByRole("button", { name: `查看 ${fixture.path}`, exact: true })
+      .click();
+    await page.getByRole("button", { name: "编辑轨迹", exact: true }).click();
+    await page.getByRole("button", { name: "断开轨迹", exact: true }).click();
+    await expect(detect).toBeVisible();
+    await expect(table).toHaveCount(0);
+    expect(await call(page, `/api/tracks/${fixture.id}`)).toEqual(snapshot);
+  } finally {
+    await call(page, "/api/test/edit-cleanup", { id: fixture.id });
+    await resetDisplay(request);
+  }
+});
+
+function draftConnections(page: Page) {
+  return page.evaluate(() =>
+    window.renderer?.displayData.features.flatMap((feature) =>
+      !feature.properties?.segment_id &&
+      feature.geometry.type === "MultiLineString"
+        ? feature.geometry.coordinates
+        : [],
+    ),
+  );
+}
+
+test("drift review locates candidates and deletes only checked points", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto("/map?panel=library");
+  const fixture = await call<{ id: string; path: string }>(
+    page,
+    "/api/test/drift-fixture",
+    {},
+  );
+  try {
+    await tool(page, "轨迹库");
+    await filterTracks(page, fixture.path.split("/").at(-1)!);
+    await page
+      .getByRole("button", { name: `查看 ${fixture.path}`, exact: true })
+      .click();
+    await page.getByRole("button", { name: "编辑轨迹", exact: true }).click();
+    await page.getByRole("button", { name: "删除轨迹点", exact: true }).click();
+    await page.getByRole("button", { name: "查找漂移点" }).click();
+    const review = page.getByRole("region", { name: "可能的漂移" });
+    const all = review.getByRole("checkbox", { name: "全选漂移范围" });
+    const first = review.getByRole("checkbox", { name: "删除漂移范围 1" });
+    const second = review.getByRole("checkbox", { name: "删除漂移范围 2" });
+    const locate = review.getByRole("button", { name: /定位漂移范围 1/ });
+    const remove = page.getByRole("button", { name: "删除", exact: true });
+    const markers = (id: string) =>
+      page.evaluate(
+        (id) =>
+          window.renderer?.displayData.features
+            .filter((f) => f.properties?.segment_id === id)
+            .map((f) =>
+              f.geometry.type === "MultiLineString"
+                ? f.geometry.coordinates[0]?.length
+                : 1,
+            ),
+        id,
+      );
+    await expect(
+      page.getByText("发现2段可能的漂移，将删除11个轨迹点", { exact: true }),
+    ).toBeVisible();
+    await expect(all).toBeChecked();
+    await expect(locate).toHaveAccessibleName(
+      /\d\d:02:10–\d\d:02:50，最大偏离 125 m，5 个点/,
+    );
+    await expect.poll(() => markers("ux-delete")).toEqual([5, 1]);
+    const selectAllLabel = review.getByText("全选", { exact: true });
+    await expect(selectAllLabel).toBeVisible();
+    expect(
+      await selectAllLabel.evaluate((el) => el.clientWidth >= el.clientHeight),
+    ).toBe(true);
+    expect(
+      await review.evaluate((el) => el.scrollWidth <= el.clientWidth),
+    ).toBe(true);
+    await locate.click();
+    await expect(locate).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => markers("ux-drift-focus")).toEqual([5]);
+    await pickEditorPoint(page, 4, false);
+    await expect(all).toBeChecked();
+    await first.press("Space");
+    await expect(all).toHaveAttribute("aria-checked", "mixed");
+    await expect(
+      page.getByText("发现2段可能的漂移，已选1段，将删除6个轨迹点", {
+        exact: true,
+      }),
+    ).toBeVisible();
+    await expect.poll(() => markers("ux-delete")).toEqual([1]);
+    await expect.poll(() => markers("ux-drift-focus")).toEqual([]);
+    await second.click();
+    await expect(
+      page.getByText("发现2段可能的漂移，未选择删除范围", { exact: true }),
+    ).toBeVisible();
+    await expect(remove).toBeDisabled();
+    await expect.poll(() => markers("ux-delete")).toEqual([]);
+    await selectAllLabel.click();
+    await expect(first).toBeChecked();
+    await expect(second).toBeChecked();
+    await all.click();
+    await second.click();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await review.getByRole("button", { name: /定位漂移范围 2/ }).click();
+    await expect.poll(() => markers("ux-drift-focus")).toEqual([1]);
+    await expect(review.getByText("最大偏离", { exact: true })).toBeVisible();
+    const submitted = page.waitForRequest(
+      (req) =>
+        req.url().endsWith("/api/tracks/edit-previews") &&
+        req.method() === "POST",
+    );
+    await save(page, "删除");
+    expect((await submitted).postDataJSON().operation.ranges).toEqual([
+      { start: 12, end: 18 },
+    ]);
+    await expect(review).toHaveCount(0);
   } finally {
     await call(page, "/api/test/edit-cleanup", { id: fixture.id });
   }
 });
 
-test("breakpoint search prioritizes unusual gaps and offers more sensitive thresholds", async ({
+test("breakpoint search locates unusual gaps and saves their annotations with the split", async ({
   page,
+  request,
 }) => {
   test.setTimeout(60000);
   await page.setViewportSize({ width: 390, height: 900 });
+  await resetDisplay(request);
   await page.goto("/map?panel=library");
   const fixture = await call<{ id: string; path: string }>(
     page,
@@ -877,22 +1031,42 @@ test("breakpoint search prioritizes unusual gaps and offers more sensitive thres
     await expect(rows.nth(2)).toContainText("40 秒");
     await expect(rows.nth(2)).toContainText("附近的 20 倍");
 
+    const table = page.getByRole("table", { name: "已选断点" });
+    const reasons = table.getByRole("combobox", { name: /的中断原因$/ });
+    await expect(reasons).toHaveText(["未知", "未知", "未知"]);
+    const trackLines = () =>
+      page.evaluate(() =>
+        window.renderer!.displayData.features.flatMap((feature) =>
+          feature.properties?.segment_id &&
+          !String(feature.properties.segment_id).startsWith("ux-") &&
+          feature.geometry.type === "MultiLineString"
+            ? feature.geometry.coordinates
+            : [],
+        ),
+      );
+    await expect
+      .poll(async () => (await trackLines()).map((part) => part.length))
+      .toEqual([6, 9, 9, 11]);
+    const line = (await trackLines()).flat();
+    await expect.poll(() => draftConnections(page)).toEqual([]);
+    await reasons.first().press("Space");
+    await page
+      .getByRole("option", { name: "未知", exact: true })
+      .press("ArrowDown");
+    await page
+      .getByRole("option", { name: "隧道", exact: true })
+      .press("Enter");
+    await expect(reasons.first()).toBeFocused();
+    await expect
+      .poll(() => draftConnections(page))
+      .toEqual([line.slice(14, 16)]);
+
     const highlighted = () =>
       page.evaluate(() =>
         window.renderer?.displayData.features
           .filter((feature) => feature.properties?.segment_id === "ux-located")
           .map((feature) => feature.geometry),
       );
-    const line = await page.evaluate(() => {
-      const geometry = window.renderer?.displayData.features.find(
-        (feature) =>
-          feature.properties?.segment_id &&
-          !String(feature.properties.segment_id).startsWith("ux-"),
-      )?.geometry;
-      if (geometry?.type !== "MultiLineString")
-        throw new Error("Expected line");
-      return geometry.coordinates[0]!;
-    });
     for (const [row, point] of [14, 5].entries()) {
       const coordinates = line.slice(point, point + 2);
       await rows
@@ -933,6 +1107,42 @@ test("breakpoint search prioritizes unusual gaps and offers more sensitive thres
     }
     await rows.nth(1).getByRole("button", { name: "取消断点 2" }).click();
     await expect.poll(highlighted).toEqual([]);
+    await detect.click();
+    await expect(reasons).toHaveText(["隧道", "未知", "未知"]);
+    await reasons.nth(1).click();
+    await page.getByRole("option", { name: "其它", exact: true }).click();
+    await expect
+      .poll(() => draftConnections(page))
+      .toEqual([line.slice(14, 16)]);
+    await save(page);
+    const detail = await call<{
+      settings: { order: string[]; gaps: unknown[] };
+    }>(page, `/api/tracks/${fixture.id}`);
+    const [first, second, third] = detail.settings.order;
+    expect(detail.settings.order).toHaveLength(4);
+    expect(detail.settings.gaps).toHaveLength(2);
+    expect(detail.settings.gaps).toEqual(
+      expect.arrayContaining([
+        { from: first, to: second, reason: "other" },
+        { from: second, to: third, reason: "tunnel" },
+      ]),
+    );
+    const history = await call<{ events: { kind: string }[] }>(
+      page,
+      `/api/tracks/${fixture.id}/history`,
+    );
+    expect(history.events.map(({ kind }) => kind)).toEqual([
+      "split_segment",
+      "import",
+    ]);
+    await page
+      .getByRole("button", { name: "返回编辑操作", exact: true })
+      .click();
+    await page.getByRole("button", { name: "返回详情", exact: true }).click();
+    await page.getByRole("button", { name: "分段管理", exact: true }).click();
+    await expect(
+      page.getByRole("combobox", { name: /片段.*的中断原因$/ }),
+    ).toHaveText(["其它", "隧道", "未知"]);
   } finally {
     await call(page, "/api/test/edit-cleanup", { id: fixture.id });
   }

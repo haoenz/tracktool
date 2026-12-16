@@ -18,7 +18,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { Link, useLocation, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  useBlocker,
+  useLocation,
+  useSearchParams,
+} from "react-router-dom";
 import { toast } from "sonner";
 import { canvasCrs, reconcileOverlays } from "../drawing/layers.js";
 import type { MapState } from "../shared/map-state.js";
@@ -66,7 +71,12 @@ import { TrackDetailLinks } from "./track-detail-links.js";
 import { TrackDetailToolbar } from "./track-detail-toolbar.js";
 import type { AnalysisOverlay } from "./track-insights.js";
 import { useEntryVisibility } from "./visibility-preference.js";
-import { WorkspaceContext, type EditMap, type Panel } from "./workspace.js";
+import {
+  WorkspaceContext,
+  type EditMap,
+  type EditorStatus,
+  type Panel,
+} from "./workspace.js";
 const TrackEditor = lazy(() => import("./track-editor.js"));
 const ArchiveAction = lazy(() =>
   import("./work-page.js").then((m) => ({ default: m.ArchiveWorkPage })),
@@ -177,13 +187,21 @@ function Editor({ initial }: { initial: Bootstrap }) {
       sort: "date-desc",
     },
   );
-  const [drafts, setDrafts] = useState<Record<string, boolean>>({});
-  const reportDraft = useCallback(
-    (key: string, dirty: boolean) =>
-      setDrafts((old) => (old[key] === dirty ? old : { ...old, [key]: dirty })),
-    [],
-  );
-  const hasDraft = Object.values(drafts).some(Boolean);
+  const [editorStatus, setEditorStatus] = useState<EditorStatus>("clean");
+  function finishEditing() {
+    if (!editing) return true;
+    if (editorStatus === "saving") {
+      toast.info("正在保存，请稍后再关闭编辑。");
+      return false;
+    }
+    if (
+      editorStatus === "dirty" &&
+      !window.confirm("有未保存的修改，是否放弃并结束编辑？")
+    )
+      return false;
+    setEditing(false);
+    return true;
+  }
   const [editMap, setEditMap] = useState<EditMap>();
   const batch = browseBatch;
   const setBatch = setBrowseBatch;
@@ -270,6 +288,19 @@ function Editor({ initial }: { initial: Bootstrap }) {
       : Object.hasOwn(panels, rawPanel)
         ? (rawPanel as Panel)
         : undefined;
+  // Back/forward can leave the library without using any panel control.
+  const navigation = useBlocker(
+    ({ historyAction, nextLocation }) =>
+      editing &&
+      historyAction === "POP" &&
+      (nextLocation.pathname !== "/map" ||
+        new URLSearchParams(nextLocation.search).get("panel") !== "library"),
+  );
+  useEffect(() => {
+    if (navigation.state !== "blocked") return;
+    if (finishEditing()) navigation.proceed();
+    else navigation.reset();
+  }, [navigation]);
   const format = rawPanel === "print" ? "png" : params.get("format");
   const exportKind =
     format === "zip" || format === "kml" || format === "png"
@@ -521,12 +552,6 @@ function Editor({ initial }: { initial: Bootstrap }) {
       return next;
     });
   };
-  const setTunnelVisible = (entry: string, visible: boolean) =>
-    change((next) => {
-      next.style.tracks.hiddenTunnelEntries =
-        next.style.tracks.hiddenTunnelEntries.filter((id) => id !== entry);
-      if (!visible) next.style.tracks.hiddenTunnelEntries.push(entry);
-    });
   const openArchive = async (path = initial.initialArchive) => {
     const sequence = ++operations.current;
     setBusy(true);
@@ -566,14 +591,14 @@ function Editor({ initial }: { initial: Bootstrap }) {
   }, [catalogError]);
   useEffect(() => {
     const prevent = (e: BeforeUnloadEvent) => {
-      if (hasDraft) {
+      if (editorStatus !== "clean") {
         e.preventDefault();
         e.returnValue = "";
       }
     };
     window.addEventListener("beforeunload", prevent);
     return () => window.removeEventListener("beforeunload", prevent);
-  }, [hasDraft]);
+  }, [editorStatus]);
   const chooseBrowse = (next: OverviewVisibility) => {
     setBrowseVisibility(next);
     setNotice("已更新地图显示");
@@ -874,7 +899,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
       visibilityRows.isPending);
   function clearSelection() {
     // Editing owns map clicks and Escape; never discard its draft implicitly.
-    if (editing || editMap || hasDraft || busy) return;
+    if (editing || editMap || busy) return;
     overview.setId("");
     setDetailOpen(false);
     setDetailAction(undefined);
@@ -896,12 +921,6 @@ function Editor({ initial }: { initial: Bootstrap }) {
       clearSelection();
       return;
     }
-    if (
-      hasDraft &&
-      (hits.length !== 1 || hits[0]?.id !== overview.id) &&
-      !window.confirm("当前轨迹有编辑草稿，切换轨迹将放弃草稿。是否继续？")
-    )
-      return;
     setFilterDraft(undefined);
     if (hits.length > 1)
       setMapScope({
@@ -978,10 +997,9 @@ function Editor({ initial }: { initial: Bootstrap }) {
   return (
     <WorkspaceContext.Provider
       value={{
-        hiddenTunnelEntries: state.style.tracks.hiddenTunnelEntries,
-        setTunnelVisible,
+        showTunnels: state.style.tracks.showTunnels,
         archive: catalog?.archive ?? initial.initialArchive,
-        draft: reportDraft,
+        editorStatus: setEditorStatus,
         editMap: setEditMap,
         fit: fitTracks,
         open: openPanel,
@@ -1016,6 +1034,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
             aria-expanded={menuExpanded}
             aria-controls="map-tools"
             onClick={() => {
+              if (!finishEditing()) return;
               setMenuExpanded(!menuExpanded);
               if (menuExpanded) setParams({ panel: "none" });
             }}
@@ -1032,6 +1051,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
               aria-controls="map-panel"
               title="轨迹列表"
               onClick={() => {
+                if (!finishEditing()) return;
                 if (panel === "library" && !archiveAction) {
                   setParams({ panel: "none" });
                   return;
@@ -1057,6 +1077,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
               aria-controls="map-panel"
               title="上传轨迹"
               onClick={() => {
+                if (!finishEditing()) return;
                 if (panel === "library" && archiveAction === "archive:push") {
                   setParams({ panel: "none" });
                   return;
@@ -1077,6 +1098,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
               aria-controls="map-panel"
               title="导出轨迹"
               onClick={() => {
+                if (!finishEditing()) return;
                 if (panel === "export") {
                   setParams({ panel: "none" });
                   return;
@@ -1092,11 +1114,11 @@ function Editor({ initial }: { initial: Bootstrap }) {
               title="设置"
               aria-expanded={panel === "settings"}
               aria-controls="map-panel"
-              onClick={() =>
-                panel === "settings"
-                  ? setParams({ panel: "none" })
-                  : openPanel("settings")
-              }
+              onClick={() => {
+                if (!finishEditing()) return;
+                if (panel === "settings") setParams({ panel: "none" });
+                else openPanel("settings");
+              }}
             >
               <SettingsIcon size={22} aria-hidden="true" />
             </Button>
@@ -1109,6 +1131,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
             activePanel={panel ? `${panel}:${archiveAction ?? ""}` : undefined}
             value={sheet}
             onChange={setSheet}
+            beforeClose={finishEditing}
             onClose={() => {
               const trigger = document.querySelector<HTMLElement>(
                 '#map-tools button[aria-expanded="true"]',
@@ -1175,7 +1198,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
                                 editorHeader.onBack();
                                 return;
                               }
-                              setEditing(false);
+                              finishEditing();
                               return;
                             }
                             setDetailOpen(false);
@@ -1396,14 +1419,6 @@ function Editor({ initial }: { initial: Bootstrap }) {
                       else overview.setOffset(offset);
                     }}
                     onOpen={(entry) => {
-                      if (
-                        entry.id !== overview.id &&
-                        hasDraft &&
-                        !window.confirm(
-                          "当前轨迹有编辑草稿，切换轨迹将放弃草稿。是否继续？",
-                        )
-                      )
-                        return;
                       overview.setId(entry.id);
                       setDetailOpen(true);
                       setEditing(false);
@@ -1492,26 +1507,24 @@ function Editor({ initial }: { initial: Bootstrap }) {
                 }}
                 editor={
                   <Suspense fallback={<PanelLoading />}>
-                    <div hidden={!editing}>
-                      {(editorView === "edit" || editing) && (
-                        <TrackEditor
-                          key={overview.id + ":" + editorView}
-                          view={editorView}
-                          onHeaderChange={setEditorHeader}
-                          initialEntry={overview.id}
-                          onEntryChange={(id) => {
-                            overview.setId(id);
-                            setEditing(false);
-                          }}
-                          active={
-                            editing &&
-                            detailOpen &&
-                            panel === "library" &&
-                            !archiveAction
-                          }
-                        />
-                      )}
-                    </div>
+                    {editing && (
+                      <TrackEditor
+                        key={overview.id + ":" + editorView}
+                        view={editorView}
+                        onHeaderChange={setEditorHeader}
+                        initialEntry={overview.id}
+                        onEntryChange={(id) => {
+                          overview.setId(id);
+                          setEditing(false);
+                        }}
+                        active={
+                          editing &&
+                          detailOpen &&
+                          panel === "library" &&
+                          !archiveAction
+                        }
+                      />
+                    )}
                   </Suspense>
                 }
                 dialog={
@@ -1552,12 +1565,6 @@ function Editor({ initial }: { initial: Bootstrap }) {
                     )
                   }
                   onEdit={() => {
-                    if (
-                      editorView !== "edit" &&
-                      hasDraft &&
-                      !window.confirm("切换编辑功能将放弃当前草稿，是否继续？")
-                    )
-                      return;
                     setEditorView("edit");
                     setEditing(true);
                     setDetailAction(undefined);
@@ -1605,12 +1612,6 @@ function Editor({ initial }: { initial: Bootstrap }) {
                   views={detailLinks}
                   titles={editorTitles}
                   onSelect={(view) => {
-                    if (
-                      view !== editorView &&
-                      hasDraft &&
-                      !window.confirm("切换编辑功能将放弃当前草稿，是否继续？")
-                    )
-                      return;
                     setEditorView(view);
                     setEditing(true);
                     setDetailAction(undefined);

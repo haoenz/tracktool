@@ -91,7 +91,13 @@ function insert(
   db: Database.Database,
   id: string,
   xml: string,
-  date: string | null = "2026-10-14",
+  {
+    date = "2026-10-14",
+    tunnel = false,
+  }: {
+    date?: string | null;
+    tunnel?: boolean;
+  } = {},
 ) {
   const raw = Buffer.from(xml),
     sha = createHash("sha256").update(raw).digest("hex");
@@ -126,7 +132,15 @@ function insert(
 
       order: manifest.segments.map((s) => s.segment_id),
       ignored: [],
-      gaps: [],
+      gaps: tunnel
+        ? [
+            {
+              from: manifest.segments[0]!.segment_id,
+              to: manifest.segments[1]!.segment_id,
+              reason: "tunnel",
+            },
+          ]
+        : [],
     });
     publishEntry(db, entry, null, op);
   })();
@@ -146,7 +160,9 @@ async function fixture(
     "INSERT INTO archive_meta(singleton,archive_id) VALUES (1,'fixture')",
   ).run();
   if (!options.empty) {
-    insert(db, "normal", kml(["116,39 116.1,39.1 116.2,39.05"]), options.date);
+    insert(db, "normal", kml(["116,39 116.1,39.1 116.2,39.05"]), {
+      date: options.date,
+    });
     insert(db, "tiny", kml(["116,39 116.0000001,39.0000001"]));
     insert(db, "seam", kml(["179.8,20 -179.7,21"]));
     insert(db, "single", kml(["116.03,39.03"]));
@@ -285,12 +301,12 @@ it("builds a complete decodable overview, reports bad entries, and never writes 
   const selection = await s.selectionBounds(
     status.version!,
     ["seam", "broken"],
-    [],
+    true,
   );
   expect(selection.ids).toEqual(["seam"]);
   expect(selection.bounds![2] - selection.bounds![0]).toBeCloseTo(0.5);
   await expect(
-    s.selectionBounds(status.version!, ["broken"], []),
+    s.selectionBounds(status.version!, ["broken"], true),
   ).resolves.toEqual({ bounds: null, ids: [] });
   const detail = (await s.detail(status.version!, "seam")) as {
     geometry: { features: { geometry: { coordinates: number[][][] } }[] };
@@ -311,6 +327,29 @@ it("builds a complete decodable overview, reports bad entries, and never writes 
     n: 0,
   });
   db.close();
+});
+it("excludes tunnel connections from print bounds for all journeys when switched off", async () => {
+  const { source, cache } = await fixture({ empty: true });
+  const db = new Database(source);
+  insert(db, "tunnel-a", kml(["0,20", "150,20"]), { tunnel: true });
+  insert(db, "tunnel-b", kml(["150,20", "-100,20"]), { tunnel: true });
+  db.close();
+  const s = service(source, cache);
+  const { version } = await ready(s);
+  const ids = ["tunnel-a", "tunnel-b"];
+  const shown = await s.selectionBounds(version!, undefined, true);
+  const hidden = await s.selectionBounds(version!, undefined, false);
+  expect(shown.bounds).toEqual([
+    0,
+    expect.closeTo(20),
+    260,
+    expect.closeTo(20),
+  ]);
+  expect(hidden.bounds).toEqual([150, 20, 360, 20]);
+  await expect(s.selectionBounds(version!, ids, false)).resolves.toEqual({
+    bounds: hidden.bounds,
+    ids,
+  });
 });
 it("pins a read snapshot across concurrent archive writes", async () => {
   const { source, cache } = await fixture(),

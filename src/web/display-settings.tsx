@@ -1,15 +1,20 @@
 import { useMemo, useState } from "react";
 import { Eye, EyeOff, Plus } from "lucide-react";
-import { Button, Select, Checkbox } from "./components/controls.js";
+import { Button, Select } from "./components/controls.js";
 import type {
   EditGeometry,
+  GapReason,
   Presentation,
   SegmentManifest,
 } from "../shared/track-edit.js";
 
+export const gapReasonOptions = [
+  { value: "unknown", label: "未知" },
+  { value: "tunnel", label: "隧道" },
+  { value: "other", label: "其它" },
+] satisfies { value: GapReason | "unknown"; label: string }[];
+
 export function DisplaySettings({
-  showTunnels,
-  onShowTunnels,
   settings,
   segments,
   geometry,
@@ -23,8 +28,6 @@ export function DisplaySettings({
   onInsert,
   insertDisabled,
 }: {
-  showTunnels: boolean;
-  onShowTunnels: (value: boolean) => void;
   settings: Presentation;
   segments: SegmentManifest[];
   geometry?: EditGeometry;
@@ -62,11 +65,7 @@ export function DisplaySettings({
   );
   const name = (id: string) =>
     `片段 ${(segments.find((s) => s.segment_id === id)?.ordinal ?? 0) + 1}`;
-  function annotate(
-    from: string,
-    to: string,
-    reason: "tunnel" | "other" | "unknown",
-  ) {
+  function annotate(from: string, to: string, reason: GapReason | "unknown") {
     onChange({
       ...settings,
       gaps: [
@@ -77,12 +76,6 @@ export function DisplaySettings({
   }
   return (
     <section aria-label="分段管理" className="space-y-3">
-      <Checkbox checked={showTunnels} onCheckedChange={onShowTunnels}>
-        显示本行程的隧道连接线
-      </Checkbox>
-      <p className="text-xs text-muted-foreground">
-        隧道按开关显示连接线；其他中断和未分类保持断开。显隐仅保存到应用设置。
-      </p>
       <fieldset disabled={busy} className="min-w-0 space-y-3">
         <ol className="space-y-1" aria-label="显示片段列表">
           {settings.order.slice(0, limit).map((id, i) => {
@@ -148,14 +141,8 @@ export function DisplaySettings({
                             (gap) => gap.from === id && gap.to === next,
                           )?.reason ?? "unknown"
                         }
-                        options={[
-                          { value: "unknown", label: "未分类" },
-                          { value: "tunnel", label: "隧道" },
-                          { value: "other", label: "其他中断" },
-                        ]}
-                        onChange={(reason: "unknown" | "tunnel" | "other") =>
-                          annotate(id, next, reason)
-                        }
+                        options={gapReasonOptions}
+                        onChange={(reason) => annotate(id, next, reason)}
                       />
                     )}
                     {settings.order[i + 1] && (

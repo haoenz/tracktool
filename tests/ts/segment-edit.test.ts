@@ -309,6 +309,34 @@ it("internally splits a nested Track into one KML, preserves aligned attributes,
     ),
   ).toEqual(Buffer.from(result.raw));
 });
+it("binds each split annotation to its adjacent children and preserves existing endpoint annotations", () => {
+  const input = source();
+  const [before, middle, after] = input.settings.order;
+  const result = editSegments(
+    input,
+    {
+      kind: "split_segment",
+      segment_id: middle,
+      after_point_indices: [2, 0, 1],
+      gap_annotations: [
+        { after_point_index: 2, reason: "other" },
+        { after_point_index: 0, reason: "tunnel" },
+      ],
+    },
+    "annotated-split",
+  );
+  const [, first, second, third, fourth] = result.settings.order;
+  expect(result.settings.gaps).toEqual([
+    { from: before, to: first, reason: "tunnel" },
+    { from: fourth, to: after, reason: "tunnel" },
+    { from: first, to: second, reason: "tunnel" },
+    { from: third, to: fourth, reason: "other" },
+  ]);
+  expect(
+    view(next(result)).connections.map(({ from, to }) => [from, to]),
+  ).toContainEqual([first, second]);
+  expect(view(next(result)).edges).toHaveLength(3);
+});
 it("splits a direct Placemark LineString, keeps precise tokens and wraps its geometry", () => {
   const input = source(
       encode(
@@ -376,6 +404,24 @@ it.each([
   { kind: "prune", ranges: [{ start: 3, end: 5 }] },
   { kind: "split_segment", after_point_indices: [3] },
   { kind: "split_segment", after_point_indices: [1, 1] },
+  {
+    kind: "split_segment",
+    after_point_indices: [1],
+    gap_annotations: [{ after_point_index: 2, reason: "tunnel" }],
+  },
+  {
+    kind: "split_segment",
+    after_point_indices: [1],
+    gap_annotations: [
+      { after_point_index: 1, reason: "tunnel" },
+      { after_point_index: 1, reason: "other" },
+    ],
+  },
+  {
+    kind: "split_segment",
+    after_point_indices: [1],
+    gap_annotations: [{ after_point_index: 1, reason: "unknown" }],
+  },
 ])("rejects invalid edit ranges: %j", (op) => {
   const input = source();
   expect(() =>
@@ -627,10 +673,8 @@ it("detects gaps and returning drift only within a fully timed segment and retur
   };
   expect(
     detectSegmentDrift(modified, {
-      speedMps: 100,
-      jumpMeters: 1000,
-      returnMeters: 50,
-      maxSeconds: 10,
+      minPoints: 3,
+      minStaySeconds: 1,
     }),
   ).toEqual([{ start: 1, end: 2 }]);
   expect(
@@ -649,14 +693,7 @@ it("detects gaps and returning drift only within a fully timed segment and retur
     ),
   ).toEqual([]);
   const flat = { ...s, time_us: s.time_us!.map(() => 0n) };
-  expect(
-    detectSegmentDrift(flat, {
-      speedMps: 1,
-      jumpMeters: 1e9,
-      returnMeters: 0,
-      maxSeconds: 10,
-    }),
-  ).toEqual([]);
+  expect(detectSegmentDrift(flat)).toEqual([]);
 });
 
 it("counts repeated fixes toward a gap but splits only at the jump", () => {

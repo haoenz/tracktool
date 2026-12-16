@@ -1,3 +1,8 @@
+import type {
+  DriftOptions,
+  PointRange,
+  SegmentManifest,
+} from "../shared/track-edit.js";
 import type { AnalysisParams } from "../domain/track-analysis.js";
 import type { TrackAnalysis } from "../shared/track-analysis.js";
 import type { Content } from "../domain/archive.js";
@@ -32,6 +37,12 @@ export type XmlOperation =
       outputs: string[][];
       seed: string;
     }
+  | {
+      kind: "drift";
+      segments: SegmentManifest[];
+      segment_id: string;
+      options: DriftOptions;
+    }
   | { kind: "tracks"; source: string }
   | { kind: "analysis"; params?: AnalysisParams }
   | { kind: "inspect" }
@@ -43,6 +54,7 @@ export type XmlResult = {
   xml?: string;
   imported_line?: ([number, number] | [number, number, number])[];
   tracks?: TrackData;
+  drift?: PointRange[];
   analysis?: TrackAnalysis;
   content?: Content;
   edit?: EditResult;

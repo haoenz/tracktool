@@ -56,6 +56,12 @@ for (const width of [1280, 390]) {
     await expect(
       page.getByRole("heading", { name: "轨迹样式", exact: true }),
     ).toBeFocused();
+    const tunnelSwitch = page.getByRole("switch", {
+      name: "显示隧道连接线",
+      exact: true,
+    });
+    await expect(tunnelSwitch).toBeChecked();
+    await tunnelSwitch.press("Space");
     await expect(page.getByLabel("选中轨迹颜色", { exact: true })).toHaveValue(
       "#ffd700",
     );
@@ -92,6 +98,7 @@ for (const width of [1280, 390]) {
     await expect.poll(saved).toMatchObject({
       appearance: "dark",
       tracks: {
+        showTunnels: false,
         width: 6.5,
         categories: { Default: { color: "#9333ea", opacity: 0.25 } },
         current: { color: "#1677ff", width: 7 },
@@ -112,6 +119,8 @@ for (const width of [1280, 390]) {
             detailWidth:
               Number(map.getPaintProperty("track-lines", "line-width")) /
               renderer.displayScale,
+            detailFilter: map.getFilter("track-lines"),
+            overviewFilter: overview ? map.getFilter(overview.id) : undefined,
             haloLayers: map
               .getStyle()
               .layers.filter(
@@ -137,6 +146,16 @@ for (const width of [1280, 390]) {
         detailWidth: 7,
         overviewWidth: 6.5,
         haloLayers: 0,
+        detailFilter: [
+          "all",
+          ["==", ["geometry-type"], "LineString"],
+          ["any", false, ["!=", ["get", "gapReason"], "tunnel"]],
+        ],
+        overviewFilter: [
+          "all",
+          ["==", ["get", "role"], "line"],
+          ["any", false, ["!=", ["get", "gapReason"], "tunnel"]],
+        ],
         overviewColor: [
           "case",
           expect.any(Array),
@@ -156,6 +175,7 @@ for (const width of [1280, 390]) {
       });
     await page.reload();
     await page.getByRole("button", { name: "轨迹样式", exact: true }).click();
+    await expect(tunnelSwitch).not.toBeChecked();
     await expect(number("全部轨迹线宽")).toHaveValue("6.5");
     await expect(page.getByLabel("选中轨迹颜色", { exact: true })).toHaveValue(
       "#1677ff",
@@ -182,9 +202,11 @@ for (const width of [1280, 390]) {
     await page
       .getByRole("button", { name: "恢复默认样式", exact: true })
       .click();
+    await expect(tunnelSwitch).toBeChecked();
     await expect.poll(saved).toMatchObject({
       appearance: "dark",
       tracks: {
+        showTunnels: true,
         width: 2.5,
         current: { width: 3, color: "#ffd700" },
       },

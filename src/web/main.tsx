@@ -1,7 +1,11 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import {
+  createBrowserRouter,
+  Navigate,
+  RouterProvider,
+} from "react-router-dom";
 import { StartupScreen } from "./components/startup-screen.js";
 import { Toaster } from "./components/ui/sonner.js";
 import "./style.css";
@@ -20,6 +24,17 @@ const client = new QueryClient({
 });
 configureOverviewDetailCache(client);
 initializeTheme();
+const router = createBrowserRouter([
+  {
+    path: "/map",
+    element: (
+      <Suspense fallback={<StartupScreen />}>
+        <MapPage />
+      </Suspense>
+    ),
+  },
+  { path: "/", element: <Navigate to="/map" replace /> },
+]);
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ThemeProvider>
@@ -29,20 +44,7 @@ createRoot(document.getElementById("root")!).render(
         containerAriaLabel="通知"
       />
       <QueryClientProvider client={client}>
-        <BrowserRouter>
-          <Routes>
-            <Route
-              path="/map"
-              element={
-                <Suspense fallback={<StartupScreen />}>
-                  <MapPage />
-                </Suspense>
-              }
-            />
-
-            <Route path="/" element={<Navigate to="/map" replace />} />
-          </Routes>
-        </BrowserRouter>
+        <RouterProvider router={router} />
       </QueryClientProvider>
     </ThemeProvider>
   </StrictMode>,

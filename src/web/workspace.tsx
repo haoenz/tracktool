@@ -6,6 +6,7 @@ import {
 } from "react";
 import type { SelectedTrack } from "../shared/map.js";
 export type Panel = "library" | "export" | "settings";
+export type EditorStatus = "clean" | "dirty" | "saving";
 export interface EditMap {
   tracks: SelectedTrack[];
   pick?: (p: [number, number]) => void;
@@ -14,12 +15,11 @@ export interface EditMap {
   signature?: string;
 }
 export interface Workspace {
-  hiddenTunnelEntries: string[];
-  setTunnelVisible: (entry: string, visible: boolean) => void;
+  showTunnels: boolean;
   editMap: Dispatch<SetStateAction<EditMap | undefined>>;
   fit: (tracks: SelectedTrack[]) => void;
   archive: string;
-  draft?: (key: string, dirty: boolean) => void;
+  editorStatus: (status: EditorStatus) => void;
   open: (panel: Panel, task?: string) => void;
   showTrack?: (id: string) => void;
   showTracks?: (ids: string[]) => void;

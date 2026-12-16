@@ -223,9 +223,9 @@ export function TrackHistory({
           {geometry.data && (
             <TrackEditorMap
               geometry={
-                workspace.hiddenTunnelEntries.includes(entryId)
-                  ? { ...geometry.data, connections: [] }
-                  : geometry.data
+                workspace.showTunnels
+                  ? geometry.data
+                  : { ...geometry.data, connections: [] }
               }
               active={active}
               autoFit
