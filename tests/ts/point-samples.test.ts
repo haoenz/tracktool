@@ -53,3 +53,18 @@ it("keeps absent fields, missing heights and optional trailing separators local 
     [NaN, 9],
   ]);
 });
+
+it("does not reject malformed vendor logs or statistics when point samples are aligned", () => {
+  const fields =
+    '<ExtendedData><Data name="PauseTimes"><value>20:pause;10:resume;unknown</value></Data></ExtendedData>';
+  const summary =
+    '<ExtendedData><Data name="TrackTypeId"><value>8</value></Data><Data name="Distance"><value>unknown</value></Data></ExtendedData>';
+  const raw = Buffer.from(
+    kmlRoot(
+      `<Document>${summary}<Placemark>${track(time.repeat(2) + fields)}</Placemark></Document>`,
+    ),
+  );
+  withDocument(raw, (doc) =>
+    expect(readCheckedTrack(doc).samples[0]!.count).toBe(2),
+  );
+});

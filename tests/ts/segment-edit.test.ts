@@ -14,7 +14,12 @@ import {
   namespaces,
 } from "../../dist/node/infrastructure/xml/document.js";
 import { readManifest } from "../../dist/node/infrastructure/xml/manifest.js";
-import { readTrackData } from "../../dist/node/infrastructure/xml/trackdata.js";
+import { displayKml } from "../../dist/node/infrastructure/xml/display.js";
+import { executeEdit } from "../../dist/node/infrastructure/xml/edit.js";
+import {
+  readCheckedTrack,
+  readTrackData,
+} from "../../dist/node/infrastructure/xml/trackdata.js";
 import {
   composeGroups,
   editSegments,
@@ -1333,4 +1338,143 @@ it("keeps measured rows independent of a drawn line through prune and restore", 
   expect(Buffer.from(store.read(original.version_id))).toEqual(
     Buffer.from(raw),
   );
+});
+
+const sourceFields = {
+  TrackId: "001234",
+  OriginTrackId: "987",
+  BeginTime: "1767196799000",
+  EndTime: "1767196804000",
+  TimeUsed: "5001",
+  PauseTime: "2000",
+  Distance: "123.4500",
+  ElevationGain: "8.12",
+  ElevationLoss: "5.30",
+  SportAvgSpeed: "41.136288",
+  PosStartName: "原起点",
+  PosEndName: "原终点",
+  StartDistrictId: "010",
+  EndDistrictId: "020",
+  ProductVersion: "and_9.3.0",
+  ThumbnailId: "0009",
+  VendorField: "001.00",
+};
+const pauseLog =
+  "1767196800500:pause;1767196802500:resume;1767196802900:pause;";
+
+function recording() {
+  const fields = Object.entries(sourceFields)
+    .map(
+      ([name, value]) => `<Data name="${name}"><value>${value}</value></Data>`,
+    )
+    .join("");
+  const points =
+    times.map((t) => `<when>${t}</when>`).join("") +
+    coords.map((c) => `<gx:coord>${c}</gx:coord>`).join("");
+  return source(
+    encode(
+      kmlRoot(`<Document><ExtendedData>${fields}</ExtendedData>
+    <Placemark><gx:Track>${points}<ExtendedData>
+      <Data name="GxTrackExtendedData"><value>0,1;1,2;2,3;3,4;</value></Data>
+      <Data name="PauseTimes"><value>${pauseLog}</value></Data>
+      <Data name="VendorNote"><value>A &amp; B</value></Data>
+    </ExtendedData></gx:Track></Placemark></Document>`),
+    ),
+  );
+}
+
+function expectSourceFields(raw: Uint8Array, copies = 1) {
+  withDocument(raw, (doc) => {
+    readCheckedTrack(doc);
+    for (const [key, value] of Object.entries(sourceFields)) {
+      expect(
+        doc
+          .find(`//kml:Data[@name='${key}']/kml:value`, namespaces)
+          .map((n) => n.content),
+        key,
+      ).toEqual([value]);
+    }
+    for (const [key, value] of Object.entries({
+      PauseTimes: pauseLog,
+      VendorNote: "A & B",
+    })) {
+      expect(
+        doc
+          .find(
+            `//gx:Track/kml:ExtendedData/kml:Data[@name='${key}']/kml:value`,
+            namespaces,
+          )
+          .map((n) => n.content),
+        key,
+      ).toEqual(Array(copies).fill(value));
+    }
+  });
+}
+it.each([
+  { start: 0, end: 1 },
+  { start: 1, end: 3 },
+  { start: 3, end: 4 },
+])("preserves source metadata when removing points $start to $end", (range) => {
+  const input = recording();
+  const { raw } = editSegments(
+    input,
+    { kind: "prune", segment_id: input.settings.order[0], ranges: [range] },
+    "remove",
+  );
+  expectSourceFields(raw);
+  expect(values(raw, "//gx:coord")).toEqual(
+    coords.filter((_, i) => i < range.start || i >= range.end),
+  );
+});
+it("keeps the complete source log on each split segment and the original ID in each journey", () => {
+  const input = recording();
+  const split = next(
+    editSegments(
+      input,
+      {
+        kind: "split_segment",
+        segment_id: input.settings.order[0],
+        after_point_indices: [1],
+      },
+      "split",
+    ),
+  );
+  expectSourceFields(split.raw, 2);
+  const journeys = composeGroups(
+    split,
+    [],
+    split.settings.order.map((segment_id, i) => ({
+      seed: String(i),
+      segments: [{ version_id: split.version_id, segment_id }],
+    })),
+  );
+  expect(journeys).toHaveLength(2);
+  for (const journey of journeys) expectSourceFields(journey.raw);
+  split.settings.ignored = [split.settings.order[0]!];
+  expectSourceFields(displayKml(split));
+});
+it("retains device statistics and endpoint labels through drawing, altitude fill and simplification", () => {
+  const input = recording();
+  const drawn = editSegments(
+    input,
+    {
+      kind: "draw",
+      after_segment_id: input.settings.order[0],
+      coordinates: [
+        [120, 30],
+        [121, 31],
+      ],
+    },
+    "draw",
+  );
+  expectSourceFields(drawn.raw);
+  expect(values(drawn.raw, "//kml:LineString//kml:Data")).toEqual([]);
+  const filled = executeEdit(input.raw, {
+    kind: "altitude-apply",
+    values: [8, 9],
+  });
+  expectSourceFields(encode(filled.outputs[0]!.xml));
+  const simplified = displayKml(input, true, 100);
+  expect(values(simplified, "//gx:coord")).toHaveLength(2);
+  expectSourceFields(simplified);
 });
