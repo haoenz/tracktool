@@ -2,7 +2,8 @@ import { LocateFixed } from "lucide-react";
 import { useId, useMemo } from "react";
 import type { EditGeometry, PointRange } from "../shared/track-edit.js";
 import { Button, Checkbox } from "./components/controls.js";
-import { distanceMeters, formatDistance } from "./edit-distance.js";
+import { maxDeviationMeters } from "../shared/arc-distance.js";
+import { formatDistance } from "./edit-distance.js";
 
 export type DriftReview = {
   ranges: PointRange[];
@@ -46,19 +47,15 @@ export function DriftReviewList({
     () =>
       ranges.map((range) => {
         const { start, end } = range;
-        const origin = segment?.coordinates[start - 1];
-        let maximum = 0;
-        if (segment && origin) {
-          for (let i = start; i < end; i++) {
-            const point = segment.coordinates[i];
-            if (point)
-              maximum = Math.max(maximum, distanceMeters(origin, point));
-          }
-        }
+        const points = segment?.coordinates;
+        const maximum =
+          points && start > 0 && end < points.length
+            ? maxDeviationMeters(start, end, (i) => points[i]!)
+            : null;
         return {
           range,
           time: timeRange(segment?.time_us, range),
-          distance: origin ? formatDistance(maximum) : "—",
+          distance: maximum === null ? "—" : formatDistance(maximum),
         };
       }),
     [ranges, segment],
@@ -93,7 +90,7 @@ export function DriftReviewList({
           <span className="drift-wide col-start-2">时间范围</span>
           <span
             className="drift-wide text-right"
-            title="相对偏离前最后一个点的最远距离"
+            title="范围内各点到前后两个保留点连线的最远距离"
           >
             最大偏离
           </span>

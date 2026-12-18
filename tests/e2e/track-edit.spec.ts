@@ -880,6 +880,40 @@ function draftConnections(page: Page) {
   );
 }
 
+test("drift review uses recorded speed and shows distance to the retained connection", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  await page.setViewportSize({ width: 390, height: 900 });
+  await page.goto("/map?panel=library");
+  const fixture = await call<{ id: string; path: string }>(
+    page,
+    "/api/test/drift-fixture",
+    { recorded: true },
+  );
+  try {
+    await tool(page, "轨迹库");
+    await filterTracks(page, fixture.path.split("/").at(-1)!);
+    await page
+      .getByRole("button", { name: `查看 ${fixture.path}`, exact: true })
+      .click();
+    await page.getByRole("button", { name: "编辑轨迹", exact: true }).click();
+    await page.getByRole("button", { name: "删除轨迹点", exact: true }).click();
+    await page.getByRole("button", { name: "查找漂移点" }).click();
+    const review = page.getByRole("region", { name: "可能的漂移" });
+    await expect(
+      review.getByRole("button", {
+        name: /定位漂移范围 1，.*最大偏离 67 m，4 个点/,
+      }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("发现1段可能的漂移，将删除4个轨迹点", { exact: true }),
+    ).toBeVisible();
+  } finally {
+    await call(page, "/api/test/edit-cleanup", { id: fixture.id });
+  }
+});
+
 test("drift review locates candidates and deletes only checked points", async ({
   page,
 }) => {

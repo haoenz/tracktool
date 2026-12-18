@@ -54,7 +54,9 @@ function run(
       }),
     };
   if (operation.kind === "drift") {
-    const data = withDocument(bytes, (doc) => readTrackData(doc, "detect"));
+    const data = withDocument(bytes, (doc) =>
+      readTrackData(doc, "detect", { includeSpeeds: true }),
+    );
     const segment = bindSegments(data, operation.segments).find(
       (s) => s.segment_id === operation.segment_id,
     );

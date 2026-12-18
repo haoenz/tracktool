@@ -847,40 +847,64 @@ it("CLI rejects composition requests and previously prepared composition preview
   }
   expect(snap(f.file)).toEqual(before);
 });
-it("returns SeqScan ranges through the XML worker without editing the archive", async () => {
-  const points = [0, 0, 0, 0, 0.001, 0.001, 0];
-  const f = await fixture(
-    Buffer.from(
-      `<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2"><Placemark><gx:Track>${points.map((_, i) => `<when>2026-01-01T00:0${i}:00Z</when>`).join("")}${points.map((x) => `<gx:coord>${x} 0 0</gx:coord>`).join("")}</gx:Track></Placemark></kml>`,
-    ),
-  );
-  const before = snap(f.file);
-  const app = await createApp({
-    configStore: { load: async () => ({ ...DEFAULTS, archive_path: f.dir }) },
-    token: "test",
-    access: { publicOrigin: "https://tracktool.test" },
-    work: { archive: f.dir, stateDir: path.join(f.dir, "web"), roots: [f.dir] },
-  });
-  cleanup.push(() => app.close());
-  const detect = (options?: object) =>
-    app.inject({
-      method: "POST",
-      url: "/api/tracks/detect",
-      headers: { host: "tracktool.test", "x-tracktool-token": "test" },
-      payload: {
-        archive_id: f.detail.archive_id,
-        target: ref(f.detail.entry),
-        segment_id: f.detail.segments[0]!.segment_id,
-        kind: "drift",
-        options,
+it.each([
+  {
+    method: "SeqScan",
+    points: [0, 0, 0, 0, 0.001, 0.001, 0],
+    speeds: "",
+    start: 4,
+  },
+  {
+    method: "recorded speed",
+    points: [-0.0003, 0, 0, 0.001, 0.001, 0, 0, 0.0003],
+    speeds: "1,4;1,4;0,10;0,8;0,9;0,7;1,4;1,4;",
+    start: 2,
+  },
+])(
+  "returns $method ranges through the XML worker without editing the archive",
+  async ({ points, speeds, start }) => {
+    const extension = speeds
+      ? `<ExtendedData><Data name="GxTrackExtendedData"><value>${speeds}</value></Data></ExtendedData>`
+      : "";
+    const f = await fixture(
+      Buffer.from(
+        `<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2"><Placemark><gx:Track>${points.map((_, i) => `<when>2026-01-01T00:0${i}:00Z</when>`).join("")}${points.map((x) => `<gx:coord>${x} 0 0</gx:coord>`).join("")}${extension}</gx:Track></Placemark></kml>`,
+      ),
+    );
+    const before = snap(f.file);
+    const app = await createApp({
+      configStore: { load: async () => ({ ...DEFAULTS, archive_path: f.dir }) },
+      token: "test",
+      access: { publicOrigin: "https://tracktool.test" },
+      work: {
+        archive: f.dir,
+        stateDir: path.join(f.dir, "web"),
+        roots: [f.dir],
       },
     });
-  expect((await detect()).json()).toEqual({ ranges: [{ start: 4, end: 6 }] });
-  expect((await detect({ radiusMeters: 150 })).json()).toEqual({ ranges: [] });
-  expect((await detect({ jumpMeters: 100 })).statusCode).toBe(400);
-  expect((await detect({ minPoints: 1 })).statusCode).toBe(400);
-  expect(snap(f.file)).toEqual(before);
-});
+    cleanup.push(() => app.close());
+    const detect = (options?: object) =>
+      app.inject({
+        method: "POST",
+        url: "/api/tracks/detect",
+        headers: { host: "tracktool.test", "x-tracktool-token": "test" },
+        payload: {
+          archive_id: f.detail.archive_id,
+          target: ref(f.detail.entry),
+          segment_id: f.detail.segments[0]!.segment_id,
+          kind: "drift",
+          options,
+        },
+      });
+    expect((await detect()).json()).toEqual({ ranges: [{ start, end: 6 }] });
+    expect((await detect({ radiusMeters: 150 })).json()).toEqual({
+      ranges: [],
+    });
+    expect((await detect({ jumpMeters: 100 })).statusCode).toBe(400);
+    expect((await detect({ minPoints: 1 })).statusCode).toBe(400);
+    expect(snap(f.file)).toEqual(before);
+  },
+);
 it("HTTP edits use the fixed archive, survive restart, expose history and reject unknown operations", async () => {
   const f = await fixture();
   let app = await createApp({

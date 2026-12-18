@@ -94,13 +94,13 @@ EditRequest 为 `{schema:1,archive_id,target,sources:[],operation}`；target 含
 
 `POST /api/tracks/detect` 的 `kind: "gaps"` 要求时间间隔和直线距离同时达到门槛。若跳变前连续多点经纬度完全相同，检测和返回的 `seconds` 从首次记录该位置算起，`after_point_index` 仍指向跳变前的最后一个点。默认值为 120 秒和 500 米，可通过 `options.gapSeconds`、`options.gapMeters` 覆盖。响应包含按点序排列的 `after_point_indices` 和对应的 `candidates`。每项提供 `after_point_index`、`seconds`、`meters` 以及相对附近采样的 `time_ratio` 和 `distance_ratio`。缺少有效参考的倍数为 `null`。
 
-`POST /api/tracks/detect` 的 `kind: "drift"` 使用 [SeqScan](drift-detection.md) 查找当前片段停留期间的偏离。请求包含 `archive_id`、`target`、`segment_id`、`kind` 和可选的 `options`。省略 `options` 或传入 `{}` 使用默认值。旧的 `speedMps`、`jumpMeters`、`returnMeters`、`maxSeconds` 不再接受，传入会返回 400。
+`POST /api/tracks/detect` 的 `kind: "drift"` 优先使用当前片段的自带速度[查找漂移](drift-detection.md)，速度缺失、无效或无法逐点对齐时回退到 SeqScan。请求包含 `archive_id`、`target`、`segment_id`、`kind` 和可选的 `options`。省略 `options` 或传入 `{}` 使用默认值。旧的 `speedMps`、`jumpMeters`、`returnMeters`、`maxSeconds` 不再接受，传入会返回 400。
 
 | 参数 | 默认值 | 含义 |
 |---|---|---|
-| `options.radiusMeters` | 20 | 空间邻域半径，单位米，至少 0.01 |
-| `options.minPoints` | 4 | 邻域最少点数，含采样点自身，整数且至少为 2 |
-| `options.minStaySeconds` | 120 | 最短累计停留时间，单位秒，正整数 |
+| `options.radiusMeters` | 20 | 速度模式的出发确认距离和最大偏离门槛，或 SeqScan 邻域半径。单位米，至少 0.01 |
+| `options.minPoints` | 4 | 速度模式的停留区间最少点数（不含两端运动点），或 SeqScan 邻域最少点数（含自身）。整数且至少为 2 |
+| `options.minStaySeconds` | 120 | 速度模式确认停留或出发的持续时间，或 SeqScan 最短累计停留时间。单位秒，正整数 |
 
 响应形如 `{"ranges":[{"start":4,"end":6}]}`，表示第 5、6 个点为候选。范围按原始点序排列，索引从 0 开始，含起点、不含终点；无候选时返回 `{"ranges":[]}`。检测要求完整时间戳，时间倒退时从该点重新检测。结果需要人工复核，调用本身不修改轨迹。
 

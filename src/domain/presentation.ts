@@ -1,3 +1,4 @@
+import { motionDrift } from "./motion-drift.js";
 import { seqScan } from "./seqscan.js";
 import {
   DriftOptionsSchema,
@@ -195,6 +196,13 @@ export function detectSegmentDrift(
   timed(segment);
   const result = DriftOptionsSchema.safeParse(options);
   if (!result.success) throw new AppError("USER_INPUT", "漂移检测参数无效");
+  const speeds = segment.recorded_kmh;
+  if (
+    speeds &&
+    speeds.length === segment.longitude.length &&
+    speeds.every((v) => Number.isFinite(v) && v >= 0)
+  )
+    return motionDrift(segment, speeds, result.data);
   return seqScan(segment, result.data);
 }
 function timed(s: TrackSegment) {
