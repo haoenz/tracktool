@@ -1,6 +1,7 @@
 import type { QueuedEdit } from "./client.js";
 import { ArchiveWriter } from "./writer.js";
-import type { ArchiveRequest } from "../../domain/archive.js";
+import { planPush, type PreviewTag } from "./import-plan.js";
+import type { ArchiveInput, ArchiveRequest } from "../../domain/archive.js";
 import { parentPort } from "node:worker_threads";
 import { ArchiveStore } from "./store.js";
 import { trackDetail } from "./track-reader.js";
@@ -12,6 +13,7 @@ import { xmlStats } from "../xml/document.js";
 import {
   databaseStats,
   enableSharedConnections,
+  readTransaction,
   resetSharedConnections,
 } from "./database.js";
 // One message at a time: a single connection serves the whole worker.
@@ -25,6 +27,7 @@ parentPort!.on(
     id: number;
     op: string;
     request?: ArchiveRequest;
+    push?: { entries: ArchiveInput[]; tags: PreviewTag[] };
     edit?: QueuedEdit;
     detail?: Parameters<typeof trackDetail>;
     operationId?: string;
@@ -80,6 +83,13 @@ parentPort!.on(
         case "backup-snapshot":
           result = await readOnlyBackup(m.path, m.output!);
           break;
+        case "plan-push": {
+          const { entries, tags } = m.push!;
+          result = readTransaction(m.path, (db) =>
+            planPush(db, entries, undefined, tags),
+          );
+          break;
+        }
         case "write":
           if (m.request?.kind === "push" && m.cancelPush) {
             const flag = m.cancelPush;

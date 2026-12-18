@@ -369,44 +369,65 @@ export function editSegments(
     let settings = structuredClone(input.settings);
     const patches: { mark: string; replacement: string }[] = [];
     if (op.kind === "draw") {
-      let coordinates = op.coordinates.map((p) => [...p]);
-      if (op.import_kml) {
-        if (op.snap_start || op.snap_end) fail("导入轨迹不能吸附端点");
-        coordinates = importLine(bytes(op.import_kml));
-      }
-      const data = bindSegments(readTrackData(doc), input.segments);
-      for (const [end, snap] of [
-        [0, op.snap_start],
-        [coordinates.length - 1, op.snap_end],
-      ] as const) {
-        if (!snap) continue;
-        const target = data.find((s) => s.segment_id === snap.segment_id);
-        if (!target) fail("Unknown snap segment");
-        const i = snap.endpoint === "start" ? 0 : target!.longitude.length - 1,
-          alt = target!.altitude?.[i];
-        coordinates[end] = [target!.longitude[i]!, target!.latitude[i]!];
-        if (alt !== undefined && Number.isFinite(alt))
-          coordinates[end]!.push(alt);
-        sources.push({
-          ordinal: ids.length,
-          source_version_id: input.version_id,
-          source_segment_id: snap.segment_id,
-          start: i,
-          end_exclusive: i + 1,
-          evidence_kind: "manual",
-          evidence: { snap_endpoint: end },
-        });
-      }
-      const id = stableId(`${seed}:draw`),
-        inserted = insertSettings(settings, op.after_segment_id, id);
+      const lines = [op, ...(op.additional_lines ?? [])];
+      const additions = lines.map((line, index) => ({
+        after: line.after_segment_id,
+        id: stableId(index ? `${seed}:draw:${index}` : `${seed}:draw`),
+      }));
+      const inserted = insertSettings(settings, additions);
       settings = inserted.settings;
       changes.removed_gaps = inserted.removed;
-      const kmlNs = ns(doc).kml,
-        feature = `<Placemark xmlns="${xmlText(kmlNs)}"><name>补绘</name><LineString><coordinates>${coordinates.map((p) => p.join(",")).join(" ")}</coordinates></LineString></Placemark>`;
-      appendFeature(doc, feature, patches);
-      ids.push(id);
-      kinds.push("hand_drawn");
-      changes.added_points = coordinates.length;
+      const data = new Map(
+        bindSegments(readTrackData(doc), input.segments).map((s) => [
+          s.segment_id,
+          s,
+        ]),
+      );
+      const features: string[] = [];
+      const kmlNs = xmlText(ns(doc).kml);
+      let totalPoints = input.segments.reduce(
+        (sum, s) => sum + s.point_count,
+        0,
+      );
+      for (const [index, line] of lines.entries()) {
+        let coordinates = line.coordinates.map((p) => [...p]);
+        if (line.import_kml) {
+          if (line.snap_start || line.snap_end) fail("导入轨迹不能吸附端点");
+          coordinates = importLine(bytes(line.import_kml));
+        }
+        totalPoints += coordinates.length;
+        if (totalPoints > MAX_POINTS) fail("补绘后超过轨迹点数上限");
+        for (const [end, snap] of [
+          [0, line.snap_start],
+          [coordinates.length - 1, line.snap_end],
+        ] as const) {
+          if (!snap) continue;
+          const target = data.get(snap.segment_id);
+          if (!target) fail("Unknown snap segment");
+          const i =
+              snap.endpoint === "start" ? 0 : target!.longitude.length - 1,
+            alt = target!.altitude?.[i];
+          coordinates[end] = [target!.longitude[i]!, target!.latitude[i]!];
+          if (alt !== undefined && Number.isFinite(alt))
+            coordinates[end]!.push(alt);
+          sources.push({
+            ordinal: ids.length,
+            source_version_id: input.version_id,
+            source_segment_id: snap.segment_id,
+            start: i,
+            end_exclusive: i + 1,
+            evidence_kind: "manual",
+            evidence: { snap_endpoint: end },
+          });
+        }
+        features.push(
+          `<Placemark xmlns="${kmlNs}"><name>补绘</name><LineString><coordinates>${coordinates.map((p) => p.join(",")).join(" ")}</coordinates></LineString></Placemark>`,
+        );
+        ids.push(additions[index]!.id);
+        kinds.push("hand_drawn");
+        changes.added_points += coordinates.length;
+      }
+      appendFeature(doc, features.join(""), patches);
     } else {
       const at = ids.indexOf(op.segment_id);
       if (at < 0) fail("Unknown segment ID");

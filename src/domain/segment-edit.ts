@@ -1,4 +1,5 @@
 import { AppError } from "./errors.js";
+import { partitionDrawGaps } from "../shared/edit-map.js";
 import type {
   Presentation,
   SegmentManifest,
@@ -102,24 +103,22 @@ export function splitSettings(
 }
 export function insertSettings(
   settings: Presentation,
-  after: string | null,
-  id: string,
+  additions: { after: string | null; id: string }[],
 ): { settings: Presentation; removed: Presentation["gaps"] } {
-  const at = after === null ? 0 : settings.order.indexOf(after) + 1;
-  if (after !== null && at === 0)
-    throw new AppError("USER_INPUT", "未知的插入片段");
-  const left = new Set(settings.order.slice(0, at)),
-    right = new Set(settings.order.slice(at));
-  // Any old cross-boundary override would bypass the newly inserted geometry.
-  const removed = settings.gaps.filter(
-    (e) => left.has(e.from) && right.has(e.to),
+  const anchors = new Set(settings.order);
+  const byAnchor = new Map<string | null, string[]>();
+  for (const { after, id } of additions) {
+    if (after !== null && !anchors.has(after))
+      throw new AppError("USER_INPUT", "未知的插入片段");
+    const group = byAnchor.get(after) ?? [];
+    group.push(id);
+    byAnchor.set(after, group);
+  }
+  const order = [...(byAnchor.get(null) ?? [])];
+  for (const id of settings.order) order.push(id, ...(byAnchor.get(id) ?? []));
+  const { kept, removed } = partitionDrawGaps(
+    settings,
+    new Set(byAnchor.keys()),
   );
-  return {
-    settings: {
-      ...settings,
-      order: [...settings.order.slice(0, at), id, ...settings.order.slice(at)],
-      gaps: settings.gaps.filter((e) => !(left.has(e.from) && right.has(e.to))),
-    },
-    removed,
-  };
+  return { settings: { ...settings, order, gaps: kept }, removed };
 }

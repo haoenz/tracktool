@@ -129,6 +129,7 @@ export async function pickEditorPoint(
   page: Page,
   index: number,
   locate = true,
+  segmentIndex = 0,
 ) {
   if (locate) {
     const selectedButton = page
@@ -198,24 +199,27 @@ export async function pickEditorPoint(
   let candidateX = 0,
     candidateY = 0;
   for (let attempt = 0; attempt < 50 && !point; attempt++) {
-    const candidate = await page.evaluate((index) => {
-      const r = window.renderer!;
-      const feature = (r.displayData ?? r.data)!.features.find(
-        (f) =>
-          f.properties?.segment_id &&
-          !String(f.properties.segment_id).startsWith("ux-") &&
-          f.geometry.type === "MultiLineString",
-      )!;
-      if (feature.geometry.type !== "MultiLineString")
-        throw Error("Expected line");
-      const coord = feature.geometry.coordinates[0]![index]!;
-      const p = r.map.project([coord[0]!, coord[1]!]),
-        box = r.mapElement.getBoundingClientRect();
-      return {
-        x: box.left + (p.x * box.width) / r.mapElement.clientWidth,
-        y: box.top + (p.y * box.height) / r.mapElement.clientHeight,
-      };
-    }, index);
+    const candidate = await page.evaluate(
+      ({ index, segmentIndex }) => {
+        const r = window.renderer!;
+        const feature = (r.displayData ?? r.data)!.features.filter(
+          (f) =>
+            f.properties?.segment_id &&
+            !String(f.properties.segment_id).startsWith("ux-") &&
+            f.geometry.type === "MultiLineString",
+        )[segmentIndex]!;
+        if (feature.geometry.type !== "MultiLineString")
+          throw Error("Expected line");
+        const coord = feature.geometry.coordinates[0]![index]!;
+        const p = r.map.project([coord[0]!, coord[1]!]),
+          box = r.mapElement.getBoundingClientRect();
+        return {
+          x: box.left + (p.x * box.width) / r.mapElement.clientWidth,
+          y: box.top + (p.y * box.height) / r.mapElement.clientHeight,
+        };
+      },
+      { index, segmentIndex },
+    );
     candidateX = candidate.x;
     candidateY = candidate.y;
     const hit = await page.evaluate(({ x, y }) => {

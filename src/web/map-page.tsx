@@ -22,6 +22,7 @@ import {
   Link,
   useBlocker,
   useLocation,
+  useNavigate,
   useSearchParams,
 } from "react-router-dom";
 import { toast } from "sonner";
@@ -164,7 +165,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
     backLabel: string;
     onBack: () => void;
   }>();
-  const [detailOpen, setDetailOpen] = useState(true);
+  const [showDetail, setDetailOpen] = useState(true);
   const [error, setError] = useState("");
   const [catalogError, setCatalogError] = useState("");
   const [notice, setNotice] = useState("");
@@ -281,6 +282,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
     setMapState(next);
   };
   const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
   const rawPanel = params.get("panel") ?? "none";
   const panel =
     rawPanel === "print"
@@ -288,12 +290,22 @@ function Editor({ initial }: { initial: Bootstrap }) {
       : Object.hasOwn(panels, rawPanel)
         ? (rawPanel as Panel)
         : undefined;
-  // Back/forward can leave the library without using any panel control.
+  // Keep the upload rows mounted while their detail occupies the same panel.
+  const [mountedAction, setArchiveAction] = useState<ArchiveActionKind>();
+  const uploadDetail =
+    mountedAction === "archive:push" &&
+    params.get("return") === "upload" &&
+    showDetail;
+  const archiveAction = uploadDetail ? undefined : mountedAction;
+  const detailOpen = showDetail && !archiveAction;
+  const uploadTrigger = useRef<HTMLElement | null>(null);
+  // Back/forward can leave the editor without using any panel control.
   const navigation = useBlocker(
     ({ historyAction, nextLocation }) =>
       editing &&
       historyAction === "POP" &&
-      (nextLocation.pathname !== "/map" ||
+      (uploadDetail ||
+        nextLocation.pathname !== "/map" ||
         new URLSearchParams(nextLocation.search).get("panel") !== "library"),
   );
   useEffect(() => {
@@ -312,7 +324,6 @@ function Editor({ initial }: { initial: Bootstrap }) {
   useLayoutEffect(() => {
     if (!panel) setSheet("half");
   }, [panel]);
-  const [archiveAction, setArchiveAction] = useState<ArchiveActionKind>();
   const [downloadingTrack, setDownloadingTrack] = useState(false);
   const [libraryList, setLibraryList] = useSessionState(
     `tracktool.library-list:${initial.initialArchive}`,
@@ -521,17 +532,24 @@ function Editor({ initial }: { initial: Bootstrap }) {
   }, [scrollKey, listVisible, overview.list.isFetching]);
   const previousDetail = useRef(false);
   useLayoutEffect(() => {
+    if (!mountedAction) uploadTrigger.current = null;
     if (panel !== "library") return;
     if (detailOpen && !previousDetail.current)
       controls.current
         ?.querySelector<HTMLElement>(".track-detail-heading")
         ?.focus({ preventScroll: true });
+    else if (
+      !detailOpen &&
+      previousDetail.current &&
+      archiveAction === "archive:push"
+    )
+      uploadTrigger.current?.focus({ preventScroll: true });
     else if (!detailOpen && previousDetail.current)
       controls.current
         ?.querySelector<HTMLElement>('.track-row-name[aria-pressed="true"]')
         ?.focus({ preventScroll: true });
     previousDetail.current = detailOpen;
-  }, [detailOpen, panel]);
+  }, [detailOpen, panel, archiveAction, mountedAction]);
   const fitted = useRef(!!rememberedCamera(initial.initialArchive));
   useEffect(() => {
     if (
@@ -900,6 +918,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
   function clearSelection() {
     // Editing owns map clicks and Escape; never discard its draft implicitly.
     if (editing || editMap || busy) return;
+    if (uploadDetail) void navigate(-1);
     overview.setId("");
     setDetailOpen(false);
     setDetailAction(undefined);
@@ -1011,8 +1030,16 @@ function Editor({ initial }: { initial: Bootstrap }) {
           setLibraryList(true);
         },
         showTrack: (id) => {
-          openPanel("library", "imported");
-          browseOverview.setCandidates([]);
+          if (archiveAction === "archive:push") {
+            uploadTrigger.current =
+              document.activeElement instanceof HTMLElement
+                ? document.activeElement
+                : null;
+            setParams({ panel: "library", return: "upload" });
+          } else {
+            openPanel("library", "imported");
+            browseOverview.setCandidates([]);
+          }
           browseOverview.setId(id);
           setDetailOpen(true);
           setEditing(false);
@@ -1185,7 +1212,9 @@ function Editor({ initial }: { initial: Bootstrap }) {
                       : panel === "library" && overview.id && detailOpen
                         ? editing
                           ? (editorHeader?.backLabel ?? "返回详情")
-                          : "返回列表"
+                          : uploadDetail
+                            ? "返回上传列表"
+                            : "返回列表"
                         : "返回轨迹库"
                   }
                   onBack={
@@ -1199,6 +1228,10 @@ function Editor({ initial }: { initial: Bootstrap }) {
                                 return;
                               }
                               finishEditing();
+                              return;
+                            }
+                            if (uploadDetail) {
+                              void navigate(-1);
                               return;
                             }
                             setDetailOpen(false);
@@ -1534,6 +1567,8 @@ function Editor({ initial }: { initial: Bootstrap }) {
                       entry={detailAction.entry}
                       onClose={() => setDetailAction(undefined)}
                       onDeleted={() => {
+                        // A completed upload row would still link to the deleted entry.
+                        if (uploadDetail) setArchiveAction(undefined);
                         setDetailAction(undefined);
                         setDetailOpen(false);
                         setEditing(false);
@@ -1623,11 +1658,11 @@ function Editor({ initial }: { initial: Bootstrap }) {
               hidden={!archiveAction || panel !== "library"}
               aria-label="轨迹库操作"
             >
-              {archiveAction && (
+              {mountedAction && (
                 <Suspense fallback={<PanelLoading />}>
                   <ArchiveAction
-                    key={archiveAction}
-                    fixedOperation={archiveAction}
+                    key={mountedAction}
+                    fixedOperation={mountedAction}
                   />
                 </Suspense>
               )}

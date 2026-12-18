@@ -81,7 +81,16 @@ export const WorkRequestSchema = z
   .strict();
 export type WorkRequest = z.infer<typeof WorkRequestSchema>;
 export type ImportLocations = NonNullable<WorkRequest["options"]["locations"]>;
+export type ImportDuplicate =
+  | { kind: "batch"; filename: string }
+  | {
+      kind: "current" | "history";
+      filename: string;
+      version: number;
+      hasMultipleVersions: boolean;
+    };
 export interface ImportItem {
+  duplicate?: ImportDuplicate;
   path: string;
   member?: string;
   entryId?: string;

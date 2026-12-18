@@ -1,6 +1,6 @@
 import { trackDetail } from "../../dist/node/infrastructure/archive/track-reader.js";
 import Database from "better-sqlite3";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -218,6 +218,83 @@ it("stores presentation snapshots separately and rolls invalid settings back com
   expect(settings(file, output).ignored).toEqual(initial.order);
   expect(rows(file, "SELECT * FROM kml_objects")).toHaveLength(1);
 });
+it("checks superseded split sources and prefers an active match without reserving skipped names", async () => {
+  const { directory, file, store, entry, archive, writer } =
+    await initialized();
+  const split = store.publish({
+    archive_id: archive,
+    request_key: "split-source",
+    kind: "split_journey",
+    algorithm_version: "test",
+    params: {},
+    inputs: [entry],
+    outputs: [
+      {
+        kind: "version",
+        path: "first.kml",
+        category: "Train",
+        raw: kml("120,30 120.5,30.5"),
+      },
+      {
+        kind: "version",
+        path: "second.kml",
+        category: "Train",
+        raw: kml("120.5,30.5 121,31"),
+      },
+      { kind: "state", entry_id: entry.entry_id, state: "superseded" },
+    ],
+  });
+  const source = path.join(directory, "copy.kml");
+  writeFileSync(source, raw);
+  const copy = {
+    source,
+    member: "copy.kml",
+    category: null,
+    sha256: entry.sha256,
+  };
+  const request = { kind: "push" as const, database: file, entries: [copy] };
+  const before = logical(file);
+  const skipped = await writer.push(request);
+  expect(skipped.imported?.entries).toEqual([
+    {
+      id: entry.entry_id,
+      created: false,
+      inactive: true,
+      reason: "与「a.kml」的历史版本（第 1 版）重复",
+      duplicate: {
+        kind: "history",
+        filename: "a.kml",
+        version: 1,
+        hasMultipleVersions: false,
+      },
+    },
+  ]);
+  expect(logical(file)).toEqual(before);
+  const active = split.entries[0]!;
+  store.publish(change(archive, active, "edit-first", raw));
+  const other = path.join(directory, "other.kml");
+  const bytes = kml("100,30 101,31");
+  writeFileSync(other, bytes);
+  const result = await writer.push({
+    ...request,
+    entries: [copy, { ...copy, source: other, sha256: digest(bytes) }],
+  });
+  expect(result.imported?.entries).toEqual([
+    {
+      id: active.entry_id,
+      created: false,
+      reason: "与「first.kml」的当前版本重复",
+      duplicate: {
+        kind: "current",
+        filename: "first.kml",
+        version: 2,
+        hasMultipleVersions: true,
+      },
+    },
+    { id: expect.any(String), created: true },
+  ]);
+});
+
 it("publishes and restores a split group atomically and protects later edits", async () => {
   const { file, store, entry, archive } = await initialized(),
     initial = logical(file);

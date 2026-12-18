@@ -1,4 +1,22 @@
-import type { EditGeometry, EditPreview } from "./track-edit.js";
+import type { EditGeometry, EditPreview, Presentation } from "./track-edit.js";
+
+/** A connection must not bypass a newly inserted line, even across hidden segments. */
+export function partitionDrawGaps(
+  settings: Presentation,
+  after: ReadonlySet<string | null>,
+) {
+  const groups = new Map<string, number>();
+  let group = 0;
+  for (const id of settings.order) {
+    groups.set(id, group);
+    if (after.has(id)) group++;
+  }
+  const kept: Presentation["gaps"] = [],
+    removed: Presentation["gaps"] = [];
+  for (const gap of settings.gaps)
+    (groups.get(gap.from) === groups.get(gap.to) ? kept : removed).push(gap);
+  return { kept, removed };
+}
 
 /** Geometry is full WGS84 geometry; its array offsets are the real segment indices. */
 export function nearestPoint(
@@ -46,10 +64,14 @@ export function previewAnnotations(
         });
   }
   if (preview.operation.kind === "draw" && !after) {
-    annotations.push({
-      segment_id: "ux-add",
-      coordinates: preview.operation.coordinates.map(([x, y]) => [x, y]),
-    });
+    for (const line of [
+      preview.operation,
+      ...(preview.operation.additional_lines ?? []),
+    ])
+      annotations.push({
+        segment_id: "ux-add",
+        coordinates: line.coordinates.map(([x, y]) => [x, y]),
+      });
   } else if (["compose", "draw"].includes(preview.operation.kind) && after) {
     const originals = new Set(before.segments.map((s) => s.segment_id));
     for (const segment of after.segments)

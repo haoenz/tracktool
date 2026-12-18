@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   CircleAlert,
+  Link,
   LoaderCircle,
   LocateFixed,
   Upload,
@@ -10,11 +11,16 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { PublicConfig } from "../shared/contracts.js";
-import { nearestPoint, previewAnnotations } from "../shared/edit-map.js";
+import {
+  nearestPoint,
+  partitionDrawGaps,
+  previewAnnotations,
+} from "../shared/edit-map.js";
 import { samePresentation } from "../shared/presentation-equality.js";
 import { GAP_DETECTION_THRESHOLDS } from "../shared/track-edit.js";
 import type {
   AltitudePreview,
+  DrawLine,
   EditGeometry,
   EditPreview,
   EditRequest,
@@ -35,6 +41,7 @@ import {
   LoadingPlaceholder,
 } from "./components/loading-feedback.js";
 import { PanelLoading } from "./components/panel-loading.js";
+import { Badge } from "./components/ui/badge.js";
 import {
   Select as BaseSelect,
   SelectContent,
@@ -212,6 +219,9 @@ function TrackEditor({
   );
   const [journeys, setJourneys] = useState<SplitJourney[]>([]);
   const [drawMethod, setDrawMethod] = useState("map");
+  const [pendingDrawings, setPendingDrawings] = useState<
+    { line: DrawLine; coordinates: [number, number][] }[]
+  >([]);
   const [importKml, setImportKml] = useState("");
   const [importFile, setImportFile] = useState<{
     name: string;
@@ -341,6 +351,9 @@ function TrackEditor({
       setBreakpoints(new Map());
       setLocatedBreak(undefined);
       setDrawing([]);
+      setPendingDrawings([]);
+      setSnapStart(undefined);
+      setSnapEnd(undefined);
       setReview(undefined);
       if (view === "display") setMode("");
       setStart(0);
@@ -356,12 +369,15 @@ function TrackEditor({
     }
   }, [task.data?.id, task.data?.status]);
   const d = target.data,
-    active = task.data && ["queued", "running"].includes(task.data.status);
+    active =
+      !!taskId &&
+      (task.isPending ||
+        (!!task.data && ["queued", "running"].includes(task.data.status)));
   const settings =
     settingsRef === `${d?.entry.entry_id}:${d?.entry.generation}`
       ? draftSettings
       : d?.settings;
-  const draftDirty =
+  const currentDirty =
     (!!tag && tag !== tagData.data?.tag) ||
     (mode === "split_journey" &&
       !!d &&
@@ -379,6 +395,7 @@ function TrackEditor({
     end > start ||
     !!review ||
     (!!settings && !!d && !samePresentation(settings, d.settings));
+  const draftDirty = currentDirty || pendingDrawings.length > 0;
   useEffect(() => {
     if (!mode || view === "history") return;
     onHeaderChange?.({
@@ -386,19 +403,18 @@ function TrackEditor({
       backLabel: view === "display" ? "返回分段管理" : "返回编辑操作",
       onBack: () => {
         if (busy || active) return;
-        if (draftDirty && !window.confirm("有未保存的修改，是否放弃并返回？"))
+        if (currentDirty && !window.confirm("有未保存的修改，是否放弃并返回？"))
           return;
         resetDraft();
         setMode("");
       },
     });
     return () => onHeaderChange?.(undefined);
-  }, [view, mode, busy, active, d, draftDirty, onHeaderChange]);
+  }, [view, mode, busy, active, d, currentDirty, onHeaderChange]);
   const saving =
     (busy && (directSave || !!preview)) ||
-    (!!taskId &&
-      (task.isPending ||
-        (!!active && task.data?.request.operation === "track:apply")));
+    (active &&
+      (task.isPending || task.data?.request.operation === "track:apply"));
   useEffect(() => {
     workspace.editorStatus(saving ? "saving" : draftDirty ? "dirty" : "clean");
     return () => workspace.editorStatus("clean");
@@ -517,7 +533,8 @@ function TrackEditor({
               : mode === "fill_altitude"
                 ? hasMissingAltitude
                 : true);
-  const importLocked = busy || !!active || !!preview;
+  const checkingImport = busy && !!importFile && !importKml;
+  const importLocked = busy || active || !!preview;
   const drawSegmentColors =
     mode === "draw" && settings
       ? (() => {
@@ -531,8 +548,6 @@ function TrackEditor({
         })()
       : undefined;
   const importFailureInfo = importError(importFailure);
-  const showDraftState =
-    mode !== "draw" && mode !== "set_tag" && mode !== "split_journey";
   function tagCategory(value: string): "Default" | "Train" | "Flight" {
     return (
       (["Default", "Train", "Flight"] as const).find((category) =>
@@ -765,6 +780,29 @@ function TrackEditor({
     );
     taskLink(next.task_id);
   }
+  function currentDrawing(): DrawLine {
+    return {
+      after_segment_id: after,
+      coordinates: drawing,
+      ...(drawMethod === "import" ? { import_kml: importKml } : {}),
+      ...(snapStart
+        ? { snap_start: { segment_id: snapStart, endpoint: "end" } }
+        : {}),
+      ...(snapEnd
+        ? { snap_end: { segment_id: snapEnd, endpoint: "start" } }
+        : {}),
+    };
+  }
+  function saveDrawings(current?: DrawLine) {
+    const lines = pendingDrawings.map(({ line }) => line);
+    if (current) lines.push(current);
+    const [first, ...rest] = lines;
+    return make({
+      kind: "draw",
+      ...first!,
+      ...(rest.length ? { additional_lines: rest } : {}),
+    });
+  }
   async function prepare() {
     if (!d || !settings) return;
     if (mode === "presentation")
@@ -786,19 +824,7 @@ function TrackEditor({
         segment_id: segmentId,
         ranges: pruneRanges,
       });
-    if (mode === "draw")
-      return make({
-        kind: "draw",
-        after_segment_id: after,
-        coordinates: drawing,
-        ...(drawMethod === "import" ? { import_kml: importKml } : {}),
-        ...(snapStart
-          ? { snap_start: { segment_id: snapStart, endpoint: "end" as const } }
-          : {}),
-        ...(snapEnd
-          ? { snap_end: { segment_id: snapEnd, endpoint: "start" as const } }
-          : {}),
-      });
+    if (mode === "draw") return saveDrawings(currentDrawing());
     if (mode === "fill_altitude") return make({ kind: "fill_altitude" });
     if (mode === "set_tag") {
       if (!tag) throw new Error("请选择活动标签");
@@ -820,6 +846,36 @@ function TrackEditor({
           segment_ids: settings.order.filter((id) => assign[id] === i),
         })),
       });
+  }
+  function snapBadge(
+    endpoint: "起点" | "终点",
+    id: string | undefined,
+    onClear: () => void,
+  ) {
+    if (!id) return null;
+    const segment = d?.segments.find((s) => s.segment_id === id);
+    const label = `取消${endpoint}吸附`;
+    return (
+      <Badge
+        variant="secondary"
+        className="gap-1.5 overflow-visible border-0 py-0 pr-0 pl-3"
+      >
+        <Link aria-hidden="true" className="text-muted-foreground" />
+        <span>
+          {endpoint} · 片段{segment && ` ${segment.ordinal + 1} `}
+          {endpoint === "起点" ? "末尾" : "开头"}
+        </span>
+        <button
+          type="button"
+          title={label}
+          aria-label={label}
+          className="grid size-7 place-items-center rounded-full text-muted-foreground hover:bg-foreground/10 hover:text-foreground max-md:size-11 pointer-coarse:size-11"
+          onClick={onClear}
+        >
+          <X aria-hidden="true" className="size-3.5" />
+        </button>
+      </Badge>
+    );
   }
   function pick(p: [number, number]) {
     if (
@@ -941,11 +997,23 @@ function TrackEditor({
       geometry.data.segments.map((segment) => [segment.segment_id, segment]),
     );
     const ignored = new Set(settings.ignored);
+    const gaps = pendingDrawings.length
+      ? partitionDrawGaps(
+          settings,
+          new Set(pendingDrawings.map(({ line }) => line.after_segment_id)),
+        ).kept
+      : settings.gaps;
     mapData = {
-      segments: settings.order
-        .filter((id) => !ignored.has(id))
-        .flatMap((id) => (byId.get(id) ? [byId.get(id)!] : [])),
-      connections: settings.gaps.flatMap(({ from, to, reason }) => {
+      segments: [
+        ...settings.order
+          .filter((id) => !ignored.has(id))
+          .flatMap((id) => (byId.get(id) ? [byId.get(id)!] : [])),
+        ...pendingDrawings.map(({ coordinates }) => ({
+          segment_id: "ux-add",
+          coordinates,
+        })),
+      ],
+      connections: gaps.flatMap(({ from, to, reason }) => {
         const a = byId.get(from)?.coordinates.at(-1),
           b = byId.get(to)?.coordinates[0];
         return reason === "tunnel" &&
@@ -1135,7 +1203,7 @@ function TrackEditor({
         !fillAltitudeFailure &&
         mode !== "prune" && (
           <Button
-            disabled={busy || !!active}
+            disabled={busy || active}
             onClick={() => {
               if (
                 draftDirty &&
@@ -1143,6 +1211,7 @@ function TrackEditor({
               )
                 return;
               resetDraft();
+              setPendingDrawings([]);
               void target.refetch();
             }}
           >
@@ -1198,8 +1267,27 @@ function TrackEditor({
               segments={d.segments}
               geometry={geometry.data}
               selected={segmentId}
-              busy={busy || !!active}
-              dirty={draftDirty}
+              busy={busy || active}
+              dirty={currentDirty}
+              pending={pendingDrawings}
+              onRemoveDrawing={(index) =>
+                setPendingDrawings(
+                  pendingDrawings.filter((_, i) => i !== index),
+                )
+              }
+              onLocateDrawing={(index) =>
+                workspace.fit(
+                  editTracks({
+                    segments: [
+                      {
+                        segment_id: "ux-add",
+                        coordinates: pendingDrawings[index]!.coordinates,
+                      },
+                    ],
+                    connections: [],
+                  }),
+                )
+              }
               insertDisabled={
                 d.entry.state !== "active" || d.manifest_status !== "ready"
               }
@@ -1221,11 +1309,15 @@ function TrackEditor({
                   );
               }}
               onDiscard={() => {
-                setSettings(structuredClone(d.settings));
-                setError("");
+                setPendingDrawings([]);
+                resetDraft();
               }}
               onSave={() =>
-                void run(() => make({ kind: "presentation", settings }))
+                void run(() =>
+                  pendingDrawings.length
+                    ? saveDrawings()
+                    : make({ kind: "presentation", settings }),
+                )
               }
             />
           )}
@@ -1277,7 +1369,7 @@ function TrackEditor({
                     )}
                   <div className="flex flex-wrap items-center justify-end gap-2 border-t bg-background py-3">
                     <Button
-                      disabled={busy || !!active}
+                      disabled={busy || active}
                       onClick={() => {
                         setPreview(undefined);
                         taskLink(null);
@@ -1287,7 +1379,7 @@ function TrackEditor({
                     </Button>
                     <Button
                       variant="default"
-                      loading={busy || !!active}
+                      loading={busy || active}
                       onClick={() => void run(() => applyPreview(preview))}
                     >
                       保存
@@ -1297,7 +1389,7 @@ function TrackEditor({
               ) : (
                 <>
                   <fieldset
-                    disabled={busy || !!active || !!preview}
+                    disabled={busy || active || !!preview}
                     className="min-w-0 space-y-3"
                   >
                     {mode === "split_segment" && segmentOptions.length > 1 && (
@@ -1306,7 +1398,7 @@ function TrackEditor({
                         value={segmentId}
                         options={segmentOptions}
                         onChange={chooseSegment}
-                        disabled={busy || !!active || !!preview}
+                        disabled={busy || active || !!preview}
                       />
                     )}
                     {mode === "prune" && segmentOptions.length > 1 && (
@@ -1421,9 +1513,7 @@ function TrackEditor({
                                           value={reason ?? "unknown"}
                                           options={gapReasonOptions}
                                           className="w-fit gap-1 px-2 text-xs data-[size=default]:h-8"
-                                          disabled={
-                                            busy || !!active || !!preview
-                                          }
+                                          disabled={busy || active || !!preview}
                                           onChange={(value) =>
                                             classifyBreakpoint(point, value)
                                           }
@@ -1495,6 +1585,12 @@ function TrackEditor({
                     )}
                     {mode === "draw" && (
                       <>
+                        {!!pendingDrawings.length && (
+                          <p className="text-xs text-muted-foreground">
+                            已暂存 {pendingDrawings.length}{" "}
+                            段补绘，将与本段一起保存。
+                          </p>
+                        )}
                         <Select
                           aria-label="补绘方式"
                           value={drawMethod}
@@ -1600,7 +1696,7 @@ function TrackEditor({
                                       className="import-state-icon"
                                       aria-hidden="true"
                                     >
-                                      {busy ? (
+                                      {checkingImport ? (
                                         <LoaderCircle className="animate-spin" />
                                       ) : importKml ? (
                                         <Check />
@@ -1615,7 +1711,7 @@ function TrackEditor({
                                       <div className="import-file-meta">
                                         <span>{fileSize(importFile.size)}</span>
                                         <span>
-                                          {busy
+                                          {checkingImport
                                             ? "正在检查轨迹"
                                             : importKml
                                               ? `检查通过 · ${drawing.length} 点`
@@ -1662,25 +1758,20 @@ function TrackEditor({
                               </span>
                               为之后的轨迹。
                             </p>
-                            <p className="text-right">
-                              已画 {drawing.length} 点。
-                            </p>
-                            {snapStart && (
-                              <p>
-                                起点已吸附到片段末尾{" "}
-                                <Button onClick={() => setSnapStart(undefined)}>
-                                  取消起点吸附
-                                </Button>
-                              </p>
-                            )}
-                            {snapEnd && (
-                              <p>
-                                终点已吸附到片段开头{" "}
-                                <Button onClick={() => setSnapEnd(undefined)}>
-                                  取消终点吸附
-                                </Button>
-                              </p>
-                            )}
+                            <div
+                              className="flex flex-col items-start gap-1.5"
+                              aria-live="polite"
+                            >
+                              <span className="text-sm tabular-nums">
+                                已画 {drawing.length} 点
+                              </span>
+                              {snapBadge("起点", snapStart, () =>
+                                setSnapStart(undefined),
+                              )}
+                              {snapBadge("终点", snapEnd, () =>
+                                setSnapEnd(undefined),
+                              )}
+                            </div>
                           </>
                         )}
                       </>
@@ -1777,7 +1868,7 @@ function TrackEditor({
                         })}
                         selected={segmentId}
                         config={config.data?.config}
-                        disabled={busy || !!active || !!preview}
+                        disabled={busy || active || !!preview}
                         error={splitError}
                         onName={(index, name) => {
                           setJourneys(
@@ -1845,23 +1936,10 @@ function TrackEditor({
                     )}
                   </fieldset>
                   <div className="flex flex-wrap items-center justify-end gap-2 border-t bg-background py-3">
-                    {mode !== "fill_altitude" &&
-                      mode !== "prune" &&
-                      mode !== "split_segment" && (
-                        <span className="mr-auto text-sm">
-                          {busy || active
-                            ? "正在处理…"
-                            : showDraftState
-                              ? draftDirty
-                                ? "未保存修改"
-                                : "尚未修改"
-                              : ""}
-                        </span>
-                      )}
                     {mode === "draw" && drawMethod === "map" && (
                       <Button
                         disabled={
-                          !drawing.length || busy || !!active || !!preview
+                          !drawing.length || busy || active || !!preview
                         }
                         onClick={() => {
                           setDrawing(drawing.slice(0, -1));
@@ -1876,13 +1954,13 @@ function TrackEditor({
                       <BreakpointSearch
                         sensitive={sensitiveGaps}
                         onSensitivityChange={setSensitiveGaps}
-                        disabled={busy || !!active || !!preview}
+                        disabled={busy || active || !!preview}
                         onSearch={() => void run(detect)}
                       />
                     )}
                     {mode === "prune" && (
                       <Button
-                        disabled={busy || !!active || !!preview || !!review}
+                        disabled={busy || active || !!preview || !!review}
                         onClick={() => void run(detect)}
                       >
                         查找漂移点
@@ -1890,16 +1968,35 @@ function TrackEditor({
                     )}
                     {mode !== "fill_altitude" && (
                       <Button
-                        disabled={busy || !!active || !draftDirty}
+                        disabled={busy || active || !currentDirty}
                         onClick={resetDraft}
                       >
                         取消
                       </Button>
                     )}
+                    {mode === "draw" && (
+                      <Button
+                        disabled={!canSave || busy || active}
+                        title="暂存本段，返回分段管理继续补绘"
+                        onClick={() => {
+                          setPendingDrawings([
+                            ...pendingDrawings,
+                            {
+                              line: currentDrawing(),
+                              coordinates: visualDrawing,
+                            },
+                          ]);
+                          resetDraft();
+                          setMode("");
+                        }}
+                      >
+                        暂存
+                      </Button>
+                    )}
                     <Button
                       variant={mode === "prune" ? "destructive" : "default"}
-                      loading={busy || !!active}
-                      disabled={!canSave || busy || !!active || !!preview}
+                      loading={(busy || active) && !checkingImport}
+                      disabled={!canSave || busy || active || !!preview}
                       onClick={() => void run(prepare)}
                     >
                       {mode === "fill_altitude"
@@ -1908,7 +2005,9 @@ function TrackEditor({
                           ? "确认"
                           : mode === "prune"
                             ? "删除"
-                            : "保存"}
+                            : mode === "draw" && pendingDrawings.length
+                              ? "保存全部"
+                              : "保存"}
                     </Button>
                   </div>
                 </>
@@ -1927,7 +2026,7 @@ function TrackEditor({
               footer={
                 <>
                   <Button
-                    disabled={busy || !!active}
+                    disabled={busy || active}
                     onClick={() => {
                       setPreview(undefined);
                       taskLink(null);
@@ -1937,7 +2036,7 @@ function TrackEditor({
                   </Button>
                   <Button
                     variant="default"
-                    loading={busy || !!active}
+                    loading={busy || active}
                     onClick={() => void run(() => applyPreview(preview))}
                   >
                     确认

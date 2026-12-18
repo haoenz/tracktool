@@ -23,6 +23,7 @@ export const DEFAULTS: ConfigData = {
     "摩托",
     "轮船",
     "散步",
+    "跑步",
   ],
   "track_tag.Train": ["轨交", "缆车", "地铁", "火车"],
   "track_tag.Flight": ["飞机", "滑翔"],

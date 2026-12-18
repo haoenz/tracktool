@@ -1,5 +1,10 @@
 import type { TrackData } from "../../domain/trackdata.js";
-import type { ArchiveRequest, ArchiveResult } from "../../domain/archive.js";
+import type { Decision, PreviewTag } from "./import-plan.js";
+import type {
+  ArchiveInput,
+  ArchiveRequest,
+  ArchiveResult,
+} from "../../domain/archive.js";
 import { Worker } from "node:worker_threads";
 import type { MapStore } from "../../services/map-service.js";
 import type { Catalog, CatalogSummary } from "../../shared/map.js";
@@ -29,6 +34,7 @@ type Request = {
   cancelPush?: Int32Array<SharedArrayBuffer>;
   op: string;
   request?: ArchiveRequest;
+  push?: { entries: ArchiveInput[]; tags: PreviewTag[] };
   path?: string;
   name?: string;
   sha256?: string;
@@ -156,6 +162,17 @@ export class ArchiveClient implements MapStore {
   }
   applyEdit(path: string, edit: QueuedEdit, signal: AbortSignal) {
     return this.call<PublishResult>({ op: "edit-apply", path, edit }, signal);
+  }
+  planPush(
+    path: string,
+    entries: ArchiveInput[],
+    tags: PreviewTag[],
+    signal: AbortSignal,
+  ) {
+    return this.call<Decision[]>(
+      { op: "plan-push", path, push: { entries, tags } },
+      signal,
+    );
   }
   execute(request: ArchiveRequest, signal?: AbortSignal) {
     const cancelPush =

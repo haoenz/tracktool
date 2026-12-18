@@ -8,6 +8,7 @@ import {
   exportEncoding,
 } from "../../src/shared/export-format.js";
 import type { WorkTask } from "../../src/shared/work.js";
+import { namedKml } from "./import-fixture.js";
 import { filterTracks, tool } from "./map-tools.js";
 
 test("export controls align right and fit their contents on desktop and mobile", async ({
@@ -205,9 +206,16 @@ test("archive upload, backup, read-only download and real deletion use separate 
   const downloaded = await downloading;
   expect(taskRequests).toEqual([]);
   expect(downloaded.suggestedFilename()).toBe("2026-10-01 网页归档.kml");
-  expect(await readFile((await downloaded.path())!)).toEqual(
+  const original = await readFile((await downloaded.path())!);
+  expect(original).toEqual(
     await readFile("tests/ts/fixtures/m4/2026-10-01 轨迹.kml"),
   );
+  await tool(page, "上传轨迹");
+  await upload(page, "2026-10-01 网页归档副本.kml", original);
+  await page.getByRole("button", { name: "查看轨迹", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "返回上传列表" }),
+  ).toBeVisible();
   await page.getByRole("button", { name: "更多轨迹操作", exact: true }).click();
   await page.getByRole("button", { name: "删除轨迹", exact: true }).click();
 
@@ -219,6 +227,10 @@ test("archive upload, backup, read-only download and real deletion use separate 
     .getByRole("button", { name: "删除", exact: true })
     .click();
   await expect(page.getByText("轨迹已删除", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "筛选", exact: true }),
+  ).toBeVisible();
+  await expect(page.locator(".import-panel")).toHaveCount(0);
   await expect(
     page.getByRole("button", {
       name: "查看 Train/2026-10/2026-10-01 网页归档.kml",
@@ -456,7 +468,7 @@ for (const width of [1280, 390]) {
       page.getByText("支持格式：.kml", { exact: true }),
     ).toBeVisible();
     const name = `2026-10-01 上传交互-${width}-${Date.now()}.kml`;
-    const buffer = await readFile("tests/ts/fixtures/m4/2026-10-01 轨迹.kml");
+    const buffer = namedKml(name);
     const uploads: string[] = [];
     page.on("request", (request) => {
       if (request.url().includes("/api/work/uploads?"))
@@ -552,7 +564,35 @@ for (const width of [1280, 390]) {
       }),
     ).toHaveCount(0);
     await page.screenshot({ path: info.outputPath(`upload-${width}.png`) });
-    await upload(page, name, buffer);
+    const viewTrack = list.getByRole("button", {
+      name: "查看轨迹",
+      exact: true,
+    });
+    const backToUpload = page.getByRole("button", {
+      name: "返回上传列表",
+      exact: true,
+    });
+    await viewTrack.click();
+    await expect(backToUpload).toBeVisible();
+    await expect(list).toBeHidden();
+    await page.goBack();
+    await expect(
+      list.getByRole("article", { name, exact: true }),
+    ).toContainText("已导入");
+    await upload(page, name.replace("上传交互", "副本"), buffer);
+    await expect(list).toContainText("重复轨迹");
+    await expect(list).not.toContainText(name);
+    const infoButton = list.getByRole("button", { name: "查看重复详情" });
+    const duplicateInfo = page.getByRole("dialog", { name: "重复详情" });
+    await expect(duplicateInfo).toBeHidden();
+    await infoButton.click();
+    await expect(duplicateInfo).toHaveText(name);
+    const infoBox = (await duplicateInfo.boundingBox())!;
+    expect(infoBox.x).toBeGreaterThanOrEqual(0);
+    expect(infoBox.x + infoBox.width).toBeLessThanOrEqual(width);
+    await page.keyboard.press("Escape");
+    await expect(duplicateInfo).toBeHidden();
+    await expect(infoButton).toBeFocused();
     await expect(
       page.getByText("共1个文件，跳过重复1个。", {
         exact: true,
@@ -566,8 +606,20 @@ for (const width of [1280, 390]) {
         .locator(".import-panel")
         .evaluate((element) => element.scrollWidth <= element.clientWidth),
     ).toBe(true);
+    const beforeView = uploads.length;
+    await viewTrack.click();
+    await expect(list).toBeHidden();
+    await expect(page.getByRole("region", { name: "轨迹详情" })).toBeVisible();
+    await backToUpload.click();
+    await expect(viewTrack).toBeFocused();
+    await expect(infoButton).toBeVisible();
+    await expect(duplicateInfo).toBeHidden();
+    await expect(
+      page.getByText("共1个文件，跳过重复1个。", { exact: true }),
+    ).toBeVisible();
+    expect(uploads).toHaveLength(beforeView);
     const changed = Buffer.from(
-      buffer.toString().replace("</kml>", "<!-- changed --> </kml>"),
+      buffer.toString().replace("100 26 0", "100 26 1"),
     );
     await upload(page, name, changed);
     await expect(list).toContainText("名称冲突");
@@ -859,12 +911,11 @@ test("failed upload blocks the batch and retry rechecks before confirmation", as
       await route.abort();
     else await route.continue();
   });
-  const buffer = await readFile("tests/ts/fixtures/m4/2026-10-01 轨迹.kml");
   await page.getByLabel("上传输入文件").setInputFiles(
     names.map((name) => ({
       name,
       mimeType: "application/octet-stream",
-      buffer,
+      buffer: namedKml(name),
     })),
   );
   await expect(
@@ -886,7 +937,8 @@ test("failed upload blocks the batch and retry rechecks before confirmation", as
   ).toBeVisible({ timeout: 20000 });
   expect(uploads.filter((name) => name === names[0])).toHaveLength(1);
   expect(uploads.filter((name) => name === names[1])).toHaveLength(2);
-  await upload(page, `2026-10-01 新增-${Date.now()}.kml`, buffer);
+  const added = `2026-10-01 新增-${Date.now()}.kml`;
+  await upload(page, added, namedKml(added));
   await confirmImport(page);
   await expect(
     page.getByText("共1个文件，已导入1个。", { exact: true }),
@@ -957,11 +1009,8 @@ test("lost import response can recover the same committed result", async ({
       await route.fulfill({ response });
     }
   });
-  await upload(
-    page,
-    `2026-10-01 断网响应-${Date.now()}.kml`,
-    await readFile("tests/ts/fixtures/m4/2026-10-01 轨迹.kml"),
-  );
+  const name = `2026-10-01 断网响应-${Date.now()}.kml`;
+  await upload(page, name, namedKml(name));
   await confirmImport(page);
   await expect(
     page.getByRole("button", { name: "查询导入结果", exact: true }),
@@ -998,7 +1047,7 @@ test("upload works without secure-context randomUUID and explains name conflicts
   await page.goto("/map?panel=library");
   await page.getByRole("button", { name: "上传轨迹", exact: true }).click();
   const name = `2026-10-01 HTTP上传-${Date.now()}.kml`;
-  const buffer = await readFile("tests/ts/fixtures/m4/2026-10-01 轨迹.kml");
+  const buffer = namedKml(name);
   await upload(page, name, buffer);
   await confirmImport(page);
   await expect(
@@ -1007,7 +1056,7 @@ test("upload works without secure-context randomUUID and explains name conflicts
   await upload(
     page,
     name,
-    Buffer.from(buffer.toString().replace("</kml>", "<!-- changed --> </kml>")),
+    Buffer.from(buffer.toString().replace("100 26 0", "100 26 1")),
   );
   await expect(
     page.getByRole("region", { name: "上传文件列表" }),

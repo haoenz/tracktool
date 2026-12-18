@@ -6,6 +6,7 @@ import type {
 } from "../shared/archive-actions.js";
 import type { CollectionOptions } from "../shared/collection-export.js";
 import type { ExportOptions } from "../shared/export-format.js";
+import type { ImportDuplicate } from "../shared/work.js";
 import { AppError } from "./errors.js";
 export type Category = "Default" | "Train" | "Flight";
 export const CATEGORIES: Category[] = ["Default", "Train", "Flight"];
@@ -58,6 +59,7 @@ export type ArchiveRequest =
       kind: "push";
       database: string;
       entries: ArchiveInput[];
+      preview?: boolean;
     }
   | {
       kind: "download";
@@ -111,7 +113,19 @@ export type ArchiveResult = {
   status?: ArchiveStatus;
   paths?: string[];
   count?: number;
-  imported?: { archiveId: string; entries: { id: string; created: boolean }[] };
+  imported?: {
+    archiveId: string;
+    entries: (
+      | { id: string; created: true }
+      | {
+          id: string;
+          created: false;
+          reason: string;
+          duplicate: ImportDuplicate;
+          inactive?: boolean;
+        }
+    )[];
+  };
   deletion_preview?: DeletePreview;
   deletion?: DeleteResult;
 };

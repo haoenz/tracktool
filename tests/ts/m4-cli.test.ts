@@ -178,8 +178,14 @@ it("two CLI writers serialize identical content and retain both sources without 
   const { dir, archive, file } = await setup();
   const otherDir = path.join(dir, "other");
   mkdirSync(otherDir);
-  const other = path.join(otherDir, path.basename(file));
+  const other = path.join(otherDir, "2026-10-02 改名.kml");
   writeFileSync(other, raw);
+  const preview = run(dir, "--dry-run", "kml", "push", file, other);
+  expect(preview.status, preview.stderr).toBe(0);
+  expect(preview.stderr).toContain("与本批次的");
+  expect(
+    new ArchiveWriter().status(path.join(archive, "archive.sqlite3")).entries,
+  ).toBe(0);
   const runs = [file, other].map((source) =>
     child([
       cli,
@@ -193,6 +199,9 @@ it("two CLI writers serialize identical content and retain both sources without 
   const results = await Promise.all(runs.map((r) => r.done));
   for (const result of results) expect(result.code, result.output).toBe(0);
   expect(readFileSync(file)).toEqual(raw);
+  expect(
+    results.filter((result) => result.output.includes("当前版本重复")),
+  ).toHaveLength(1);
   expect(readFileSync(other)).toEqual(raw);
   expect(
     new ArchiveWriter().status(path.join(archive, "archive.sqlite3")),

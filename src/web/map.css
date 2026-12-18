@@ -891,6 +891,15 @@ button.settings-layer-toggle:focus-visible {
 .map-controls .ui-number {
   min-height: 40px;
 }
+.map-controls .segment-gap .ui-select {
+  width: auto;
+  min-height: 44px;
+}
+@media (min-width: 701px) and (pointer: fine) {
+  .map-controls .segment-gap :is(.ui-select, [data-slot="button"]) {
+    min-height: 32px;
+  }
+}
 .map-controls .ui-checkbox {
   min-height: 44px;
   align-items: center;

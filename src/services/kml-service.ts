@@ -57,7 +57,7 @@ export class KmlService {
       validateExport(request.output, request.exportOptions);
     if (
       ctx.mode === "plan" &&
-      !["status", "delete-preview"].includes(request.kind)
+      !["status", "delete-preview", "push"].includes(request.kind)
     ) {
       if (
         request.kind === "download" ||
@@ -67,7 +67,12 @@ export class KmlService {
       this.log(ctx, `Would ${request.kind}: ${JSON.stringify(request)}`);
       return { message: `Would ${request.kind}` };
     }
-    const result = await this.archive.execute(request, ctx.signal);
+    const result = await this.archive.execute(
+      ctx.mode === "plan" && request.kind === "push"
+        ? { ...request, preview: true }
+        : request,
+      ctx.signal,
+    );
     this.log(ctx, result.message);
     for (const warning of result.warnings ?? [])
       this.log(ctx, warning, "WARNING");

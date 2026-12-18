@@ -106,6 +106,20 @@ const coordinate = z.union([
 const snap = z
   .object({ segment_id: id, endpoint: z.enum(["start", "end"]) })
   .strict();
+const drawLine = z
+  .object({
+    after_segment_id: id.nullable(),
+    coordinates: z.array(coordinate).min(2).max(2_000_000),
+    import_kml: z
+      .string()
+      .min(1)
+      .max(8 * 1024 * 1024)
+      .optional(),
+    snap_start: snap.optional(),
+    snap_end: snap.optional(),
+  })
+  .strict();
+export type DrawLine = z.infer<typeof drawLine>;
 export const SegmentEditSchema = z.discriminatedUnion("kind", [
   z
     .object({
@@ -141,20 +155,10 @@ export const SegmentEditSchema = z.discriminatedUnion("kind", [
       ranges: z.array(PointRangeSchema).min(1).max(10000),
     })
     .strict(),
-  z
-    .object({
-      kind: z.literal("draw"),
-      after_segment_id: id.nullable(),
-      coordinates: z.array(coordinate).min(2).max(2_000_000),
-      import_kml: z
-        .string()
-        .min(1)
-        .max(8 * 1024 * 1024)
-        .optional(),
-      snap_start: snap.optional(),
-      snap_end: snap.optional(),
-    })
-    .strict(),
+  drawLine.extend({
+    kind: z.literal("draw"),
+    additional_lines: z.array(drawLine).min(1).max(9999).optional(),
+  }),
   z
     .object({
       kind: z.literal("compose"),

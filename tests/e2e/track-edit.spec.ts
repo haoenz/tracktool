@@ -146,9 +146,23 @@ for (const width of [1280, 390])
       const connection = page.getByRole("combobox", {
         name: "片段 1与片段 2的中断原因",
       });
+      await expect(insert).toHaveText("补绘");
+      await expect(connection).toHaveText("未知");
+      await expect(connection).toHaveCSS("border-top-width", "0px");
+      const list = page.getByRole("list", { name: "显示片段列表" });
+      expect((await connection.boundingBox())!.width).toBeLessThan(
+        (await list.boundingBox())!.width / 2,
+      );
+      if (width <= 700) {
+        for (const control of [connection, insert])
+          expect((await control.boundingBox())!.height).toBeGreaterThanOrEqual(
+            44,
+          );
+      }
       const classify = async (label: string) => {
         await connection.click();
         await page.getByRole("option", { name: label, exact: true }).click();
+        await expect(connection).toHaveText(label);
       };
       await classify("隧道");
       await expect(insert).toBeDisabled();
@@ -303,6 +317,171 @@ for (const width of [1280, 390])
       ).toBe(true);
       expect(errors).toEqual([]);
     } finally {
+      await call(page, "/api/test/edit-cleanup", { id: fixture.id });
+    }
+  });
+
+for (const width of [1280, 390])
+  test(`drawing shows the actual snapped segments and clears each end independently at ${width}px`, async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(60000);
+    await page.setViewportSize({ width, height: 900 });
+    await resetDisplay(request);
+    await page.goto("/map?panel=library");
+    const fixture = await call<{ id: string; path: string }>(
+      page,
+      "/api/test/edit-fixture",
+      { segmentCount: 3 },
+    );
+    try {
+      await filterTracks(page, fixture.path.split("/").at(-1)!);
+      await page
+        .getByRole("button", { name: `查看 ${fixture.path}`, exact: true })
+        .click();
+      await page.getByRole("button", { name: "分段管理", exact: true }).click();
+      await page
+        .getByRole("button", { name: "在片段 1与片段 2之间补绘轨迹" })
+        .click();
+      const start = page.getByRole("button", { name: "取消起点吸附" });
+      const end = page.getByRole("button", { name: "取消终点吸附" });
+      const undo = page.getByRole("button", { name: "撤回", exact: true });
+      await expect(page.getByText("已画 0 点")).toBeVisible();
+      await pickEditorPoint(page, 3);
+      await expect(page.getByText("起点 · 片段 1 末尾")).toBeVisible();
+      await expect(end).toHaveCount(0);
+      // Snap past the next segment to distinguish the target from the insertion position.
+      await pickEditorPoint(page, 0, false, 2);
+      await expect(page.getByText("终点 · 片段 3 开头")).toBeVisible();
+      await start.press("Enter");
+      await expect(start).toHaveCount(0);
+      await end.click();
+      await expect(end).toHaveCount(0);
+      await expect(page.getByText("已画 2 点")).toBeVisible();
+      await undo.click();
+      await undo.click();
+      await pickEditorPoint(page, 3, false);
+      await pickEditorPoint(page, 0, false, 1);
+      await expect(page.getByText("终点 · 片段 2 开头")).toBeVisible();
+      await undo.click();
+      await expect(end).toHaveCount(0);
+      await expect(start).toBeVisible();
+      await pickEditorPoint(page, 0, false, 1);
+      await save(page);
+      await expect(page.getByText(/· 手绘/)).toBeVisible();
+      await page
+        .getByRole("button", { name: /之间补绘轨迹/ })
+        .first()
+        .click();
+      await expect(page.getByText("已画 0 点")).toBeVisible();
+      await expect(start).toHaveCount(0);
+      await expect(end).toHaveCount(0);
+    } finally {
+      await call(page, "/api/test/edit-cleanup", { id: fixture.id });
+    }
+  });
+
+for (const width of [1280, 390])
+  test(`stages drawings across gaps and saves one version at ${width}px`, async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(60000);
+    await page.setViewportSize({ width, height: 900 });
+    await resetDisplay(request);
+    await page.goto("/map?panel=library");
+    const fixture = await call<{ id: string; path: string }>(
+      page,
+      "/api/test/edit-fixture",
+      { segmentCount: 3 },
+    );
+    const history = () =>
+      call<{ events: unknown[] }>(page, `/api/tracks/${fixture.id}/history`);
+    const ready = Promise.withResolvers<void>();
+    let submissions = 0;
+    await page.route("**/api/tracks/edit-previews", async (route) => {
+      submissions++;
+      await ready.promise;
+      await route.continue();
+    });
+    try {
+      const insert = (i: number) =>
+        page.getByRole("button", {
+          name: `在片段 ${i}与片段 ${i + 1}之间补绘轨迹`,
+        });
+      const stage = page.getByRole("button", { name: "暂存", exact: true });
+      const saveAll = page.getByRole("button", {
+        name: "保存全部",
+        exact: true,
+      });
+      await filterTracks(page, fixture.path.split("/").at(-1)!);
+      await page
+        .getByRole("button", { name: `查看 ${fixture.path}`, exact: true })
+        .click();
+      await page.getByRole("button", { name: "分段管理", exact: true }).click();
+      await insert(1).click();
+      await expect(stage).toBeDisabled();
+      await pickEditorPoint(page, 3);
+      await pickEditorPoint(page, 0, false, 1);
+      await stage.click();
+      const staged = page.getByRole("button", { name: "定位暂存补绘 1" });
+      await expect(staged).toContainText("2 点");
+      await expect
+        .poll(() =>
+          page.evaluate(
+            () =>
+              window.renderer?.data?.features.filter(
+                (f) => f.properties?.segment_id === "ux-add",
+              ).length,
+          ),
+        )
+        .toBe(1);
+      await insert(2).click();
+      await page.getByRole("button", { name: "返回分段管理" }).click();
+      await expect(staged).toBeVisible();
+      await insert(2).click();
+      await page.getByRole("combobox", { name: "补绘方式" }).click();
+      await page.getByRole("option", { name: "上传轨迹", exact: true }).click();
+      const upload = async () => {
+        await page.getByLabel("导入 KML 轨迹").setInputFiles({
+          name: "second.kml",
+          mimeType: "application/vnd.google-earth.kml+xml",
+          buffer: Buffer.from(
+            '<kml xmlns="http://www.opengis.net/kml/2.2"><Placemark><LineString><coordinates>120.05,30,11 120.055,30,12 120.06,30,13</coordinates></LineString></Placemark></kml>',
+          ),
+        });
+        await expect(stage).toBeEnabled();
+      };
+      await upload();
+      await stage.click();
+      await page.getByRole("button", { name: "移除暂存补绘 2" }).click();
+      await expect(staged).toBeVisible();
+      await insert(2).click();
+      await upload();
+      if (width > 700) await stage.click();
+      expect(submissions).toBe(0);
+      expect((await history()).events).toHaveLength(1);
+      await saveAll.click();
+      await expect(saveAll).toHaveAttribute("aria-busy", "true");
+      await expect(saveAll.locator(".animate-spin")).toBeVisible();
+      await expect(page.getByText(/正在处理|正在检查轨迹/)).toHaveCount(0);
+      ready.resolve();
+      await expect(page.getByText(/· 手绘/)).toHaveCount(2, { timeout: 20000 });
+      await expect(staged).toHaveCount(0);
+      expect(submissions).toBe(1);
+      expect((await history()).events).toHaveLength(2);
+      const result = await call<{
+        settings: { order: string[] };
+        segments: { segment_id: string; point_count: number }[];
+      }>(page, `/api/tracks/${fixture.id}`);
+      expect(
+        result.settings.order.map(
+          (id) => result.segments.find((s) => s.segment_id === id)!.point_count,
+        ),
+      ).toEqual([4, 2, 2, 3, 2]);
+    } finally {
+      ready.resolve();
       await call(page, "/api/test/edit-cleanup", { id: fixture.id });
     }
   });

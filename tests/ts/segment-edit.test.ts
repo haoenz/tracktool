@@ -552,6 +552,93 @@ it("inserts a hand-drawn LineString with explicit snapping, removes bypass overr
   expect(view(next(result)).connections).toEqual([]); // snapped endpoints need no zero-length lines
   expect(values(result.raw, "//kml:when")).toEqual([]);
 });
+it("inserts independent drawings in batch order at each original boundary", () => {
+  const input = source(
+    encode(
+      kmlRoot(
+        `<Placemark><MultiGeometry>${line("120,30 121,30,5", "a")}${line("122,30 123,30,9", "b")}${line("124,30 125,30", "c")}</MultiGeometry></Placemark>`,
+      ),
+    ),
+  );
+  const [a, b, c] = input.settings.order as [string, string, string];
+  input.settings.gaps.push({ from: a, to: c, reason: "other" });
+  const operation = {
+    kind: "draw",
+    after_segment_id: b,
+    coordinates: [
+      [0, 0],
+      [124, 30],
+    ],
+    snap_start: { segment_id: b, endpoint: "end" },
+    additional_lines: [
+      {
+        after_segment_id: a,
+        coordinates: [
+          [0, 0],
+          [121.5, 30],
+        ],
+        snap_start: { segment_id: a, endpoint: "end" },
+      },
+      {
+        after_segment_id: a,
+        coordinates: [
+          [0, 0],
+          [0, 0],
+        ],
+        import_kml: kmlRoot(
+          `<Placemark>${line("121.5,30,11 122,30,12")}</Placemark>`,
+        ),
+      },
+    ],
+  };
+  const result = editSegments(input, operation, "batch");
+  const [first, second, third] = result.segments
+    .slice(3)
+    .map((s) => s.segment_id);
+  expect(result.settings.order).toEqual([a, second, third, b, first, c]);
+  expect(result.changes.added_points).toBe(6);
+  expect(result.changes.removed_gaps).toEqual(input.settings.gaps);
+  expect(result.settings.gaps).toEqual([]);
+  expect(
+    result.sources
+      .filter((s) => s.evidence_kind === "manual")
+      .map((s) => s.ordinal),
+  ).toEqual([3, 4]);
+  expect(values(result.raw, "//kml:coordinates").slice(3)).toEqual([
+    "123,30,9 124,30",
+    "121,30,5 121.5,30",
+    "121.5,30,11 122,30,12",
+  ]);
+  expect(values(result.raw, "/kml:kml/kml:Document")).toHaveLength(1);
+  expect(() =>
+    editSegments(
+      input,
+      {
+        ...operation,
+        additional_lines: [
+          { ...operation.additional_lines[0], after_segment_id: "missing" },
+        ],
+      },
+      "bad",
+    ),
+  ).toThrow("未知的插入片段");
+  expect(() =>
+    editSegments(
+      input,
+      {
+        ...operation,
+        additional_lines: [
+          { ...operation.additional_lines[1], import_kml: "<kml/>" },
+        ],
+      },
+      "bad",
+    ),
+  ).toThrow();
+  expect(
+    SegmentEditSchema.safeParse({ ...operation, additional_lines: [operation] })
+      .success,
+  ).toBe(false);
+});
 it("composes mixed source segments in explicit order with styles and schemas, without inferring untimed sources as hand drawn", () => {
   const input = source(),
     other = source(
@@ -1248,7 +1335,7 @@ it("clears only gap annotations whose endpoint was pruned", () => {
   expect(internal.settings.gaps).toEqual(input.settings.gaps);
 });
 
-it("keeps measured rows independent of a drawn line through prune and restore", async () => {
+it("keeps measured rows independent of batched drawings through prune and restore", async () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), "tracktool-mixed-samples-"));
   dirs.push(dir);
   await new ArchiveWriter().init(dir);
@@ -1298,9 +1385,32 @@ it("keeps measured rows independent of a drawn line through prune and restore", 
         [121, 30],
         [122, 31],
       ],
+      additional_lines: [
+        {
+          after_segment_id: segment_id,
+          coordinates: [
+            [122, 31],
+            [123, 31, 7],
+          ],
+        },
+      ],
     },
   });
+  const output = draw.publish.outputs[0]!;
+  if (output.kind !== "version") throw new Error("expected a version");
+  expect(() =>
+    store.publish({
+      ...draw.publish,
+      outputs: [
+        { ...output, sources: output.sources!.filter((s) => s.ordinal !== 0) },
+      ],
+    }),
+  ).toThrow("来源范围未覆盖");
+  expect(
+    readTransaction(file, (db) => currentEntry(db, original.entry_id)),
+  ).toEqual(original);
   const drawn = store.publish(draw.publish).entries[0]!;
+  expect(drawn.generation).toBe(original.generation + 1);
   const prune = await prepareSegmentEdit(file, {
     archive_id,
     target: ref(drawn),
@@ -1320,6 +1430,7 @@ it("keeps measured rows independent of a drawn line through prune and restore", 
   expect(values(bytes, "//kml:when")).toEqual([times[1], times[3]]);
   expect(values(bytes, "//kml:LineString/kml:coordinates")).toEqual([
     "120.00003,30,15 121,30 122,31",
+    "122,31 123,31,7",
   ]);
   expect(
     values(

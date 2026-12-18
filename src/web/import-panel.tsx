@@ -6,6 +6,7 @@ import {
   CircleMinus,
   Ellipsis,
   FileUp,
+  Info,
   LoaderCircle,
   RotateCcw,
   Upload,
@@ -22,12 +23,22 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "./components/ui/dialog.js";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "./components/ui/popover.js";
 import { requestWorkTask, api, readConfig } from "./api.js";
 import { checkAccessResponse } from "./access-session.js";
 import { importError } from "./import-error.js";
 import { useWorkspace } from "./workspace.js";
 import { SlowLoadingHint } from "./components/loading-feedback.js";
-import type { ImportItem, UploadResult, WorkTask } from "../shared/work.js";
+import type {
+  ImportDuplicate,
+  ImportItem,
+  UploadResult,
+  WorkTask,
+} from "../shared/work.js";
 import type { PublicConfig } from "../shared/contracts.js";
 
 type Stage =
@@ -88,6 +99,37 @@ function uploadId(): string {
     byte.toString(16).padStart(2, "0"),
   ).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+function DuplicateInfo({ match }: { match: ImportDuplicate }) {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="icon-xs"
+          aria-label="查看重复详情"
+          title="查看重复详情"
+        >
+          <Info className="size-3.5" aria-hidden="true" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        aria-label="重复详情"
+        collisionPadding={12}
+        className="max-w-[calc(100vw-24px)] p-3 text-sm"
+      >
+        <p className="font-medium wrap-anywhere">{match.filename}</p>
+        {(match.kind === "batch" || match.hasMultipleVersions) && (
+          <p className="mt-1 text-xs text-muted-foreground">
+            {match.kind === "batch"
+              ? "本批次文件"
+              : `第 ${match.version} 版 · ${match.kind === "current" ? "当前版本" : "历史版本"}`}
+          </p>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
 }
 
 function ImportOptions({
@@ -662,12 +704,16 @@ export function ImportPanel() {
                             {row.tag ?? row.result!.tag}
                           </span>
                         )}
-                        <span>
+                        <span className="inline-flex items-center">
                           {row.stage === "uploading"
                             ? `上传中 ${row.progress}%`
                             : row.stage === "error"
                               ? failure.label
                               : stages[row.stage]}
+                          {row.stage === "duplicate" &&
+                            row.result?.duplicate && (
+                              <DuplicateInfo match={row.result.duplicate} />
+                            )}
                         </span>
                       </div>
                     </div>

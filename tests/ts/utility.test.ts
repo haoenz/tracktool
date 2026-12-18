@@ -62,6 +62,7 @@ it("geocode chooses locality across all results, retries transport errors and hi
 it("config set validates tag ownership, persists Unicode atomically and previews without files", async () => {
   const file = path.join(tmp(), "config.json"),
     store = new FileConfigStore({ path: file });
+  expect((await store.load())["track_tag.Default"]).toContain("跑步");
   await store.set("track_tag.Train", "+散步", true);
   expect(existsSync(file)).toBe(false);
   const value = await store.set("track_tag.Train", "+散步");

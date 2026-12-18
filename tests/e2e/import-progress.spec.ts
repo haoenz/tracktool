@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { readFile } from "node:fs/promises";
+import { namedKml } from "./import-fixture.js";
 
 test("upload checks the whole batch and applies only after confirmation", async ({
   page,
@@ -36,13 +36,13 @@ test("upload checks the whole batch and applies only after confirmation", async 
     );
   }
   const name = `2026-10-01 进度-${Date.now()}.kml`;
-  const buffer = await readFile("tests/ts/fixtures/m4/2026-10-01 轨迹.kml");
+  const buffer = namedKml(name);
   try {
     await page.getByLabel("上传输入文件").setInputFiles(
       [name, name.replace("进度", "后续")].map((name) => ({
         name,
         mimeType: "application/octet-stream",
-        buffer,
+        buffer: namedKml(name),
       })),
     );
     const row = page.getByRole("article", { name, exact: true });
@@ -92,7 +92,7 @@ test("upload checks the whole batch and applies only after confirmation", async 
     await input.setInputFiles({
       name: name.replace("进度", "下一批"),
       mimeType: "application/octet-stream",
-      buffer,
+      buffer: namedKml(name.replace("进度", "下一批")),
     });
     await expect(row).toHaveCount(0);
     await expect(summary).toHaveText("共1个文件，待导入1个。");
@@ -135,7 +135,7 @@ test("stopping precheck never imports and retry still requires confirmation", as
     await page.getByLabel("上传输入文件").setInputFiles({
       name,
       mimeType: "application/octet-stream",
-      buffer: await readFile("tests/ts/fixtures/m4/2026-10-01 轨迹.kml"),
+      buffer: namedKml(name),
     });
     await expect(page.getByRole("article")).toContainText("正在检查轨迹");
     const cancel = page.getByRole("button", { name: "取消检查", exact: true });
@@ -175,10 +175,7 @@ test("stopping precheck never imports and retry still requires confirmation", as
 test("drag and drop checks a file before confirmation", async ({ page }) => {
   await page.goto("/map?panel=library");
   await page.getByRole("button", { name: "上传轨迹", exact: true }).click();
-  const buffer = await readFile(
-    "tests/ts/fixtures/m4/2026-10-01 轨迹.kml",
-    "utf8",
-  );
+  const buffer = namedKml("拖放").toString();
   const dataTransfer = await page.evaluateHandle((contents) => {
     const transfer = new DataTransfer();
     transfer.items.add(
@@ -212,7 +209,7 @@ test("batch conflicts block every file and removing the new copy rechecks the re
   await page.goto("/map?panel=library");
   await page.getByRole("button", { name: "上传轨迹", exact: true }).click();
   const name = `2026-10-01 批内重名-${Date.now()}.kml`;
-  const buffer = await readFile("tests/ts/fixtures/m4/2026-10-01 轨迹.kml");
+  const buffer = namedKml(name);
   const applies: string[] = [];
   page.on("request", (request) => {
     if (request.url().endsWith("/apply")) applies.push(request.url());
@@ -222,9 +219,7 @@ test("batch conflicts block every file and removing the new copy rechecks the re
     {
       name,
       mimeType: "application/octet-stream",
-      buffer: Buffer.from(
-        buffer.toString().replace("</kml>", "<!-- changed --></kml>"),
-      ),
+      buffer: Buffer.from(buffer.toString().replace("100 26 0", "100 26 1")),
     },
   ]);
   const rows = page.getByRole("article", { name, exact: true });
@@ -259,7 +254,14 @@ test("batch conflicts block every file and removing the new copy rechecks the re
   await page
     .getByLabel("上传输入文件")
     .setInputFiles({ name, mimeType: "application/octet-stream", buffer });
-  await expect(rows.filter({ hasText: "重复轨迹" })).toHaveCount(1);
+  const duplicate = rows.filter({ hasText: "重复轨迹" });
+  await expect(duplicate).toHaveCount(1);
+  await duplicate.getByRole("button", { name: "查看重复详情" }).click();
+  const info = page.getByRole("dialog", { name: "重复详情" });
+  await expect(info).toContainText(name);
+  await expect(info).toContainText("本批次文件");
+  await page.keyboard.press("Escape");
+  await expect(info).toBeHidden();
   await expect(page.locator(".import-actions").getByRole("status")).toHaveText(
     "共2个文件，待导入1个，重复1个。",
   );
@@ -300,7 +302,7 @@ test("a rejected confirmation requires a fresh check and another explicit confir
   await page.getByLabel("上传输入文件").setInputFiles({
     name,
     mimeType: "application/octet-stream",
-    buffer: await readFile("tests/ts/fixtures/m4/2026-10-01 轨迹.kml"),
+    buffer: namedKml(name),
   });
   const confirm = page.getByRole("button", {
     name: "导入",
@@ -333,10 +335,6 @@ test("editing reuses uploads and keeps untouched rows still while batch conflict
     `2026-10-01 复用甲-${stamp}.kml`,
     `2026-10-01 复用乙-${stamp}.kml`,
   ];
-  const bytes = await readFile(
-    "tests/ts/fixtures/m4/2026-10-01 轨迹.kml",
-    "utf8",
-  );
   const uploads: string[] = [];
   const applies: string[] = [];
   const inputs: string[][] = [];
@@ -352,7 +350,7 @@ test("editing reuses uploads and keeps untouched rows still while batch conflict
       name,
       mimeType: "application/octet-stream",
       buffer: Buffer.from(
-        index ? bytes.replace("</kml>", "<!-- changed --></kml>") : bytes,
+        namedKml(name).toString().replace("100 26 0", `100 26 ${index}`),
       ),
     })),
   );

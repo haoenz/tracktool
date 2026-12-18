@@ -77,7 +77,24 @@ try {
       },
       envKey: process.env.TRACKTOOL_GOOGLE_API_KEY,
     });
-    const address = await app.listen({ host: values.host, port });
+    let address: string;
+    try {
+      address = await app.listen({ host: values.host, port });
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        error.code === "EADDRINUSE"
+      ) {
+        await app.close();
+        throw new AppError(
+          "USER_INPUT",
+          `${values.host}:${port} 已被占用。若 Tracktool 已在运行，请在原终端按 Ctrl+C 停止后重启，或用 --port 指定其他端口。`,
+          { cause: error },
+        );
+      }
+      throw error;
+    }
     process.stdout.write(`Tracktool：${address}（Ctrl+C 停止）\n`);
     if (!values["no-browser"]) {
       const url = address.replace("0.0.0.0", "127.0.0.1");

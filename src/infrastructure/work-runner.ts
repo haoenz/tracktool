@@ -21,6 +21,7 @@ import { deletionReceipt } from "./archive/deletion.js";
 import { databasePath, readTransaction } from "./archive/database.js";
 import { EditError, editReceipt } from "./archive/edit-receipt.js";
 import { EditPreviews } from "./archive/edit-previews.js";
+import type { PreviewTag } from "./archive/import-plan.js";
 import { archiveId } from "./archive/versions.js";
 import { fillEndpointLocations } from "./archive/endpoint-locations.js";
 import { GoogleElevation } from "./elevation.js";
@@ -30,21 +31,6 @@ import { LocalKmlFiles } from "./kml-files.js";
 import { WorkFiles } from "./work-files.js";
 import { WorkRequestInspector } from "./work-request.js";
 import { XmlWorkers } from "./xml/client.js";
-function importEntries(database: string, candidates: ArchiveInput[]) {
-  return readTransaction(database, (db) => {
-    // Start with the batch so SQLite probes the unique path index even in a large active archive.
-    const rows = db
-      .prepare(
-        `SELECT e.path,e.sha256 FROM json_each(?) AS candidates
-         CROSS JOIN active_archive_entries AS e WHERE e.path=candidates.value`,
-      )
-      .all(JSON.stringify([...new Set(candidates.map((e) => e.member))])) as {
-      path: string;
-      sha256: string;
-    }[];
-    return new Map(rows.map((row) => [row.path, row.sha256]));
-  });
-}
 class ScopedKmlFiles extends LocalKmlFiles {
   constructor(private readonly policy: WorkFiles) {
     super();
@@ -287,9 +273,8 @@ export class BusinessRunner implements WorkRunner {
             });
         } else if (kind === "push") {
           const files = [...new Set(await kmlInputs())];
-          const validated = new Map<string, ArchiveInput>();
-          const tagChanges: { path: string; tag: string; sha256: string }[] =
-            [];
+          const candidates: ArchiveInput[] = [];
+          const tagChanges: PreviewTag[] = [];
           const items: ImportItem[] = [];
           const failures = new Map<string, ReturnType<typeof errorInfo>>();
           const adjustments = new Map(
@@ -338,7 +323,7 @@ export class BusinessRunner implements WorkRunner {
                 );
               const name = adjustment?.name ?? source.name;
               const member = entryName(name, chosen);
-              validated.set(file, {
+              candidates.push({
                 source: source.path,
                 member,
                 category: chosen,
@@ -372,19 +357,22 @@ export class BusinessRunner implements WorkRunner {
               total: files.length,
             });
           }
-          const candidates = [...validated.values()];
-          const existing = importEntries(database, candidates);
+          const plan = await archive.planPush(
+            database,
+            candidates,
+            tagChanges,
+            signal,
+          );
+          let index = 0;
           for (const item of items) {
             if (item.status === "invalid") continue;
-            const { member, sha256 } = validated.get(item.path)!;
-            const prior = existing.get(member);
-            if (!prior) existing.set(member, sha256);
-            else if (prior === sha256) {
-              item.status = "duplicate";
-              item.reason = "与已有轨迹或本批次文件重复，将跳过";
-            } else {
-              item.status = "conflict";
-              item.reason = "已有同名轨迹，但内容不同；请修改名称或移除此文件";
+            const decision = plan[index++]!;
+            item.status = decision.status;
+            item.reason = decision.reason;
+            if (decision.status === "duplicate") {
+              item.duplicate = decision.duplicate;
+              if ("id" in decision.match && decision.match.active)
+                item.entryId = decision.match.id;
             }
           }
           output.data = { import_items: items };
@@ -396,7 +384,6 @@ export class BusinessRunner implements WorkRunner {
               "USER_INPUT",
               "入库校验失败，本批次未写入任何轨迹；请修正后重新上传",
             );
-          // Preview already validated every file; do not parse the batch a second time.
           // Conflicts retain their existing successful-plan status and are blocked by apply.
           if (!items.some((item) => item.status === "conflict")) {
             result = {
@@ -441,11 +428,11 @@ export class BusinessRunner implements WorkRunner {
               const imported = saved.imported!;
               for (const [index, entry] of imported.entries.entries()) {
                 const item = items[index]!;
-                item.entryId = entry.id;
+                item.entryId =
+                  entry.created || !entry.inactive ? entry.id : undefined;
                 item.status = entry.created ? "new" : "duplicate";
-                item.reason = entry.created
-                  ? "新增轨迹"
-                  : "与已有轨迹或本批次文件重复，将跳过";
+                item.reason = entry.created ? "新增轨迹" : entry.reason;
+                item.duplicate = entry.created ? undefined : entry.duplicate;
               }
               const entryIds = imported.entries
                 .filter((entry) => entry.created)

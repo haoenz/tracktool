@@ -23,6 +23,16 @@ import { TaskQueue } from "../../dist/node/infrastructure/task-queue.js";
 import { SqliteTasks } from "../../dist/node/infrastructure/task-store.js";
 import { WorkFiles } from "../../dist/node/infrastructure/work-files.js";
 import { ArchiveClient } from "../../dist/node/infrastructure/archive/client.js";
+import { transaction } from "../../dist/node/infrastructure/archive/database.js";
+import {
+  archiveId,
+  currentEntry,
+  publishVersions,
+} from "../../dist/node/infrastructure/archive/versions.js";
+import {
+  ArchiveWriter,
+  addEntry,
+} from "../../dist/node/infrastructure/archive/writer.js";
 import { BusinessRunner } from "../../dist/node/infrastructure/work-runner.js";
 import { XmlWorkers } from "../../dist/node/infrastructure/xml/client.js";
 import { LocalKmlFiles } from "../../dist/node/infrastructure/kml-files.js";
@@ -820,11 +830,20 @@ it("import preview distinguishes new, duplicate, conflict and invalid files with
   expect((await settled(applied.id)).status).toBe("succeeded");
   const duplicate = await preview();
   expect(duplicate.output?.data).toMatchObject({
-    import_items: [{ status: "duplicate" }],
+    import_items: [
+      {
+        status: "duplicate",
+        duplicate: { kind: "current", version: 1, hasMultipleVersions: false },
+      },
+    ],
   });
-  const changed = Buffer.from(
-    bytes.toString().replace("</kml>", "<!-- distinct --> </kml>"),
-  );
+  await writeFile(file, bytes.toString().replace("中文轨迹", "重新导出"));
+  expect((await preview()).output?.data).toMatchObject({
+    import_items: [
+      { status: "duplicate", duplicate: { kind: "current", version: 1 } },
+    ],
+  });
+  const changed = Buffer.from(bytes.toString().replace("100 26 0", "100 26 1"));
   await writeFile(file, changed);
   const conflict = await preview();
   expect(conflict.output?.data).toMatchObject({
@@ -850,6 +869,81 @@ it("import preview distinguishes new, duplicate, conflict and invalid files with
     import_items: [{ status: "invalid" }],
   });
   expect(await readFile(bad, "utf8")).toBe("<kml>");
+});
+
+it("skips historical bytes under the original path and across categories without changing the archive", async () => {
+  const { dir, archive, call, settled } = await server();
+  const database = path.join(archive, "archive.sqlite3");
+  const bytes = await readFile("tests/ts/fixtures/m4/2026-10-01 轨迹.kml");
+  const name = "2026-10-01 原始.kml";
+  const entryId = transaction(database, true, (db) => {
+    const initial = currentEntry(
+      db,
+      addEntry(db, "Train/2026-10/" + name, bytes, "Train").id,
+    );
+    publishVersions(db, {
+      archive_id: archiveId(db),
+      request_key: "edit-import",
+      kind: "set_tag",
+      algorithm_version: "test",
+      params: {},
+      inputs: [initial],
+      outputs: [
+        {
+          kind: "version",
+          entry_id: initial.entry_id,
+          path: initial.path,
+          category: "Train",
+          raw: Buffer.from(bytes.toString().replace("火车", "地铁")),
+        },
+      ],
+    });
+    return initial.entry_id;
+  });
+  const writer = new ArchiveWriter();
+  const before = writer.status(database);
+  for (const category of ["Train", "Default"]) {
+    const file = path.join(
+      dir,
+      category === "Train" ? name : "2026-10-02 改名.kml",
+    );
+    // The original path requires a deep match against v1. The renamed copy still matches by hash.
+    await writeFile(
+      file,
+      category === "Train"
+        ? bytes.toString().replace("中文轨迹", "重新导出")
+        : bytes,
+    );
+    const preview = await call<WorkTask>("/api/work/preview", {
+      operation: "archive:push",
+      archive,
+      inputs: [file],
+      options: { category },
+    });
+    const expected = {
+      import_items: [
+        {
+          category,
+          entryId,
+          status: "duplicate",
+          reason: `与「${name}」的历史版本（第 1 版）重复`,
+          duplicate: {
+            kind: "history",
+            filename: name,
+            version: 1,
+            hasMultipleVersions: true,
+          },
+        },
+      ],
+    };
+    expect((await settled(preview.id)).output?.data).toMatchObject(expected);
+    const applied = await call<WorkTask>(
+      `/api/work/tasks/${preview.id}/apply`,
+      {},
+    );
+    expect((await settled(applied.id)).output?.data).toMatchObject(expected);
+    expect(writer.status(database)).toEqual(before);
+  }
 });
 
 it("web import defaults to no Backup and rejects a mixed invalid batch without importing valid files", async () => {
@@ -1282,10 +1376,7 @@ it("batch preview catches internal name conflicts without writing and rechecks a
     path.join(dir, "2026-10-01 第二.kml"),
   ];
   await writeFile(files[0]!, bytes);
-  await writeFile(
-    files[1]!,
-    bytes.toString().replace("</kml>", "<!-- changed --></kml>"),
-  );
+  await writeFile(files[1]!, bytes.toString().replace("100 26 0", "100 26 1"));
   const catalog = async () =>
     (
       await call<{ entries: unknown[] }>("/api/archive", {
@@ -1320,7 +1411,10 @@ it("batch preview catches internal name conflicts without writing and rechecks a
   );
   expect((await settled(rejected.id)).status).toBe("failed");
   expect(await catalog()).toEqual(before);
-  await writeFile(files[1]!, bytes);
+  await writeFile(
+    files[1]!,
+    bytes.toString().replace("中文轨迹", "同一批次重新导出"),
+  );
   const duplicate = await preview(files);
   expect(duplicate.output?.data).toMatchObject({
     import_items: [{ status: "new" }, { status: "duplicate" }],
@@ -1432,10 +1526,20 @@ it("incremental import previews reuse parsing while refreshing config, archive a
       "import-summary",
     ]);
     overrides[0]!.name = "2026-10-02 改名.kml";
-    await preview();
+    expect((await preview()).output?.data).toMatchObject({
+      import_items: [
+        { status: "new" },
+        {
+          status: "duplicate",
+          reason: "与本批次的「2026-10-02 改名.kml」重复",
+        },
+      ],
+    });
     expect(xml).toHaveBeenCalledTimes(2);
     overrides[0]!.tag = "徒步";
-    await preview();
+    expect((await preview()).output?.data).toMatchObject({
+      import_items: [{ status: "new" }, { status: "new" }],
+    });
     expect(xml).toHaveBeenCalledTimes(3);
     expect(xml.mock.calls[2]![1].kind).toBe("edit");
     await preview();

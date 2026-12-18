@@ -378,7 +378,14 @@ it("older export cannot replace a newer receipt for the same target", async () =
 });
 it("conflicting paths roll back the whole push and retain every source", async () => {
   const { directory, file, writer } = await initialized();
-  transaction(file, true, (db) => addEntry(db, "conflict.kml", raw, null));
+  transaction(file, true, (db) =>
+    addEntry(
+      db,
+      "conflict.kml",
+      Buffer.from(raw.toString().replace("火车", "飞机")),
+      null,
+    ),
+  );
   const first = path.join(directory, "first.kml"),
     second = path.join(directory, "second.kml");
   writeFileSync(first, raw);
@@ -457,12 +464,14 @@ it.each(["push-entry-written", "push-before-commit"] as FaultPoint[])(
     const { directory, file, writer } = await initialized();
     const source = path.join(directory, "source.kml");
     writeFileSync(source, raw);
+    const other = path.join(directory, "other.kml");
+    writeFileSync(other, raw.toString().replace("火车", "飞机"));
     const request = {
       kind: "push" as const,
       database: file,
-      entries: [0, 1].map((n) => ({
+      entries: [source, other].map((source, n) => ({
         source,
-        sha256: digest(raw),
+        sha256: digest(readFileSync(source)),
         category: null,
         member: `entry-${n}.kml`,
       })),
@@ -545,7 +554,12 @@ it("validates calendar dates on push and preserves legacy ZIP paths with unknown
   const id = saved.imported!.entries[0]!.id;
   expect(saved.imported?.entries).toEqual([
     { id, created: true },
-    { id, created: false },
+    {
+      id,
+      created: false,
+      reason: "与本批次的「2024-02-29.kml」重复",
+      duplicate: { kind: "batch", filename: "2024-02-29.kml" },
+    },
   ]);
   const name = "Default/2026-13-01.kml",
     zip = path.join(directory, "legacy.zip"),

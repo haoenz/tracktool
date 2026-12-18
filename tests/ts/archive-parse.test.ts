@@ -1,5 +1,11 @@
 import { afterEach, expect, it } from "vitest";
-import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  copyFileSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -21,7 +27,7 @@ afterEach(() => {
   dirs.length = 0;
 });
 
-it("parses an imported document once and reuses statistics for identical content", async () => {
+it("skips parsing and publication for identical content under a different name", async () => {
   const directory = tmp(),
     database = path.join(directory, "archive.sqlite3"),
     writer = new ArchiveWriter();
@@ -47,8 +53,6 @@ it("parses an imported document once and reuses statistics for identical content
   });
   expect(xmlStats.parses).toBe(1);
 
-  // Same bytes under a new member: manifest and presentation still need one
-  // parse, while the analysis cache avoids the statistics traversal.
   await writer.push({
     kind: "push",
     database,
@@ -61,5 +65,47 @@ it("parses an imported document once and reuses statistics for identical content
       },
     ],
   });
+  expect(xmlStats.parses).toBe(1);
+  expect(writer.status(database)).toMatchObject({ entries: 1, revision: 1 });
+});
+
+it("only parses deep matches for an occupied path and keeps changed bytes with other names", async () => {
+  const directory = tmp(),
+    database = path.join(directory, "archive.sqlite3"),
+    writer = new ArchiveWriter();
+  await writer.init(directory);
+  const source = path.join(directory, "source.kml");
+  const raw = readFileSync(fixture("2026-10-01 轨迹.kml"), "utf8");
+  const input = (member: string) => ({
+    source,
+    member,
+    category: null,
+    sha256: digest(readFileSync(source)),
+  });
+  const member = "Default/source.kml";
+  writeFileSync(source, raw);
+  await writer.push({ kind: "push", database, entries: [input(member)] });
+  const before = writer.status(database);
+  writeFileSync(source, raw.replace("中文轨迹", "新导出"));
+  const request = { kind: "push" as const, database, entries: [input(member)] };
+  xmlStats.parses = 0;
+  expect(
+    (
+      await writer.push({
+        ...request,
+        preview: true,
+        entries: [input("Default/other.kml")],
+      })
+    ).count,
+  ).toBe(1);
+  expect(xmlStats.parses).toBe(0);
+  const skipped = await writer.push(request);
+  expect(skipped.imported?.entries).toMatchObject([
+    { created: false, duplicate: { kind: "current", version: 1 } },
+  ]);
   expect(xmlStats.parses).toBe(2);
+  expect(writer.status(database)).toEqual(before);
+  writeFileSync(source, raw);
+  await expect(writer.push(request)).rejects.toThrow("Source changed");
+  expect(writer.status(database)).toEqual(before);
 });

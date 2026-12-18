@@ -42,9 +42,13 @@ function segmentsOf({ data, samples }: Checked) {
 type Segment = ReturnType<typeof segmentsOf>[number];
 
 /** Several cuts or journey outputs can refer to the same input. Cache only JS data for this transaction. */
-export function sampleVerifier(db: Database.Database, kind: OperationKind) {
+export function sampleVerifier(
+  db: Database.Database,
+  kind: OperationKind,
+  sourceVersion?: string,
+) {
   const cache = new Map<string, Map<string, Segment>>();
-  function original(version: string, id: string) {
+  function originalSegments(version: string) {
     let segments = cache.get(version);
     if (!segments) {
       const rows = db
@@ -63,18 +67,24 @@ export function sampleVerifier(db: Database.Database, kind: OperationKind) {
       segments = new Map(rows.map((r, i) => [r.segment_id, input[i]!]));
       cache.set(version, segments);
     }
-    const found = segments.get(id);
-    if (!found) throw new AppError("USER_INPUT", "找不到逐点数据的来源段");
-    return found;
+    return segments;
   }
 
   return (checked: Checked, sources: SegmentSource[]) => {
     const outputs = segmentsOf(checked);
+    // Drawing appends LineStrings in raw XML. Presentation order can interleave them.
+    const drawnFrom =
+      kind === "draw" && sourceVersion
+        ? originalSegments(sourceVersion).size
+        : outputs.length;
+    if (kind === "draw" && drawnFrom >= outputs.length)
+      throw new AppError("USER_INPUT", "补绘结果缺少新增片段");
     const offsets = new Map<number, number>();
     for (const source of sources) {
       if (source.evidence_kind !== "exact") continue;
       const { ordinal, source_version_id, source_segment_id } = source;
-      const input = original(source_version_id, source_segment_id);
+      const input = originalSegments(source_version_id).get(source_segment_id);
+      if (!input) throw new AppError("USER_INPUT", "找不到逐点数据的来源段");
       const output = outputs[ordinal];
       const start = source.start ?? 0,
         end = source.end_exclusive ?? input.count;
@@ -127,12 +137,12 @@ export function sampleVerifier(db: Database.Database, kind: OperationKind) {
       offsets.set(ordinal, offset + end - start);
     }
     for (const [ordinal, output] of outputs.entries()) {
-      if (
-        kind === "draw" &&
-        ordinal === outputs.length - 1 &&
-        !offsets.has(ordinal)
-      ) {
-        if (output.geometry.kind !== "LineString" || output.columns.length)
+      if (ordinal >= drawnFrom) {
+        if (
+          offsets.has(ordinal) ||
+          output.geometry.kind !== "LineString" ||
+          output.columns.length
+        )
           throw new AppError("USER_INPUT", "补绘段只能包含坐标和可选高程");
         continue;
       }

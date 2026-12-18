@@ -434,7 +434,11 @@ export function publishVersions(
       `${request.archive_id}:operation:${request.request_key}`,
     ),
     created = new Date().toISOString();
-  const verify = sampleVerifier(db, request.kind);
+  const verify = sampleVerifier(
+    db,
+    request.kind,
+    request.inputs[0]?.version_id,
+  );
   const prepared = request.outputs.map((output, index) => {
     const old = output.entry_id ? before.get(output.entry_id) : undefined;
     if (output.entry_id && !old)

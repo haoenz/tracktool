@@ -59,7 +59,9 @@ try {
 
 地图样式包含底图、深浅配色、地图要素、叠加层、电力图层和轨迹样式。`style.tracks.showTunnels` 控制所有行程的隧道连接线，缺省时显示。样式与出图文档按当前字段解析。
 
-`archive:push` 支持 `options.importFiles: [{path, tag?, name?}]`：每个 `path` 必须唯一且属于本次 `inputs`，名称必须为不含路径分隔符的 KML 文件名，`tag` 必须是配置中已有的活动标签。逐文件标签会写入该文件的 `TrackTags`（网页上传场景即其暂存副本），并据此推导 `Default`、`Train` 或 `Flight` 分类；未指定时沿用文件原有标签。校验和实际导入使用同一设置。提交成功后，若 `auto_fill_locations` 未关闭且已配置 Google API key，会为本批新增轨迹创建独立的起终点行政区补全任务。入库结果立即可用，其他任务可继续执行。返回的 `output.locationTaskId` 可用于查询补全状态、查看错误日志或取消补全。补全失败、中断或取消后，可以对该任务调用 `retry`，已保存的端点会复用。导入结果的 `import_items` 包含 `entryId`，可直接打开轨迹详情。同一个入库预览重复调用 `apply` 会返回原提交任务，便于网络中断后查询结果。
+`archive:push` 支持 `options.importFiles: [{path, tag?, name?}]`：每个 `path` 必须唯一且属于本次 `inputs`，名称必须为不含路径分隔符的 KML 文件名，`tag` 必须是配置中已有的活动标签。逐文件标签会写入该文件的 `TrackTags`（网页上传场景即其暂存副本），并据此推导 `Default`、`Train` 或 `Flight` 分类；未指定时沿用文件原有标签。校验和实际导入使用同一设置。提交成功后，若 `auto_fill_locations` 未关闭且已配置 Google API key，会为本批新增轨迹创建独立的起终点行政区补全任务。入库结果立即可用，其他任务可继续执行。返回的 `output.locationTaskId` 可用于查询补全状态、查看错误日志或取消补全。补全失败、中断或取消后，可以对该任务调用 `retry`，已保存的端点会复用。新增轨迹的 `import_items` 包含 `entryId`，可直接打开轨迹详情。同一个入库预览重复调用 `apply` 会返回原提交任务，便于网络中断后查询结果。
+
+预览和提交都先按最终 KML 的 SHA-256 查重，包含改标签后的内容。仅当哈希未命中且目标路径已占用时，才对同路径的库内各版本或批内文件做轨迹数据比对。与任一当前版本、保留的历史版本或本批已接受文件重复时，`import_items` 对应项的 `status` 为 `duplicate`，`reason` 标明匹配的文件名和来源。`duplicate.filename` 为匹配的文件名，`duplicate.kind` 为 `current`、`history` 或 `batch`。匹配库内版本时，`duplicate.version` 为版本号，`duplicate.hasMultipleVersions` 表示该轨迹是否保留了多个版本。匹配到活动条目时会返回 `entryId`，指向该条目的当前轨迹。批内重复项在提交后返回首份文件的 `entryId`。同路径文件经比对仍无法确认重复时返回 `conflict`。
 
 网页 ZIP／聚合 KML 导出的 `output.temporary` 为 `true`。客户端应在完整接收文件后调用 `download-complete`，不能在仅收到响应头时确认。任务的 `downloadedFiles` 记录已确认的文件索引，`exportsCleaned` 表示整批临时文件已清理；未确认的结果保留最多 24 小时，下载中的文件暂缓清理，服务重启后继续清理到期结果。该机制不处理 CLI 输出或非临时文件。
 
@@ -89,6 +91,8 @@ HTTP 契约面向本地单用户应用，不是公网身份认证方案。上传
 | `POST /api/tracks/edit-previews/:previewId/apply`                | 提交 EditApply，返回 202 `{task_id}`；结果与冲突通过任务状态读取 |
 
 EditRequest 为 `{schema:1,archive_id,target,sources:[],operation}`；target 含 entry_id/version_id/presentation_id/generation/sha256，额外来源固定历史引用省略 generation。operation 使用 kind 判别，支持 split_segment、prune、draw、presentation、split_journey、restore_version；restore_group 使用 `{schema:1,archive_id,operation:{kind:"restore_group",operation_id,expected:[完整引用]}}`。未知字段拒绝。
+
+`draw` 通过 `after_segment_id` 指定插入位置（`null` 表示开头），`coordinates` 至少包含两个点，可选 `snap_start` 和 `snap_end` 引用原版本片段端点。提供 `import_kml` 时按文件重新校验并取坐标，不允许吸附。批量补绘可在首段之外提供 `additional_lines` 数组，每项使用相同的补绘字段，不含 `kind` 或嵌套数组。各段均引用原版本，同一位置按请求顺序插入。整批共用一次预览和应用，生成一个版本，校验失败时整批不写入。预览请求体上限为 32 MiB。
 
 `split_segment` 可用 `gap_annotations` 随断开操作一起保存中断原因。每项含 `after_point_index` 和 `reason`（`tunnel` 或 `other`）。索引须出现在 `after_point_indices` 中，且每个索引最多标注一次。省略标注的断点显示为“未知”。
 

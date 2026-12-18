@@ -5,7 +5,6 @@ import {
   linkSync,
   lstatSync,
   mkdirSync,
-  readFileSync,
   renameSync,
   rmSync,
   unlinkSync,
@@ -39,6 +38,7 @@ import {
   connect,
   databasePath,
   rawObject,
+  readTransaction,
   schemaVersion,
   snapshot,
   transaction,
@@ -52,6 +52,7 @@ import {
   readPackedExport,
   writePackedExport,
 } from "./packed-export.js";
+import { planPush, readPushSource } from "./import-plan.js";
 import { SCHEMA } from "./schema.js";
 import {
   addVersionedEntry,
@@ -329,23 +330,51 @@ export class ArchiveWriter {
     request: Extract<ArchiveRequest, { kind: "push" }>,
     checkCancellation: () => void = () => {},
   ): Promise<ArchiveResult> {
+    const prepare = (db: Database.Database) => {
+      const plan = planPush(db, request.entries, checkCancellation);
+      const skipped: string[] = [];
+      for (const [index, decision] of plan.entries()) {
+        const { member } = request.entries[index]!;
+        if (decision.status === "conflict")
+          throw new AppError(
+            "USER_INPUT",
+            `轨迹路径冲突；源文件已保留：${member}`,
+          );
+        if (decision.status === "duplicate")
+          skipped.push(`「${path.basename(member)}」${decision.reason}`);
+      }
+      const count = plan.length - skipped.length;
+      const message = [
+        `${request.preview ? "预计" : "已"}新增 ${count} 条轨迹，跳过 ${skipped.length} 个重复文件`,
+        ...skipped,
+      ].join("\n");
+      return { plan, result: { count, message } };
+    };
+    if (request.preview)
+      return readTransaction(request.database, (db) => prepare(db).result);
     const db = connect(request.database, true);
     try {
+      const { plan, result } = prepare(db);
       const imported: NonNullable<ArchiveResult["imported"]> = {
         archiveId: archiveId(db),
         entries: [],
       };
-      for (const input of request.entries) {
+      for (const [index, input] of request.entries.entries()) {
         checkCancellation();
         memberDate(input.member, true);
-        if (lstatSync(input.source).isSymbolicLink())
-          throw new AppError(
-            "USER_INPUT",
-            `Refusing symbolic link: ${input.source}`,
-          );
-        const bytes = readFileSync(input.source);
-        if (digest(bytes) !== input.sha256)
-          throw new AppError("USER_INPUT", `Source changed: ${input.source}`);
+        const bytes = readPushSource(input.source, input.sha256);
+        const decision = plan[index]!;
+        if (decision.status === "duplicate") {
+          const { match, reason, duplicate } = decision;
+          imported.entries.push({
+            id: "id" in match ? match.id : imported.entries[match.index]!.id,
+            created: false,
+            reason,
+            duplicate,
+            ...("active" in match && !match.active ? { inactive: true } : {}),
+          });
+          continue;
+        }
         const entry = addEntry(db, input.member, bytes, input.category, {
           container: resolvePath(input.source),
           member: null,
@@ -360,18 +389,13 @@ export class ArchiveWriter {
           .get(entry.id);
         if (!valid)
           throw new AppError("USER_INPUT", `无有效轨迹点：${input.source}`);
-        imported.entries.push({ id: entry.id, created: entry.created });
+        imported.entries.push({ id: entry.id, created: true });
         await this.fault("push-entry-written");
       }
       await this.fault("push-before-commit");
       checkCancellation();
       db.exec("COMMIT");
-      return {
-        message:
-          "Tracks archived; run archive rebuild / backup to refresh derived files",
-        count: request.entries.length,
-        imported,
-      };
+      return { ...result, imported };
     } finally {
       if (db.inTransaction) db.exec("ROLLBACK");
       db.close();
