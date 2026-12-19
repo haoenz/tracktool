@@ -1,12 +1,17 @@
 import { compareOverviewEntries } from "../shared/overview.js";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type {
+  CurrentOverviewDetail,
   OverviewCrs,
   OverviewEntry,
   OverviewStatus,
 } from "../shared/overview.js";
-import type { TrackGeoJSON, SelectedTrack } from "../shared/map.js";
+import type {
+  CatalogSummary,
+  TrackGeoJSON,
+  SelectedTrack,
+} from "../shared/map.js";
 import type { MapState } from "../shared/map-state.js";
 import { api } from "./api.js";
 
@@ -71,8 +76,19 @@ export function useOverview(
     sort: "date-desc",
   },
   mapScope?: OverviewListScope,
+  catalog?: CatalogSummary,
 ) {
-  const [version, setVersion] = useState<string>();
+  const [tileVersion, setTileVersion] = useState<string>();
+  const [change, setChange] = useState({ serial: 0, id: "" });
+  const changed = useCallback(
+    (entryId = "") =>
+      setChange((previous) => ({ serial: previous.serial + 1, id: entryId })),
+    [],
+  );
+  const behind = (status?: OverviewStatus) =>
+    !!catalog &&
+    catalog.archiveId === status?.archiveId &&
+    catalog.revision > (status.revision ?? -1);
   const [id, setId] = useState("");
   const [browseCandidates, setCandidates] = useState<string[]>([]);
   const [browseOffset, setOffset] = useState(0);
@@ -90,7 +106,9 @@ export function useOverview(
     // needs a low-frequency check for changes made outside this tab.
     refetchInterval: active
       ? (query) =>
-          query.state.data?.state === "building" || query.state.data?.updating
+          query.state.data?.state === "building" ||
+          query.state.data?.updating ||
+          (query.state.data?.state === "ready" && behind(query.state.data))
             ? 1000
             : 10_000
       : false,
@@ -106,13 +124,22 @@ export function useOverview(
   }, [search]);
   useEffect(
     () => setOffset(0),
-    [kind, version, dates.from, dates.to, dates.sort, browseCandidates],
+    [
+      kind,
+      query.data?.version,
+      dates.from,
+      dates.to,
+      dates.sort,
+      browseCandidates,
+    ],
   );
   // A temporary map scope must not reset the original list's filters or page.
   const listSearch = mapScope?.search ?? queryText;
   const listKind = mapScope?.kind ?? kind;
   const listDates = mapScope?.dates ?? dates;
-  const listVersion = version ?? query.data?.version;
+  // Rows and detail can switch as soon as the manifest is published. Tiles
+  // finish separately and may be delayed by a slow or failed tile request.
+  const listVersion = query.data?.version;
   // Candidate selections are paged and "select all" walks every page; fetch
   // the whole candidate set once and slice locally instead of per page.
   const candidateCache = useRef<
@@ -203,9 +230,36 @@ export function useOverview(
     retry: (count, error) => count < 2 && !error.message.includes("版本已过期"),
     retryDelay: (attempt) => Math.min(500 * 2 ** attempt, 2000),
   });
+  // A write can complete before even the catalog summary reaches this tab.
+  // Key by write as well as entry so a slower, earlier read cannot win.
+  const requested = !!id && (change.id === id || behind(query.data));
+  const current = useQuery({
+    queryKey: [
+      "overview-current",
+      catalog?.archiveId,
+      requested ? id : "",
+      change.serial,
+    ],
+    enabled: active && requested,
+    queryFn: ({ signal }) =>
+      api<CurrentOverviewDetail>(
+        `/api/overview/entries/${encodeURIComponent(id)}/current`,
+        undefined,
+        signal,
+      ),
+    staleTime: Infinity,
+    gcTime: 0,
+    retry: 1,
+  });
+  const caughtUp =
+    !!current.data &&
+    current.data.archiveId === query.data?.archiveId &&
+    current.data.revision <= (query.data.revision ?? -1);
+  const waitForManifest =
+    requested && !caughtUp && (!current.isError || behind(query.data));
   const matching = useQuery({
     queryKey: ["overview-candidates", listVersion, id],
-    enabled: active && !!listVersion && !!id,
+    enabled: active && !!listVersion && !!id && !waitForManifest,
     queryFn: ({ signal }) =>
       api<OverviewEntries>(
         `/api/overview/entries?${new URLSearchParams({ version: listVersion!, ids: id })}`,
@@ -217,13 +271,23 @@ export function useOverview(
   });
   const detail = useQuery({
     queryKey: ["overview-detail", listVersion, id],
-    enabled: active && !!listVersion && !!id,
-    queryFn: ({ signal }) =>
-      api<OverviewDetail>(
+    enabled: active && !!listVersion && !!id && !waitForManifest,
+    queryFn: async ({ signal }) => {
+      // A later revision may already contain another edit to the same track.
+      if (
+        caughtUp &&
+        current.data?.geometry &&
+        current.data.revision === query.data?.revision
+      ) {
+        const { crs, entry, geometry } = current.data;
+        return { version: listVersion!, crs, entry, geometry };
+      }
+      return api<OverviewDetail>(
         `/api/overview/entries/${encodeURIComponent(id)}/geometry?version=${listVersion}`,
         undefined,
         signal,
-      ),
+      );
+    },
     retry: (count, error) => count < 2 && !error.message.includes("版本已过期"),
     retryDelay: (attempt) => Math.min(500 * 2 ** attempt, 2000),
   });
@@ -244,16 +308,30 @@ export function useOverview(
       console.warn("[轨迹资源]", { resource, error });
     }
   }, [query.error, list.error, matching.error, detail.error]);
+  const useCurrent =
+    waitForManifest || (!!current.data && !detail.data && !detail.error);
+  const selectedDetail = useCurrent ? current.data : detail.data;
   const selected =
-    matching.data?.entries.find((e) => e.id === id) ?? detail.data?.entry;
-  const selectedTrack: SelectedTrack | undefined = detail.data
-    ? {
-        entry: detail.data.entry.entry,
-        sha256: detail.data.entry.sha256,
-        points: detail.data.entry.points,
-        geojson: detail.data.geometry,
-      }
-    : undefined;
+    selectedDetail?.entry ??
+    (useCurrent ? undefined : matching.data?.entries.find((e) => e.id === id));
+  const selectedTrack = useMemo<SelectedTrack | undefined>(
+    () =>
+      selectedDetail?.geometry
+        ? {
+            entry: selectedDetail.entry.entry,
+            sha256: selectedDetail.entry.sha256,
+            points: selectedDetail.entry.points,
+            geojson: selectedDetail.geometry,
+          }
+        : undefined,
+    [selectedDetail],
+  );
+  const replacement =
+    waitForManifest || tileVersion !== listVersion ? selectedTrack : undefined;
+  useEffect(() => {
+    if (change.id === id && caughtUp && (detail.data || detail.error))
+      setChange((prev) => (prev === change ? { ...prev, id: "" } : prev));
+  }, [change, id, caughtUp, detail.data, detail.error]);
   // An expired version is replaced from status, never retried in a tight request loop.
   const recovery = useRef("");
   useEffect(() => {
@@ -263,14 +341,26 @@ export function useOverview(
       recovery.current !== listVersion
     ) {
       recovery.current = listVersion ?? "";
-      setVersion(undefined);
+      setTileVersion(undefined);
       void query.refetch();
     }
   }, [list.error, matching.error, detail.error, listVersion]);
   return {
     query,
     list,
-    detail,
+    changed,
+    replacement,
+    selectedDetail,
+    detailError:
+      (useCurrent ? current.error : (detail.error ?? matching.error)) ??
+      undefined,
+    retryDetail: () => {
+      if (requested) void current.refetch();
+      else {
+        void detail.refetch();
+        void matching.refetch();
+      }
+    },
     selected,
     selectedTrack,
     id,
@@ -279,7 +369,6 @@ export function useOverview(
     setCandidates,
     listSearch,
     fetchEntries,
-    matching,
     offset,
     setOffset,
     version: listVersion,
@@ -288,7 +377,7 @@ export function useOverview(
     loading,
     setLoading,
     published: useCallback((next: string) => {
-      setVersion(next);
+      setTileVersion(next);
       setTileError("");
     }, []),
     retry: async () => {

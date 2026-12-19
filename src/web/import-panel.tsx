@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   Check,
   CircleAlert,
@@ -193,7 +193,6 @@ function ImportOptions({
 
 export function ImportPanel() {
   const workspace = useWorkspace();
-  const cache = useQueryClient();
   const config = useQuery({
     queryKey: ["config"],
     queryFn: () => readConfig(),
@@ -520,8 +519,6 @@ export function ImportPanel() {
         row.stage = row.result?.status === "duplicate" ? "duplicate" : "done";
         row.finished = true;
       }
-      void cache.invalidateQueries({ queryKey: ["overview"] });
-      void cache.invalidateQueries({ queryKey: ["overview-entries"] });
       void workspace.refresh(workspace.archive, { quiet: true }).catch(() => {
         /* Import is committed; a refresh can retry independently. */
       });

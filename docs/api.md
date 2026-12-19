@@ -57,6 +57,8 @@ try {
 
 网页的 `archive:rebuild` 任务通过 `options.collection` 选择地标组织方式和类别。例如 `{"singlePlacemark":true,"categories":["Default","Train"]}` 会生成 `Default.SinglePlacemark.kml` 和 `Train.SinglePlacemark.kml`，每个文件只有一个地标。单地标模式支持可选布尔值 `includePlacemarkSamples`，默认关闭。开启时，输出地标的 `ExtendedData/SchemaData` 会包含可归属到可见轨迹段的 `gx:SimpleArrayData`。同级的 `tt:sampleSource`（命名空间 `urn:tracktool:display:2`）以 `data` 和 `geometry` 两个本地片段引用关联数据与几何，区分不同轨迹的同名字段。`singlePlacemark` 为 `false` 时按年月分组，文件名为 `类别.kml`。类别须从 `Default`、`Train`、`Flight` 中至少选择一项。可选字段 `options.collection.rdpToleranceMeters` 是以米为单位的非负有限数，两种布局均支持。省略或取 0 时保留全部点，正数按水平偏差逐段简化。提供 `options.entries` 时只汇总所选条目。省略 `collection` 时生成三类的两种布局，单地标文件沿用 `.Mobile.kml` 后缀。
 
+`GET /api/overview/entries/:id/current` 读取当前有效轨迹，返回同一快照下的 `archiveId`、`revision`、`entry`、`crs`（WGS84）和 `geometry`（按显示设置生成的 GeoJSON）。显示点数超过 20 万时，`geometry` 为 `null`。可与 `GET /api/overview` 已发布的 `archiveId` 和 `revision` 对照，判断概览是否已包含本次保存。
+
 地图样式包含底图、深浅配色、地图要素、叠加层、电力图层和轨迹样式。`style.tracks.showTunnels` 控制所有行程的隧道连接线，缺省时显示。样式与出图文档按当前字段解析。
 
 `archive:push` 支持 `options.importFiles: [{path, tag?, name?}]`：每个 `path` 必须唯一且属于本次 `inputs`，名称必须为不含路径分隔符的 KML 文件名，`tag` 必须是配置中已有的活动标签。逐文件标签会写入该文件的 `TrackTags`（网页上传场景即其暂存副本），并据此推导 `Default`、`Train` 或 `Flight` 分类；未指定时沿用文件原有标签。校验和实际导入使用同一设置。提交成功后，若 `auto_fill_locations` 未关闭且已配置 Google API key，会为本批新增轨迹创建独立的起终点行政区补全任务。入库结果立即可用，其他任务可继续执行。返回的 `output.locationTaskId` 可用于查询补全状态、查看错误日志或取消补全。补全失败、中断或取消后，可以对该任务调用 `retry`，已保存的端点会复用。新增轨迹的 `import_items` 包含 `entryId`，可直接打开轨迹详情。同一个入库预览重复调用 `apply` 会返回原提交任务，便于网络中断后查询结果。

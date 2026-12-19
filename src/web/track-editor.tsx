@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import {
   Check,
   CircleAlert,
@@ -188,8 +188,7 @@ function TrackEditor({
       { title: string; backLabel: string; onBack: () => void } | undefined,
   ) => void;
 }) {
-  const workspace = useWorkspace(),
-    cache = useQueryClient();
+  const workspace = useWorkspace();
   const [entryId, setEntry] = useState(initialEntry),
     [segmentId, setSegment] = useState(""),
     [mode, setMode] = useState(""),
@@ -335,6 +334,7 @@ function TrackEditor({
     if (t.status === "succeeded" && t.request.operation === "track:apply") {
       const result = t.output?.data as
         { entries?: EntrySnapshot[] } | undefined;
+      let savedId = entryId;
       if (
         !entryId ||
         result?.entries?.some(
@@ -343,6 +343,7 @@ function TrackEditor({
       ) {
         const e = result?.entries?.find((e) => e.state === "active");
         if (e) {
+          savedId = e.entry_id;
           setEntry(e.entry_id);
           onEntryChange?.(e.entry_id);
         }
@@ -361,11 +362,10 @@ function TrackEditor({
       setTag(undefined);
       setDirectSave(false);
       toast.success("编辑已保存，旧版本保留在历史中。", { id: t.id });
-      void cache.invalidateQueries({ queryKey: ["track-detail"] });
-      void cache.invalidateQueries({ queryKey: ["track-history"] });
-      void cache.invalidateQueries({ queryKey: ["track-catalog"] });
-      void target.refetch();
-      void workspace.refresh(workspace.archive, { quiet: true });
+      if (savedId === entryId) void target.refetch();
+      void workspace
+        .refresh(workspace.archive, { quiet: true, entryId: savedId })
+        .catch(() => toast.error("编辑已保存，但刷新失败，请刷新页面。"));
     }
   }, [task.data?.id, task.data?.status]);
   const d = target.data,
@@ -2138,7 +2138,11 @@ export default function TrackEditorView(props: {
   ) => void;
 }) {
   return props.view === "history" ? (
-    <TrackHistory entryId={props.initialEntry} active={props.active ?? true} />
+    <TrackHistory
+      onEntryChange={props.onEntryChange}
+      entryId={props.initialEntry}
+      active={props.active ?? true}
+    />
   ) : (
     <TrackEditor {...props} />
   );

@@ -213,6 +213,14 @@ export function overviewRoutes(
         : result;
     },
   );
+  app.get("/api/overview/entries/:id/current", async (request, reply) => {
+    const { id } = z
+      .object({ id: z.string().min(1).max(200) })
+      .parse(request.params);
+    z.object({}).strict().parse(request.query);
+    reply.header("Cache-Control", "no-store");
+    return (await required()).currentDetail(id, signal(request, reply));
+  });
   app.get("/api/overview/entries/:id/geometry", async (request, reply) => {
     const { id } = z
       .object({ id: z.string().min(1).max(200) })

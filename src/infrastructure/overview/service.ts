@@ -5,6 +5,7 @@ import type {
   OverviewCrs,
   OverviewProgress,
   OverviewStatus,
+  CurrentOverviewDetail,
 } from "../../shared/overview.js";
 import { OverviewCache } from "./cache.js";
 import { OverviewWorker } from "./rpc.js";
@@ -228,6 +229,7 @@ export class OverviewService {
           usable?.fingerprint !== fingerprint(this.stamp, crs) &&
           !error),
       version: usable?.version ?? null,
+      archiveId: usable?.archiveId,
       revision: usable?.revision,
       bounds: usable?.bounds,
       summary: usable?.summary,
@@ -311,6 +313,12 @@ export class OverviewService {
         .then(resolve, reject)
         .finally(() => signal.removeEventListener("abort", abort));
     });
+  }
+  currentDetail(id: string, signal?: AbortSignal) {
+    return this.details.call<CurrentOverviewDetail>(
+      { op: "current", source: this.source, id },
+      signal,
+    );
   }
   async detail(version: string, id: string, signal?: AbortSignal) {
     await this.manifest(version);

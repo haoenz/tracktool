@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Alert, Button } from "./components/controls.js";
 import {
@@ -23,7 +23,6 @@ export function DeleteTrackDialog({
   onDeleted: () => void;
 }) {
   const workspace = useWorkspace();
-  const cache = useQueryClient();
   const cancel = useRef<HTMLButtonElement>(null);
   const submitting = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -76,11 +75,6 @@ export function DeleteTrackDialog({
     toast.success("轨迹已删除");
     try {
       await workspace.refresh(workspace.archive);
-      await Promise.all(
-        ["work-catalog", "overview", "overview-entries"].map((key) =>
-          cache.invalidateQueries({ queryKey: [key] }),
-        ),
-      );
     } catch {
       toast.error("轨迹已删除，但刷新失败，请刷新页面。");
     }

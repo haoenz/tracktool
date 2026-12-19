@@ -34,6 +34,7 @@ export class OverviewLayer {
   private current?: string;
   private pending?: string;
   private selected = "";
+  private replacement = "";
   private style = defaultTrackAppearance();
   private analysisSelected = false;
   private hidden = false;
@@ -86,8 +87,10 @@ export class OverviewLayer {
     visibility?: OverviewVisibility,
     analysisSelected = false,
     style = this.style,
+    replacement = "",
   ) {
     this.style = style;
+    this.replacement = replacement;
     this.selected = selected;
     this.analysisSelected = analysisSelected;
     this.hidden = hidden;
@@ -134,7 +137,7 @@ export class OverviewLayer {
       this.pending = undefined;
     }
     const s = this.status;
-    if (!s?.version || !s.tiles || this.hidden) return;
+    if (!s?.version || !s.tiles) return;
     const prefix = `overview-${s.version}`;
     if (
       !force &&
@@ -227,6 +230,8 @@ export class OverviewLayer {
         ["==", ["get", "role"], role],
         ["any", this.style.showTunnels, ["!=", ["get", "gapReason"], "tunnel"]],
       ];
+      if (this.replacement)
+        filter.push(["!=", ["get", "trackId"], this.replacement]);
       const visibility = this.visibility;
       const ids = Object.keys(visibility?.exceptions ?? {});
       const member: ExpressionSpecification = [
@@ -289,12 +294,16 @@ export class OverviewLayer {
       return [];
     const { x, y } = event.point;
     const radius = 8 / this.scale;
+    const layers = [`${this.current}-line`, `${this.current}-point`];
+    if (this.replacement)
+      for (const layer of ["track-lines", "track-points"])
+        if (this.map.getLayer(layer)) layers.push(layer);
     const features = this.map.queryRenderedFeatures(
       [
         [x - radius, y - radius],
         [x + radius, y + radius],
       ],
-      { layers: [`${this.current}-line`, `${this.current}-point`] },
+      { layers },
     );
     return [
       ...new Map(
@@ -302,7 +311,7 @@ export class OverviewLayer {
           String(f.properties.trackId),
           {
             id: String(f.properties.trackId),
-            segment: String(f.properties.segmentId),
+            segment: String(f.properties.segmentId ?? ""),
           },
         ]),
       ).values(),

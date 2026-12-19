@@ -1,3 +1,4 @@
+import type { TrackGeoJSON } from "./map.js";
 import { z } from "zod";
 
 export const OverviewCrs = z.enum(["wgs84", "gcj02"]);
@@ -51,7 +52,15 @@ export type OverviewVisibility = {
   all: boolean;
   exceptions: Record<string, string>;
 };
+export interface CurrentOverviewDetail {
+  archiveId: string;
+  revision: number;
+  crs: "wgs84";
+  entry: OverviewEntry;
+  geometry: TrackGeoJSON | null;
+}
 export interface OverviewStatus {
+  archiveId?: string;
   state: "unconfigured" | "building" | "ready" | "error";
   crs: OverviewCrs;
   updating: boolean;

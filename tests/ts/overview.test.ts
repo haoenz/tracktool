@@ -206,6 +206,37 @@ function decoded(bytes: Uint8Array) {
   if (!layer) return [];
   return Array.from({ length: layer.length }, (_, i) => layer.feature(i));
 }
+it("reads current display geometry before publication and agrees with the immutable overview", async () => {
+  const { source, cache } = await fixture();
+  const s = service(source, cache, { pollMs: 60000 });
+  const original = await ready(s);
+  const db = new Database(source);
+  insert(db, "bridge", kml(["0,20", "150,20"]), { tunnel: true });
+  db.close();
+  const stamp = readStamp(source);
+  expect(stamp.revision).toBeGreaterThan(original.revision!);
+  const ids = ["bridge", "normal", "single", "seam"];
+  const results = await Promise.all(ids.map((id) => s.currentDetail(id)));
+  expect(results[0]!.geometry?.features.at(-1)?.properties).toMatchObject({
+    gapReason: "tunnel",
+  });
+  await expect(s.currentDetail("missing")).rejects.toThrow(/找不到轨迹/);
+  await expect(s.currentDetail("broken")).rejects.toThrow();
+  const next = await ready(s, "wgs84", original.version);
+  expect(next).toMatchObject(stamp);
+  for (const current of results) {
+    expect(current).toMatchObject(stamp);
+    const { entry, geometry, crs } = current;
+    expect(await s.detail(next.version!, entry.id)).toEqual({
+      version: next.version,
+      entry,
+      geometry,
+      crs,
+    });
+  }
+  expect(readStamp(source)).toEqual(stamp);
+});
+
 it("preserves segments, small-track identity, world wrapping and display-coordinate conversion", () => {
   const raw: [[number, number], [number, number]] = [
     [179.8, 20],

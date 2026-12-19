@@ -385,7 +385,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
   };
   const refreshCatalog = async (
     path: string,
-    options?: { quiet?: boolean },
+    options?: { quiet?: boolean; entryId?: string },
   ) => {
     if (
       catalog &&
@@ -401,11 +401,21 @@ function Editor({ initial }: { initial: Bootstrap }) {
       await openArchive(initial.initialArchive);
       return;
     }
+    overview.changed(options?.entryId);
+    void queryClient.invalidateQueries({ queryKey: ["overview"] });
+    void queryClient.invalidateQueries({ queryKey: ["track-history"] });
+    // Inactive edit snapshots must not seed the next edit with a pre-restore version.
+    queryClient.removeQueries({ queryKey: ["track-detail"], type: "inactive" });
     const next = await api<CatalogSummary>("/api/archive", {
       path: catalog.archive,
       summary: true,
     });
-    setCatalog(next);
+    setCatalog((previous) =>
+      previous?.archiveId === next.archiveId &&
+      previous.revision > next.revision
+        ? previous
+        : next,
+    );
     if (!options?.quiet) setNotice("轨迹库已刷新；当前地图选择已保留。");
   };
   const viewport = useRef<Viewport>(null),
@@ -457,6 +467,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
     true,
     browseDates,
     mapScope,
+    catalog,
   );
   const overview = browseOverview;
   const print = usePrintSession({
@@ -480,6 +491,13 @@ function Editor({ initial }: { initial: Bootstrap }) {
     !!overview.selected &&
     browseVisibility.all !==
       Object.hasOwn(browseVisibility.exceptions, overview.selected.id);
+  const liveTracks = useMemo(
+    () =>
+      !printMode && !editMap && selectedVisible && overview.replacement
+        ? [overview.replacement]
+        : emptyTracks,
+    [printMode, editMap, selectedVisible, overview.replacement],
+  );
   const detailHistory = useQuery({
     queryKey: ["track-history", overview.id, "timeline", 0],
     queryFn: () =>
@@ -1531,13 +1549,8 @@ function Editor({ initial }: { initial: Bootstrap }) {
                 }
                 onOverlay={setAnalysisOverlay}
                 onSample={handleSample}
-                error={
-                  overview.detail.error ?? overview.matching.error ?? undefined
-                }
-                onRetry={() => {
-                  void overview.detail.refetch();
-                  void overview.matching.refetch();
-                }}
+                error={overview.detailError}
+                onRetry={overview.retryDetail}
                 editor={
                   <Suspense fallback={<PanelLoading />}>
                     {editing && (
@@ -1606,13 +1619,13 @@ function Editor({ initial }: { initial: Bootstrap }) {
                   }}
                   downloading={downloadingTrack}
                   downloadDisabled={
-                    !overview.detail.data ||
-                    overview.detail.data.entry.id !== overview.id ||
-                    overview.detail.data.entry.sha256 !==
+                    !overview.selectedDetail ||
+                    overview.selectedDetail.entry.id !== overview.id ||
+                    overview.selectedDetail.entry.sha256 !==
                       overview.selected?.sha256
                   }
                   onDownload={() => {
-                    const entry = overview.detail.data!.entry;
+                    const entry = overview.selectedDetail!.entry;
                     setDownloadingTrack(true);
                     void request(
                       "/api/tracks/" +
@@ -1673,7 +1686,8 @@ function Editor({ initial }: { initial: Bootstrap }) {
             geolocation={!printMode}
             state={print.inRange ? print.rangeState : state}
             config={config}
-            tracks={printMode ? emptyTracks : (editMap?.tracks ?? emptyTracks)}
+            tracks={printMode ? emptyTracks : (editMap?.tracks ?? liveTracks)}
+            overviewReplacement={liveTracks.length ? overview.id : undefined}
             overview={overview.query.data}
             overviewSelected={printMode ? "" : overview.id}
             overviewVisibility={printMode ? printVisibility : browseVisibility}

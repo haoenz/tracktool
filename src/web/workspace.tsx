@@ -23,7 +23,10 @@ export interface Workspace {
   open: (panel: Panel, task?: string) => void;
   showTrack?: (id: string) => void;
   showTracks?: (ids: string[]) => void;
-  refresh: (archive: string, options?: { quiet?: boolean }) => Promise<void>;
+  refresh: (
+    archive: string,
+    options?: { quiet?: boolean; entryId?: string },
+  ) => Promise<void>;
 }
 export const WorkspaceContext = createContext<Workspace | null>(null);
 export function useWorkspace() {

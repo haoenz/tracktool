@@ -46,6 +46,7 @@ type Props = {
   geolocation?: boolean;
   overview?: OverviewStatus;
   overviewSelected?: string;
+  overviewReplacement?: string;
   overviewVisibility?: OverviewVisibility;
   hideOverview?: boolean;
   onOverviewPick?: (hits: OverviewHit[]) => void;
@@ -167,6 +168,7 @@ export const MapViewport = memo(
           !!latest.current.analysisOverlay &&
             latest.current.analysisOverlay.metric !== "original",
           map.state.style.tracks,
+          latest.current.overviewReplacement,
         );
     const destroy = (map?: MapCanvas) => {
       if (!map) return;
@@ -423,6 +425,7 @@ export const MapViewport = memo(
       props.state.style.tracks,
       props.overview,
       props.overviewSelected,
+      props.overviewReplacement,
       props.hideOverview,
       props.overviewVisibility,
       props.analysisOverlay?.metric,

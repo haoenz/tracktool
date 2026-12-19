@@ -1,11 +1,10 @@
 import { parentPort } from "node:worker_threads";
 import geojsonvt from "geojson-vt";
 import { AppError, errorInfo } from "../../domain/errors.js";
-import type { TrackGeoJSON } from "../../shared/map.js";
+import { currentDetail, detailGeometry } from "./detail.js";
 import {
   OVERVIEW_TILING,
   OverviewExtent,
-  splitOverviewLine,
   type DisplayFeature,
 } from "../../domain/overview.js";
 import {
@@ -59,6 +58,8 @@ async function renderTile(command: Extract<OverviewCommand, { op: "tile" }>) {
 }
 
 async function run(command: OverviewCommand) {
+  if (command.op === "current")
+    return currentDetail(command.source, command.id);
   if (command.op === "build")
     return buildOverview(command.request, (progress) =>
       parentPort!.postMessage({ progress }),
@@ -102,25 +103,7 @@ async function run(command: OverviewCommand) {
     version: command.version,
     crs: "wgs84",
     entry,
-    geometry: {
-      type: "FeatureCollection",
-      features: object.segments.map((segment, i) => ({
-        type: "Feature",
-        properties: {
-          trackId: entry.id,
-          ...(object.tunnel_segments?.includes(i)
-            ? { gapReason: "tunnel" }
-            : {}),
-        },
-        geometry:
-          segment.length === 1
-            ? { type: "MultiPoint", coordinates: segment }
-            : {
-                type: "MultiLineString",
-                coordinates: splitOverviewLine(segment),
-              },
-      })),
-    } satisfies TrackGeoJSON,
+    geometry: detailGeometry(entry.id, object),
   };
 }
 // The parent sends only one command at a time; this worker never owns HTTP state.

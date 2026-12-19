@@ -5,28 +5,23 @@ import path from "node:path";
 import { gzipSync } from "node:zlib";
 import vtpbf from "vt-pbf";
 import { AppError } from "../../domain/errors.js";
-import { distance } from "../../domain/kml-edit.js";
 import {
   OVERVIEW_TILING,
   OverviewExtent,
   overviewFeatures,
   type DisplayFeature,
 } from "../../domain/overview.js";
-import { pointCount } from "../../domain/trackdata.js";
 import {
   overviewDate,
   type OverviewEntry,
   type OverviewProgress,
 } from "../../shared/overview.js";
-import { rawObject } from "../archive/database.js";
 import {
   displayed,
   readPresentation,
   resolveTrack,
 } from "../archive/presentation.js";
-import { deserialize, PARSER_VERSION } from "../track-index.js";
-import { withDocument } from "../xml/document.js";
-import { readTrackData } from "../xml/trackdata.js";
+import { coordinateData, readIndexedTrack, tunnelIndices } from "./detail.js";
 import {
   atomic,
   digest,
@@ -68,13 +63,6 @@ export function encodedTile(
   if (bytes.byteLength > LIMITS.tileBytes)
     throw new AppError("TOOL", "当前区域轨迹瓦片过大，请放大地图");
   return gzipSync(bytes);
-}
-function measureDistance(segments: [number, number][][]) {
-  let total = 0;
-  for (const segment of segments)
-    for (let i = 1; i < segment.length; i++)
-      total += distance(segment[i - 1]!, segment[i]!);
-  return total;
 }
 export async function buildOverview(
   request: BuildRequest,
@@ -131,9 +119,7 @@ export async function buildOverview(
         "TOOL",
         "轨迹条目超过当前概览容量，请调整后台容量方案",
       );
-    const indexed = db.prepare(
-      "SELECT geometry FROM kml_index WHERE sha256=? AND parser_version=? AND status='ok'",
-    );
+    const readTrack = readIndexedTrack(db);
     for (const [i, row] of rows.entries()) {
       const key = digest(
         JSON.stringify([
@@ -179,52 +165,7 @@ export async function buildOverview(
         try {
           value = await readObject(root, row.sha256);
         } catch {
-          let data;
-          const cached = indexed.get(row.sha256, PARSER_VERSION) as
-            { geometry: Buffer | null } | undefined;
-          if (cached?.geometry)
-            try {
-              data = deserialize(cached.geometry);
-            } catch {
-              /* Regenerate disposable index. */
-            }
-          data ??= withDocument(rawObject(db, row.sha256), (doc) =>
-            readTrackData(doc),
-          );
-          // The first point in track order, even when later timestamps go backwards.
-          const first = data.tracks
-            .flatMap((t) => t.segments)
-            .find((s) => s.longitude.length > 0)?.time_us?.[0];
-          value = {
-            name: data.name,
-            tags: data.track_tags,
-            start_time_us: first?.toString() ?? null,
-            date:
-              first === undefined
-                ? ""
-                : new Date(Math.floor(Number(first) / 1000) + 8 * 3600_000)
-                    .toISOString()
-                    .slice(0, 10),
-            distance_m: measureDistance(
-              data.tracks.flatMap((t) =>
-                t.segments.map((s) =>
-                  Array.from(
-                    s.longitude,
-                    (x, i) => [x, s.latitude[i]!] as [number, number],
-                  ),
-                ),
-              ),
-            ),
-            points: pointCount(data),
-            segments: data.tracks.flatMap((t) =>
-              t.segments.map((s) =>
-                Array.from(
-                  s.longitude,
-                  (lon, j) => [lon, s.latitude[j]!] as [number, number],
-                ),
-              ),
-            ),
-          };
+          value = coordinateData(readTrack(row.sha256));
           if (value.points > LIMITS.points)
             throw new AppError("TOOL", "单条轨迹超过概览点数预算");
           const bytes = encodeObject(row.sha256, value);
@@ -270,34 +211,12 @@ export async function buildOverview(
               presentation.segments,
               presentation.settings,
             );
-            const data = display.data;
             value = {
-              tunnel_segments: display.view.connections.map(
-                (_, i) => display.view.segments.length + i,
-              ),
-              name: value.name,
+              ...coordinateData(display.data),
+              tunnel_segments: tunnelIndices(display),
               tags: value.tags,
               date: value.date,
               start_time_us: value.start_time_us,
-              distance_m: measureDistance(
-                data.tracks.flatMap((t) =>
-                  t.segments.map((s) =>
-                    Array.from(
-                      s.longitude,
-                      (x, i) => [x, s.latitude[i]!] as [number, number],
-                    ),
-                  ),
-                ),
-              ),
-              points: pointCount(data),
-              segments: data.tracks.flatMap((t) =>
-                t.segments.map((s) =>
-                  Array.from(
-                    s.longitude,
-                    (x, i) => [x, s.latitude[i]!] as [number, number],
-                  ),
-                ),
-              ),
             };
             const bytes = encodeObject(presentation.key, value);
             account(bytes.length);

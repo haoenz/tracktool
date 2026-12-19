@@ -2,11 +2,7 @@ import { useRef, useState } from "react";
 import { Download, Ellipsis, LoaderCircle } from "lucide-react";
 import { Popover as PopoverPrimitive } from "radix-ui";
 import { toast } from "sonner";
-import {
-  keepPreviousData,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Alert, Button, Modal, Space } from "./components/controls.js";
 import {
   LoadingFeedback,
@@ -42,13 +38,14 @@ const ref = (e: VersionRef): VersionRef => ({
 const time = (s: string) => new Date(s).toLocaleString();
 export function TrackHistory({
   entryId,
+  onEntryChange,
   active,
 }: {
   entryId: string;
+  onEntryChange?: (id: string) => void;
   active: boolean;
 }) {
-  const workspace = useWorkspace(),
-    cache = useQueryClient();
+  const workspace = useWorkspace();
   const timeline = useRef<HTMLOListElement>(null);
   const [rollback, setRollback] = useState<HistoryEvent>();
   const [cursor, setCursor] = useState(0),
@@ -165,15 +162,20 @@ export function TrackHistory({
           request_key: `apply:${prepared.preview_id}`,
         },
       );
-      await waitForWorkTask(task.task_id);
+      const applied = await waitForWorkTask(task.task_id);
       setConfirmation(undefined);
       setPrepared(undefined);
       setSelected(undefined);
       setCursor(0);
       toast.success("已恢复，恢复前的状态仍保留在历史中。");
-      await cache.invalidateQueries({ queryKey: ["track-history"] });
-      await cache.invalidateQueries({ queryKey: ["track-detail"] });
-      await workspace.refresh(workspace.archive, { quiet: true });
+      const result = applied.output?.data as
+        { entries?: EntrySnapshot[] } | undefined;
+      const restored =
+        result?.entries?.find((e) => e.state === "active")?.entry_id ?? entryId;
+      if (restored !== entryId) onEntryChange?.(restored);
+      await workspace
+        .refresh(workspace.archive, { quiet: true, entryId: restored })
+        .catch(() => toast.error("已恢复，但刷新失败，请刷新页面。"));
     } catch (e) {
       setConfirmError(e instanceof Error ? e.message : String(e));
       setPrepared(undefined);
@@ -187,12 +189,7 @@ export function TrackHistory({
     setCursor(0);
     toast.success("已回退到所选状态");
     try {
-      await Promise.all([
-        cache.invalidateQueries({ queryKey: ["track-history", entryId] }),
-        cache.invalidateQueries({ queryKey: ["track-detail", entryId] }),
-        cache.invalidateQueries({ queryKey: ["track-catalog"] }),
-        workspace.refresh(workspace.archive, { quiet: true }),
-      ]);
+      await workspace.refresh(workspace.archive, { quiet: true, entryId });
     } catch {
       toast.error("已回退，但刷新失败，请刷新页面。");
     }

@@ -72,6 +72,7 @@ export type OverviewCommand =
       indexTiles: number;
       fragments: string[];
     }
+  | { op: "current"; source: string; id: string }
   | { op: "detail"; root: string; version: string; id: string }
   | {
       op: "bounds";

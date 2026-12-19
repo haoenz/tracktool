@@ -31,6 +31,150 @@ async function save(page: Page, label = "保存") {
   await expect(saved).toBeVisible({ timeout: 20000 });
 }
 
+test("saved geometry and display changes reach detail and map before the manifest and tiles", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  await page.goto("/map?panel=library");
+  const other = await call<{ id: string }>(page, "/api/test/edit-fixture", {
+    segmentCount: 1,
+  });
+  const fixture = await call<{ id: string; path: string }>(
+    page,
+    "/api/test/edit-fixture",
+    {},
+  );
+  let unblockStatus!: () => void, unblockTiles!: () => void;
+  const statusGate = new Promise<void>((resolve) => (unblockStatus = resolve));
+  const tileGate = new Promise<void>((resolve) => (unblockTiles = resolve));
+  const layers = () =>
+    page.evaluate(
+      ({ id, otherId }) => {
+        const { map, data } = window.renderer!;
+        const line = map
+          .getStyle()
+          .layers.find(
+            (l) =>
+              l.id.startsWith("overview-") &&
+              l.id.endsWith("-line") &&
+              Array.isArray(map.getPaintProperty(l.id, "line-color")),
+          );
+        const rendered = (layer: string) =>
+          map
+            .queryRenderedFeatures({ layers: [layer] })
+            .map((f) => f.properties.trackId);
+        const tiles = line ? rendered(line.id) : [];
+        return {
+          version: line?.id.slice(9, 41),
+          inTiles: tiles.includes(id),
+          otherVisible: tiles.includes(otherId),
+          overlay: rendered("track-lines").includes(id),
+          segments: data.features.filter((f) => f.properties.trackId === id)
+            .length,
+        };
+      },
+      { id: fixture.id, otherId: other.id },
+    );
+  try {
+    await filterTracks(page, fixture.path.split("/").at(-1)!);
+    await page
+      .getByRole("button", { name: `查看 ${fixture.path}`, exact: true })
+      .click();
+    const distance = page.locator(".track-stats dd").first();
+    await expect(distance).toHaveText("4.8 km");
+    await page.evaluate(() => {
+      window.renderer!.map.jumpTo({ center: [120.025, 30], zoom: 11 });
+    });
+    const status = await call<{ version: string }>(
+      page,
+      "/api/overview?crs=wgs84",
+    );
+    await expect.poll(layers).toMatchObject({
+      version: status.version,
+      inTiles: true,
+      otherVisible: true,
+      overlay: false,
+      segments: 0,
+    });
+    await page.getByRole("button", { name: "分段管理", exact: true }).click();
+    await page
+      .getByRole("button", { name: /之间补绘轨迹/ })
+      .first()
+      .click();
+    await page.getByRole("combobox", { name: "补绘方式" }).click();
+    await page.getByRole("option", { name: "上传轨迹", exact: true }).click();
+    await page.getByLabel("导入 KML 轨迹").setInputFiles({
+      name: "gap.kml",
+      mimeType: "application/vnd.google-earth.kml+xml",
+      buffer: Buffer.from(
+        '<kml xmlns="http://www.opengis.net/kml/2.2"><Placemark><LineString><coordinates>120.03,30 120.035,30.01 120.04,30</coordinates></LineString></Placemark></kml>',
+      ),
+    });
+    await expect(page.getByText("检查通过 · 3 点")).toBeVisible();
+    let requested = false,
+      pending = false;
+    await page.route(/\/api\/overview\?crs=/, async (route) => {
+      requested = true;
+      await statusGate;
+      await route.continue();
+    });
+    await page.route("**/api/overview/tiles/**", async (route) => {
+      if (!route.request().url().includes(status.version)) {
+        pending = true;
+        await tileGate;
+      }
+      await route.continue();
+    });
+    await save(page);
+    await expect(page.getByText(/· 手绘/)).toBeVisible();
+    await page.getByRole("button", { name: "返回详情", exact: true }).click();
+    await expect(distance).toHaveText("9.2 km");
+    await expect.poll(layers).toEqual({
+      version: status.version,
+      inTiles: false,
+      otherVisible: true,
+      overlay: true,
+      segments: 3,
+    });
+    expect(requested).toBe(true);
+
+    // Same KML and statistics, but a different presentation.
+    await page.getByRole("button", { name: "分段管理", exact: true }).click();
+    await page.getByRole("button", { name: "隐藏片段 2", exact: true }).click();
+    await save(page);
+    await expect(
+      page.getByRole("button", { name: "显示片段 2", exact: true }),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "返回详情", exact: true }).click();
+    const live = {
+      version: status.version,
+      inTiles: false,
+      otherVisible: true,
+      overlay: true,
+      segments: 2,
+    };
+    await expect.poll(layers).toEqual(live);
+    unblockStatus();
+    await expect.poll(() => pending).toBe(true);
+    expect(await layers()).toEqual(live);
+    await expect(distance).toHaveText("9.2 km");
+    unblockTiles();
+    await expect.poll(layers).toEqual({
+      version: expect.stringMatching(/^[a-f0-9]{32}$/),
+      inTiles: true,
+      otherVisible: true,
+      overlay: false,
+      segments: 0,
+    });
+    expect((await layers()).version).not.toBe(status.version);
+  } finally {
+    unblockStatus();
+    unblockTiles();
+    await call(page, "/api/test/edit-cleanup", { id: fixture.id });
+    await call(page, "/api/test/edit-cleanup", { id: other.id });
+  }
+});
+
 test("history rollback downloads a backup and removes the newer timeline without adding a record", async ({
   page,
 }) => {
