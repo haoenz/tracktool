@@ -1,195 +1,398 @@
-import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import path from "node:path";
+import type Database from "better-sqlite3";
 import type { XmlNode } from "libxml2-wasm";
 import type {
   ArchiveRequest,
   ArchiveResult,
   Category,
 } from "../../domain/archive.js";
-import { collectionTargets } from "../../shared/collection-export.js";
-import { filenameDate } from "../../domain/archive.js";
+import {
+  collectionTargets,
+  type CollectionOptions,
+  type CollectionSizeRequest,
+  type CollectionSizes,
+} from "../../shared/collection-export.js";
+import { filenameDate, memberDate } from "../../domain/archive.js";
 import { AppError } from "../../domain/errors.js";
-import { kmlRoot, xmlText } from "../../domain/kml-edit.js";
-import { syncDirectory, syncFile, temporary } from "../durable-files.js";
+import { kmlOpening, xmlText } from "../../domain/kml-edit.js";
+import { syncDirectory, temporary } from "../durable-files.js";
+import { PARSER_VERSION } from "../track-index.js";
 import type { PlacemarkSamples } from "../xml/placemark-samples.js";
 import { DISPLAY_NS } from "../xml/display-metadata.js";
 import { namespaces, withDocument } from "../xml/document.js";
-import { snapshot, transaction } from "./database.js";
-import { exportDisplay } from "./display-export.js";
+import { readTransaction, snapshot, transaction } from "./database.js";
+import { exportDisplay, lightweightLines } from "./display-export.js";
+import { CollectionCache } from "./collection-cache.js";
+import { hashJson } from "./identity.js";
+import { DISPLAY_VERSION } from "./presentation.js";
+
 const styles: Record<Category, [string, string]> = {
   Default: ["普通行程", "ff2257ff"],
   Train: ["火车行程", "ff413830"],
   Flight: ["飞机行程", "1ab5ad00"],
 };
-type CollectionParts = {
-  months: Map<string, string[]>;
-  geometries: string[];
-  schemas: string[];
-  metadata: string[];
-  samples: string[];
+type Row = {
+  id: string;
+  path: string;
+  category: Category | null;
+  version_id: string;
+  presentation_id: string;
+  sha256: string;
+  settings_sha256: string;
 };
+type Preparation = { cacheDir?: string; check?: () => void };
+type Sink = (content: string | Buffer) => void;
+
+function collectionRows(
+  db: Database.Database,
+  cache: CollectionCache | undefined,
+  selected?: string[],
+  check?: () => void,
+) {
+  const all = db
+    .prepare(
+      `SELECT id,path,category,version_id,presentation_id,sha256,settings_sha256
+    FROM active_archive_entries ORDER BY path`,
+    )
+    .all() as Row[];
+  const requested = selected && new Set(selected);
+  const rows = requested ? all.filter((row) => requested.has(row.path)) : all;
+  if (requested && (!requested.size || rows.length !== requested.size))
+    throw new AppError(
+      "USER_INPUT",
+      "部分所选轨迹已不存在，请返回列表重新选择",
+    );
+  const sources = new Map<string, string>();
+  if (cache) {
+    const { archive_id } = db
+      .prepare("SELECT archive_id FROM archive_meta")
+      .get() as { archive_id: string };
+    // Bump the fragment version when either web serializer changes.
+    for (const [index, row] of all.entries()) {
+      if (index % 256 === 255) check?.();
+      sources.set(
+        row.id,
+        hashJson([1, PARSER_VERSION, DISPLAY_VERSION, archive_id, row]),
+      );
+    }
+    cache.prune(sources);
+  }
+  return { rows, sources };
+}
 
 const serialize = (nodes: XmlNode[]) =>
   nodes
     .map((node) => node.canonicalizeToString({ withComments: true }))
     .join("");
 
-export async function rebuild({
-  database: file,
-  output,
-  entries: selected,
-  collection,
-}: Extract<ArchiveRequest, { kind: "rebuild" }>): Promise<ArchiveResult> {
-  const warnings: string[] = [];
-  const staged: { stage: string; target: string }[] = [];
-  try {
-    const { revision, files } = await snapshot(file, async (db) => {
-      const revision = (
-        db.prepare("SELECT revision FROM archive_meta").get() as {
-          revision: number;
-        }
-      ).revision;
-      let rows = db
-        .prepare(
-          `SELECT path,sha256,category FROM active_archive_entries ORDER BY path`,
-        )
-        .all() as { path: string; sha256: string; category: Category | null }[];
-      if (selected) {
-        const requested = new Set(selected);
-        rows = rows.filter((row) => requested.has(row.path));
-        if (!requested.size || rows.length !== requested.size)
-          throw new AppError(
-            "USER_INPUT",
-            "部分所选轨迹已不存在，请返回列表重新选择",
-          );
+function folder(entry: string, nodes: XmlNode[]) {
+  const name = path.basename(entry, path.extname(entry));
+  return `<Folder><name>${xmlText(name)}</name>${serialize(nodes)}</Folder>`;
+}
+
+// Classic single-placemark exports group schemas and samples before all geometries.
+function classicParts() {
+  return {
+    geometries: [] as string[],
+    schemas: [] as string[],
+    metadata: [] as string[],
+    samples: [] as string[],
+  };
+}
+function classicMember(
+  db: Database.Database,
+  row: Row,
+  parts: ReturnType<typeof classicParts>,
+  warnings: string[],
+  options?: CollectionOptions,
+) {
+  const samples: PlacemarkSamples | undefined = options?.includePlacemarkSamples
+    ? { data: [], links: [], warnings: [] }
+    : undefined;
+  const raw = exportDisplay(
+    db,
+    row.path,
+    undefined,
+    true,
+    options?.rdpToleranceMeters,
+    samples,
+  );
+  return withDocument(raw, (doc) => {
+    const ns = { ...namespaces, kml: doc.root.namespaceUri, tt: DISPLAY_NS };
+    const geometries = doc.find(
+      "//kml:Placemark/*[self::kml:LineString or self::gx:Track or self::gx:MultiTrack or self::kml:MultiGeometry or self::kml:Point or self::kml:Polygon or self::kml:LinearRing or self::kml:Model]",
+      ns,
+    );
+    parts.geometries.push(serialize(geometries));
+    parts.schemas.push(serialize(doc.find("//kml:Document/kml:Schema", ns)));
+    if (samples) {
+      parts.samples.push(samples.data.join(""));
+      parts.metadata.push(samples.links.join(""));
+      for (const message of new Set(samples.warnings))
+        warnings.push(`${row.path}：${message}`);
+    }
+    parts.metadata.push(serialize(doc.find("//tt:display", ns)));
+    if (!options) return folder(row.path, doc.root.find("./*"));
+  });
+}
+
+function output(write?: Sink) {
+  let bytes = 0;
+  const skipped = new Set<string>();
+  return {
+    skipped,
+    writing: !!write,
+    get bytes() {
+      return bytes;
+    },
+    append(part: string | { bytes: number; content?: Buffer }) {
+      if (typeof part === "string") {
+        bytes += Buffer.byteLength(part);
+        write?.(part);
+      } else {
+        bytes += part.bytes;
+        if (write) write(part.content!);
       }
-      const targets = collectionTargets(collection);
-      const items = new Map<Category, CollectionParts>(
-        targets.map(({ category }) => [
-          category,
-          {
-            months: new Map(),
-            geometries: [],
-            schemas: [],
-            metadata: [],
-            samples: [],
-          },
-        ]),
-      );
-      for (const row of rows) {
-        if (!row.category) {
-          warnings.push(`Unclassified entry omitted: ${row.path}`);
-          continue;
-        }
-        const group = items.get(row.category);
-        if (!group) continue;
-        try {
-          const samples: PlacemarkSamples | undefined =
-            collection?.singlePlacemark && collection.includePlacemarkSamples
-              ? { data: [], links: [], warnings: [] }
-              : undefined;
-          const raw = exportDisplay(
-            db,
+    },
+  };
+}
+type Output = ReturnType<typeof output>;
+type Layouts = { regular?: Output; light?: Output; classic?: Output };
+
+class Collections {
+  readonly warnings: string[] = [];
+  readonly rows: Row[];
+  private readonly sources: Map<string, string>;
+  constructor(
+    private readonly db: Database.Database,
+    private readonly cache: CollectionCache | undefined,
+    selected?: string[],
+    private readonly check?: () => void,
+  ) {
+    const { rows, sources } = collectionRows(db, cache, selected, check);
+    this.rows = rows;
+    this.sources = sources;
+    for (const row of rows)
+      if (!row.category)
+        this.warnings.push(`Unclassified entry omitted: ${row.path}`);
+  }
+
+  private tryRow(row: Row, target: Output, run: () => void) {
+    this.check?.();
+    try {
+      run();
+    } catch (error) {
+      if (!(error instanceof AppError) || error.code !== "USER_INPUT")
+        throw error;
+      target.skipped.add(row.path);
+      this.warnings.push(`${row.path}: ${error.message}`);
+    }
+  }
+
+  private member(
+    row: Row,
+    light: boolean,
+    writing: boolean,
+    options?: CollectionOptions,
+  ) {
+    const source = this.sources.get(row.id);
+    const cached = source && this.cache?.read(row.id, source, light, writing);
+    if (cached) return cached;
+    const xml = light
+      ? lightweightLines(this.db, row.path, options?.keepAltitude ?? false)
+      : withDocument(
+          exportDisplay(
+            this.db,
             row.path,
             undefined,
             true,
-            collection?.rdpToleranceMeters,
-            samples,
-          );
-          withDocument(raw, (doc) => {
-            if (collection?.singlePlacemark !== false) {
-              const ns = {
-                ...namespaces,
-                kml: doc.root.namespaceUri,
-                tt: DISPLAY_NS,
-              };
-              const geometries = doc.find(
-                "//kml:Placemark/*[self::kml:LineString or self::gx:Track or self::gx:MultiTrack or self::kml:MultiGeometry or self::kml:Point or self::kml:Polygon or self::kml:LinearRing or self::kml:Model]",
-                ns,
-              );
-              group.geometries.push(serialize(geometries));
-              group.schemas.push(
-                serialize(doc.find("//kml:Document/kml:Schema", ns)),
-              );
-              if (samples) {
-                group.samples.push(samples.data.join(""));
-                group.metadata.push(samples.links.join(""));
-                for (const message of new Set(samples.warnings))
-                  warnings.push(`${row.path}：${message}`);
-              }
-              group.metadata.push(serialize(doc.find("//tt:display", ns)));
-            }
-            if (!collection?.singlePlacemark) {
-              const date = filenameDate(path.basename(row.path));
-              const month = date.slice(0, 7).replace("-", "");
-              const name = path.basename(row.path, path.extname(row.path));
-              if (!group.months.has(month)) group.months.set(month, []);
-              group.months
-                .get(month)!
-                .push(
-                  `<Folder><name>${xmlText(name)}</name>${serialize(doc.root.find("./*"))}</Folder>`,
-                );
-            }
-          });
-        } catch (error) {
-          if (!(error instanceof AppError) || error.code !== "USER_INPUT")
-            throw error;
-          warnings.push(`${row.path}: ${error.message}`);
-        }
-      }
-      const files: { name: string; xml: string }[] = [];
-      for (const { category, singlePlacemark, name: filename } of targets) {
-        const { months, schemas, geometries, metadata, samples } =
-          items.get(category)!;
-        const [name, color] = styles[category];
-        const lineStyle = `<LineStyle><color>${color}</color><width>3</width></LineStyle>`;
-        if (singlePlacemark) {
-          files.push({
-            name: filename,
-            xml: kmlRoot(
-              `<Document>${schemas.join("")}<Placemark><name>${name}</name><Style>${lineStyle}</Style><ExtendedData>${samples.join("")}${metadata.join("")}</ExtendedData><MultiGeometry>${geometries.join("")}</MultiGeometry></Placemark></Document>`,
-            ),
-          });
-          continue;
-        }
-        const years = new Map<string, string[]>();
-        for (const [month, marks] of months) {
-          const year = month.slice(0, 4);
-          if (!years.has(year)) years.set(year, []);
-          years
-            .get(year)!
-            .push(
-              `<Document><name>${month}</name>${marks.join("")}</Document>`,
-            );
-        }
-        const folders = [...years]
-          .map(
-            ([year, months]) =>
-              `<Folder><name>${year}</name>${months.join("")}</Folder>`,
-          )
-          .join("");
-        files.push({
-          name: filename,
-          xml: kmlRoot(
-            `<Folder><name>${name}</name><Style id="${category}">${lineStyle}</Style>${folders}</Folder>`,
+            options?.rdpToleranceMeters,
           ),
+          (doc) => folder(row.path, doc.root.find("./*")),
+        );
+    const content = Buffer.from(xml);
+    if (source) this.cache?.write(row.id, source, light, content);
+    return { bytes: content.length, content };
+  }
+
+  // Both layouts share the same wrappers in counting and writing mode. Prepare
+  // both variants of each track together so either download can resume early.
+  render(
+    category: Category,
+    { regular, light, classic }: Layouts,
+    options?: CollectionOptions,
+  ) {
+    const rows = this.rows.filter((row) => row.category === category);
+    const [name, color] = styles[category];
+    const style = `<LineStyle><color>${color}</color><width>3</width></LineStyle>`;
+    const placemark = `<Placemark><name>${name}</name><Style>${style}</Style>`;
+    const end = "</MultiGeometry></Placemark></Document></kml>";
+    const folders = new Map<string, string>();
+    if (classic) {
+      const parts = classicParts();
+      for (const row of rows)
+        this.tryRow(row, classic, () => {
+          const xml = classicMember(
+            this.db,
+            row,
+            parts,
+            this.warnings,
+            options,
+          );
+          if (xml) folders.set(row.id, xml);
         });
-      }
-      return { revision, files };
-    });
-    mkdirSync(output, { recursive: true });
-    for (const f of files) {
-      // Versioned fragments were parsed and canonicalized individually above.
-      // Only escaped wrapper text is added. A whole collection can exceed the
-      // single-source XML limit; do not parse the entire library a second time.
-      const target = path.join(output, f.name),
-        stage = temporary(target);
-      staged.push({ stage, target });
-      writeFileSync(stage, f.xml, { flag: "wx" });
-      syncFile(stage);
+      classic.append(kmlOpening + "<Document>");
+      for (const schema of parts.schemas) classic.append(schema);
+      classic.append(placemark + "<ExtendedData>");
+      for (const sample of parts.samples) classic.append(sample);
+      for (const metadata of parts.metadata) classic.append(metadata);
+      classic.append("</ExtendedData><MultiGeometry>");
+      for (const geometry of parts.geometries) classic.append(geometry);
+      classic.append(end);
     }
+    if (!light && !regular) return;
+    light?.append(
+      `<?xml version="1.0" encoding="UTF-8"?><kml xmlns="${namespaces.kml}"><Document>${placemark}<MultiGeometry>`,
+    );
+    regular?.append(
+      `${kmlOpening}<Folder><name>${name}</name><Style id="${category}">${style}</Style>`,
+    );
+    // Keep path order in lightweight files. A comparison can visit the same
+    // tracks in month order because the total byte count is independent of order.
+    const months = Map.groupBy(rows, (row) =>
+      regular ? memberDate(row.path)?.slice(0, 7).replace("-", "") : undefined,
+    );
+    const years = Map.groupBy(months, ([month]) => month?.slice(0, 4));
+    for (const [year, groups] of years) {
+      let yearOpen = false;
+      for (const [month, entries] of groups) {
+        let monthOpen = false;
+        for (const row of entries) {
+          if (light)
+            this.tryRow(row, light, () => {
+              light.append(this.member(row, true, light.writing, options));
+            });
+          if (regular)
+            this.tryRow(row, regular, () => {
+              if (classic && !folders.has(row.id)) return;
+              if (!month) filenameDate(row.path);
+              const part = classic
+                ? folders.get(row.id)!
+                : this.member(row, false, regular.writing, options);
+              if (!yearOpen) regular.append(`<Folder><name>${year}</name>`);
+              if (!monthOpen) regular.append(`<Document><name>${month}</name>`);
+              monthOpen = yearOpen = true;
+              regular.append(part);
+            });
+        }
+        if (monthOpen) regular?.append("</Document>");
+      }
+      if (yearOpen) regular?.append("</Folder>");
+    }
+    regular?.append("</Folder></kml>");
+    light?.append(end);
+  }
+}
+
+export function collectionSizes(
+  file: string,
+  { categories, entries }: CollectionSizeRequest,
+  { cacheDir, check }: Preparation = {},
+): CollectionSizes {
+  return readTransaction(file, (db) => {
+    const cache = CollectionCache.open(cacheDir, file);
+    try {
+      const collections = new Collections(db, cache, entries, check);
+      const regular = output(),
+        light = output();
+      for (const category of categories)
+        collections.render(category, { regular, light });
+      check?.();
+      return {
+        regularBytes: regular.bytes,
+        lightweightBytes: light.bytes,
+        matched: collections.rows.filter(
+          (row) => row.category && categories.includes(row.category),
+        ).length,
+        regularSkipped: regular.skipped.size,
+        lightweightSkipped: light.skipped.size,
+        sameEntries:
+          regular.skipped.size === light.skipped.size &&
+          [...regular.skipped].every((entry) => light.skipped.has(entry)),
+      };
+    } finally {
+      cache?.close();
+    }
+  });
+}
+
+export async function rebuild(
+  {
+    database: file,
+    output: directory,
+    entries,
+    collection,
+  }: Extract<ArchiveRequest, { kind: "rebuild" }>,
+  { cacheDir, check }: Preparation = {},
+): Promise<ArchiveResult> {
+  const staged: { stage: string; target: string }[] = [];
+  const handles = new Set<number>();
+  function stageFile(name: string) {
+    const target = path.join(directory, name),
+      stage = temporary(target);
+    const fd = openSync(stage, "wx");
+    handles.add(fd);
+    staged.push({ stage, target });
+    return output((content) => writeFileSync(fd, content));
+  }
+  try {
+    const { revision, warnings } = await snapshot(file, async (db) => {
+      const { revision } = db
+        .prepare("SELECT revision FROM archive_meta")
+        .get() as { revision: number };
+      const standard =
+        collection &&
+        (!collection.singlePlacemark || collection.lightweight) &&
+        !collection.keepAltitude &&
+        !collection.rdpToleranceMeters;
+      const cache = standard ? CollectionCache.open(cacheDir, file) : undefined;
+      try {
+        const collections = new Collections(db, cache, entries, check);
+        mkdirSync(directory, { recursive: true });
+        for (const [category, targets] of Map.groupBy(
+          collectionTargets(collection),
+          (target) => target.category,
+        )) {
+          const layouts: Layouts = {};
+          for (const target of targets) {
+            const out = stageFile(target.name);
+            if (!target.singlePlacemark) layouts.regular = out;
+            else if (collection?.lightweight) layouts.light = out;
+            else layouts.classic = out;
+          }
+          collections.render(category, layouts, collection);
+        }
+        for (const fd of handles) {
+          fsyncSync(fd);
+          closeSync(fd);
+          handles.delete(fd);
+        }
+        return { revision, warnings: collections.warnings };
+      } finally {
+        cache?.close();
+      }
+    });
     transaction(file, true, (db) => {
-      // Rebuild is an explicit refresh: reject a stale snapshot before replacing any view.
+      check?.();
       const current = (
         db.prepare("SELECT revision FROM archive_meta").get() as {
           revision: number;
@@ -201,8 +404,8 @@ export async function rebuild({
           "Archive changed during rebuild; run rebuild again",
         );
       for (const f of staged) renameSync(f.stage, f.target);
-      syncDirectory(output);
-      if (!selected && !collection && output === path.dirname(file))
+      syncDirectory(directory);
+      if (!entries && !collection && directory === path.dirname(file))
         db.prepare("UPDATE archive_meta SET views_revision=?").run(revision);
     });
     return {
@@ -211,6 +414,7 @@ export async function rebuild({
       warnings,
     };
   } finally {
+    for (const fd of handles) closeSync(fd);
     for (const f of staged) rmSync(f.stage, { force: true });
   }
 }

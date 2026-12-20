@@ -404,6 +404,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
     overview.changed(options?.entryId);
     void queryClient.invalidateQueries({ queryKey: ["overview"] });
     void queryClient.invalidateQueries({ queryKey: ["track-history"] });
+    void queryClient.invalidateQueries({ queryKey: ["collection-sizes"] });
     // Inactive edit snapshots must not seed the next edit with a pre-restore version.
     queryClient.removeQueries({ queryKey: ["track-detail"], type: "inactive" });
     const next = await api<CatalogSummary>("/api/archive", {

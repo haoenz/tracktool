@@ -10,16 +10,43 @@ const categories = z
     "行程类别不能重复",
   );
 
+export const CollectionSizeRequestSchema = z
+  .object({
+    categories,
+    entries: z.array(z.string().min(1).max(4096)).min(1).optional(),
+  })
+  .strict();
+export type CollectionSizeRequest = z.infer<typeof CollectionSizeRequestSchema>;
+export type CollectionSizes = {
+  regularBytes: number;
+  lightweightBytes: number;
+  matched: number;
+  regularSkipped: number;
+  lightweightSkipped: number;
+  sameEntries: boolean;
+};
+
 const rdpToleranceMeters = z.number().finite().nonnegative().optional();
 
 const collectionOptions = z
   .object({
     singlePlacemark: z.boolean(),
     includePlacemarkSamples: z.boolean().optional(),
+    lightweight: z.boolean().optional(),
+    keepAltitude: z.boolean().optional(),
     categories,
     rdpToleranceMeters,
   })
-  .strict();
+  .strict()
+  .refine(
+    (o) =>
+      o.lightweight
+        ? o.singlePlacemark &&
+          !o.includePlacemarkSamples &&
+          !o.rdpToleranceMeters
+        : !o.keepAltitude,
+    "轻量化仅支持单个地标，不能同时导出逐点数据或简化轨迹。保留海拔选项仅用于轻量化导出。",
+  );
 export type CollectionOptions = z.infer<typeof collectionOptions>;
 
 export const CollectionOptionsSchema = z.union([
@@ -46,9 +73,11 @@ export function collectionTargets(options?: CollectionOptions) {
       (singlePlacemark) => ({
         category,
         singlePlacemark,
-        name: singlePlacemark
-          ? `${category}.${options ? "SinglePlacemark" : "Mobile"}.kml`
-          : `${category}.kml`,
+        name: options?.lightweight
+          ? `${category}.Lightweight.kml`
+          : singlePlacemark
+            ? `${category}.${options ? "SinglePlacemark" : "Mobile"}.kml`
+            : `${category}.kml`,
       }),
     ),
   );

@@ -12,25 +12,26 @@ import { Check, CircleAlert, Download, LoaderCircle } from "lucide-react";
 import {
   Button,
   Checkbox,
-  InputNumber,
   Progress,
   Select,
   RadioGroup,
 } from "./components/controls.js";
 import type { WorkTask } from "../shared/work.js";
+import { LightweightHelp } from "./lightweight-help.js";
 import { SlowLoadingHint } from "./components/loading-feedback.js";
 
 export function ExportOptions({
   zip,
+  entries,
   busy,
   disabled,
   onExport,
   options,
   onOptionsChange,
-  onToleranceValidityChange,
   children,
 }: {
   zip: boolean;
+  entries?: string[];
   busy: boolean;
   disabled: boolean;
   onExport: () => void;
@@ -38,7 +39,6 @@ export function ExportOptions({
   onOptionsChange: (
     options: EncodingOptions & { collection?: CollectionOptions },
   ) => void;
-  onToleranceValidityChange: (valid: boolean) => void;
   children?: ReactNode;
 }) {
   const encoding = exportEncoding(options);
@@ -49,7 +49,9 @@ export function ExportOptions({
         <fieldset disabled={busy} className="mt-3 grid min-w-0 gap-3">
           <legend className="sr-only">压缩包选项</legend>
           <div className="export-field">
-            <label htmlFor="export-format">格式</label>
+            <label className="settings-field-label" htmlFor="export-format">
+              格式
+            </label>
             <Select
               id="export-format"
               aria-label="压缩包格式"
@@ -59,7 +61,7 @@ export function ExportOptions({
             />
           </div>
           <div className="export-field">
-            <span>压缩程度</span>
+            <span className="settings-field-label">压缩程度</span>
             <RadioGroup
               aria-label="压缩程度"
               variant="segmented"
@@ -88,53 +90,36 @@ export function ExportOptions({
         collection && (
           <fieldset disabled={busy} className="mt-3 grid min-w-0 gap-3">
             <legend className="sr-only">聚合 KML 选项</legend>
-            <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-3 gap-y-1">
-              <Checkbox
-                checked={collection.singlePlacemark}
-                onCheckedChange={(singlePlacemark) =>
-                  onOptionsChange({
-                    collection: { ...collection, singlePlacemark },
-                  })
-                }
-              >
-                单个Placemark
-              </Checkbox>
-              {collection.singlePlacemark && (
-                <Checkbox
-                  checked={collection.includePlacemarkSamples ?? false}
-                  onCheckedChange={(includePlacemarkSamples) =>
-                    onOptionsChange({
-                      collection: { ...collection, includePlacemarkSamples },
-                    })
-                  }
-                >
-                  包含地标逐点数据
-                </Checkbox>
-              )}
-            </div>
             <div className="export-field">
-              <label htmlFor="collection-rdp-tolerance">
-                轨迹简化容差（米）
-              </label>
-              <div className="w-24">
-                <InputNumber
-                  id="collection-rdp-tolerance"
-                  min={0}
-                  value={collection.rdpToleranceMeters ?? 0}
-                  onValidityChange={onToleranceValidityChange}
-                  onChange={(value) =>
-                    onOptionsChange({
-                      collection: {
-                        ...collection,
-                        rdpToleranceMeters: value ?? 0,
-                      },
-                    })
-                  }
+              <div className="lightweight-field flex items-center">
+                <label
+                  htmlFor="collection-lightweight"
+                  className="settings-field-label cursor-pointer"
+                >
+                  轻量化
+                </label>
+                <LightweightHelp
+                  busy={busy}
+                  lightweight={!!collection.lightweight}
+                  selection={{ categories: collection.categories, entries }}
                 />
               </div>
+              <Checkbox
+                id="collection-lightweight"
+                checked={collection.lightweight ?? false}
+                onCheckedChange={(lightweight) =>
+                  onOptionsChange({
+                    collection: {
+                      categories: collection.categories,
+                      singlePlacemark: lightweight,
+                      lightweight,
+                    },
+                  })
+                }
+              />
             </div>
             <div className="export-field export-categories">
-              <span>类别</span>
+              <span className="settings-field-label">类别</span>
               <div
                 role="group"
                 aria-label="类别"

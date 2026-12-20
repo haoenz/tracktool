@@ -11,12 +11,22 @@ import type { WorkTask } from "../../src/shared/work.js";
 import { namedKml } from "./import-fixture.js";
 import { filterTracks, tool } from "./map-tools.js";
 
+async function expectExportLabels(page: Page, fields: string[]) {
+  const panel = page.locator(".export-panel");
+  for (const name of ["导出范围", "导出类型", ...fields]) {
+    const label = panel.getByText(name, { exact: true });
+    await expect(label).toHaveCSS("font-size", "12px");
+    await expect(label).toHaveCSS("font-weight", "600");
+  }
+}
+
 test("export controls align right and fit their contents on desktop and mobile", async ({
   page,
 }) => {
   await page.goto("/map?panel=export&format=zip");
   const fields = page.locator(".export-field");
   await expect(fields).toHaveCount(3);
+  await expectExportLabels(page, ["格式", "压缩程度"]);
   await expect(
     page.getByRole("heading", { name: "展示 KML 打包" }),
   ).toHaveCount(0);
@@ -64,6 +74,172 @@ test("export controls align right and fit their contents on desktop and mobile",
     );
     expect(new Set(tops).size).toBe(1);
   }
+});
+
+test("lightweight label and checkbox align with opposite panel edges", async ({
+  page,
+}) => {
+  await page.goto("/map?panel=export&format=kml");
+  await expectExportLabels(page, ["轻量化", "类别"]);
+  const category = page.getByText("普通行程", { exact: true });
+  await expect(category).toHaveCSS("font-size", "12px");
+  await expect(category).toHaveCSS("font-weight", "400");
+  const label = page.getByText("轻量化", { exact: true });
+  const checkbox = page.getByRole("checkbox", { name: "轻量化", exact: true });
+  await expect(checkbox).toBeVisible();
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    const panel = (await page.locator(".export-panel").boundingBox())!;
+    const text = (await label.boundingBox())!;
+    const box = (await checkbox.boundingBox())!;
+    expect(text.x).toBeCloseTo(panel.x, 0);
+    expect(box.x + box.width).toBeCloseTo(panel.x + panel.width, 0);
+    expect(text.y + text.height / 2).toBeCloseTo(box.y + box.height / 2, 0);
+  }
+  await label.click();
+  await expect(checkbox).toBeChecked();
+});
+
+test("prepares both KML sizes on selection and reuses the result across help and checkbox changes", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 390, height: 940 });
+  const entry = "Default/2026-10-01 中文.kml";
+  const requests: unknown[] = [];
+  page.on("request", (request) => {
+    if (
+      request.url().endsWith("/api/work/collection-sizes") ||
+      request.url().endsWith("/api/work/preview")
+    )
+      requests.push(request.postDataJSON());
+  });
+  await page.goto("/map?panel=library");
+  await page.getByRole("button", { name: "批量操作", exact: true }).click();
+  await page
+    .getByRole("button", { name: `选择 ${entry}`, exact: true })
+    .click();
+  await page
+    .getByRole("region", { name: "所选轨迹操作" })
+    .getByRole("button", { name: "导出", exact: true })
+    .click();
+  await page.getByRole("combobox", { name: "导出类型" }).click();
+  await page.getByRole("option", { name: "聚合KML" }).click();
+  const checkbox = page.getByRole("checkbox", { name: "轻量化", exact: true });
+  const initial = {
+    categories: ["Default", "Train", "Flight"],
+    entries: [entry],
+  };
+  await expect.poll(() => requests).toEqual([initial]);
+  const help = page.getByRole("button", { name: "轻量化说明" });
+  await help.click();
+  const description = page.getByRole("dialog", { name: "轻量化说明" });
+  await expect(description).toContainText("保留原始线形");
+  await expect(checkbox).not.toBeChecked();
+  await page.screenshot({
+    path: info.outputPath("lightweight-help.png"),
+    animations: "disabled",
+  });
+  await page.keyboard.press("Escape");
+  await expect(description).toHaveCount(0);
+  await checkbox.check();
+  const compare = page.getByRole("button", { name: "查看节省空间" });
+  const dialog = page.getByRole("dialog", { name: "查看节省空间" });
+  await compare.click();
+  await expect(dialog).toContainText("普通导出");
+  await page.keyboard.press("Escape");
+  expect(requests).toEqual([initial]);
+  const categories = page.getByRole("group", { name: "类别", exact: true });
+  for (const choice of await categories.getByRole("checkbox").all())
+    await choice.uncheck();
+  await compare.click();
+  await expect(dialog).toContainText("请至少选择一个行程类别");
+  await page.keyboard.press("Escape");
+  await categories.getByRole("checkbox", { name: "普通行程" }).check();
+  const subset = { categories: ["Default"], entries: [entry] };
+  await expect.poll(() => requests.at(-1)).toEqual(subset);
+  const prepared = requests.length;
+  await compare.click();
+  await expect(dialog).toContainText(/预计节省 .+（.+%）/);
+  await expect(dialog).toContainText("普通导出");
+  await expect(checkbox).toBeChecked();
+  await page.screenshot({
+    path: info.outputPath("lightweight-savings.png"),
+    animations: "disabled",
+  });
+  expect(requests).toHaveLength(prepared);
+  await page.keyboard.press("Escape");
+  await categories.getByRole("checkbox", { name: "普通行程" }).uncheck();
+  await categories.getByRole("checkbox", { name: "火车行程" }).check();
+  await compare.click();
+  await expect(dialog).toContainText("没有符合所选类别的轨迹");
+  expect(requests.at(-1)).toEqual({ categories: ["Train"], entries: [entry] });
+});
+
+test("a pending comparison yields to the chosen download and stops on a format change", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const original = window.fetch;
+    window.fetch = (input, init) => {
+      if (input !== "/api/work/collection-sizes") return original(input, init);
+      const signal = init!.signal!;
+      const root = document.documentElement;
+      root.dataset.preparing = "true";
+      return new Promise<Response>((_, reject) => {
+        signal.addEventListener(
+          "abort",
+          () => {
+            root.dataset.preparing = "false";
+            root.dataset.stops = String(Number(root.dataset.stops ?? 0) + 1);
+            reject(signal.reason);
+          },
+          { once: true },
+        );
+      });
+    };
+  });
+  await page.goto("/map?panel=export&format=kml");
+  const root = page.locator("html");
+  await expect(root).toHaveAttribute("data-preparing", "true");
+  await page.getByRole("combobox", { name: "导出类型" }).click();
+  await page.getByRole("option", { name: "压缩包", exact: true }).click();
+  await expect(root).toHaveAttribute("data-stops", "1");
+  await page.getByRole("combobox", { name: "导出类型" }).click();
+  await page.getByRole("option", { name: "聚合KML", exact: true }).click();
+  const categories = page.getByRole("group", { name: "类别", exact: true });
+  await categories.getByRole("checkbox", { name: "飞机行程" }).uncheck();
+  await categories.getByRole("checkbox", { name: "火车行程" }).uncheck();
+  await page.getByRole("checkbox", { name: "轻量化", exact: true }).check();
+  await expect(root).toHaveAttribute("data-preparing", "true");
+  const stops = Number(await root.getAttribute("data-stops"));
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "导出", exact: true }).click();
+  await expect(root).toHaveAttribute("data-stops", String(stops + 1));
+  expect((await download).suggestedFilename()).toBe("Default.Lightweight.kml");
+});
+
+test("size preview handles a retry and different sets of exported tracks", async ({
+  page,
+}) => {
+  let failed = false;
+  await page.route("**/api/work/collection-sizes", (route) => {
+    const { categories } = route.request().postDataJSON();
+    if (!failed && categories.length === 1 && categories[0] === "Train") {
+      failed = true;
+      return route.fulfill({ status: 503, json: {} });
+    }
+    return route.continue();
+  });
+  await page.goto("/map?panel=export&format=kml");
+  const categories = page.getByRole("group", { name: "类别", exact: true });
+  await categories.getByRole("checkbox", { name: "普通行程" }).uncheck();
+  await categories.getByRole("checkbox", { name: "飞机行程" }).uncheck();
+  await page.getByRole("checkbox", { name: "轻量化", exact: true }).check();
+  await page.getByRole("button", { name: "查看节省空间" }).click();
+  const dialog = page.getByRole("dialog", { name: "查看节省空间" });
+  await dialog.getByRole("button", { name: "重试" }).click();
+  await expect(dialog).toContainText("两种导出包含的轨迹不同");
+  await expect(dialog).not.toContainText("预计节省");
 });
 
 for (const format of EXPORT_FORMAT_OPTIONS) {
@@ -370,36 +546,55 @@ test("library entry points and favicon work on mobile", async ({
   await page.getByRole("button", { name: "导出轨迹", exact: true }).click();
   await page.getByRole("combobox", { name: "导出类型", exact: true }).click();
   await page.getByRole("option", { name: "聚合KML", exact: true }).click();
-  const single = page.getByRole("checkbox", { name: "单个Placemark" });
-  await expect(single).not.toBeChecked();
-  const samples = page.getByRole("checkbox", { name: "包含地标逐点数据" });
-  await expect(samples).toHaveCount(0);
-  const categories = page.getByRole("group", { name: "类别", exact: true });
+  const options = page.getByRole("group", { name: "聚合 KML 选项" });
+  const categories = options.getByRole("group", { name: "类别", exact: true });
+  const lightweight = options.getByRole("checkbox", {
+    name: "轻量化",
+    exact: true,
+  });
+  await expect(lightweight).not.toBeChecked();
+  await expect(options.getByRole("checkbox")).toHaveCount(4);
   await expect(categories.getByRole("checkbox", { checked: true })).toHaveCount(
     3,
   );
-  const tolerance = page.getByRole("spinbutton", {
-    name: "轨迹简化容差（米）",
-  });
-  await expect(tolerance).toHaveValue("0");
-  await tolerance.fill("-1");
-  await expect(
-    page.getByRole("button", { name: "导出", exact: true }),
-  ).toBeDisabled();
-  await tolerance.fill("12.5");
-  await single.check();
-  await expect(samples).not.toBeChecked();
-  await samples.check();
+  await expect(page.getByLabel("轨迹简化容差（米）")).toHaveCount(0);
   for (const choice of await categories.getByRole("checkbox").all())
     await choice.uncheck();
   await expect(
     page.getByRole("button", { name: "导出", exact: true }),
   ).toBeDisabled();
-  await categories.getByRole("checkbox", { name: "火车行程" }).check();
+  await categories.getByRole("checkbox", { name: "普通行程" }).check();
   await expect(page.getByLabel("服务端输出目录（可选）")).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "导出", exact: true }),
   ).toBeInViewport({ ratio: 1 });
+  await lightweight.check();
+  await expect(options.getByRole("checkbox")).toHaveCount(4);
+  await expect(options.locator(".export-hint")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "导出", exact: true }),
+  ).toBeInViewport({ ratio: 1 });
+  await page.screenshot({
+    path: info.outputPath("export-lightweight-mobile.png"),
+  });
+  const lightRequest = page.waitForRequest("**/api/work/preview");
+  const lightDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "导出", exact: true }).click();
+  expect((await lightRequest).postDataJSON().options.collection).toEqual({
+    lightweight: true,
+    singlePlacemark: true,
+    categories: ["Default"],
+  });
+  const lightFile = await lightDownload;
+  expect(lightFile.suggestedFilename()).toBe("Default.Lightweight.kml");
+  const lightXml = await readFile((await lightFile.path())!, "utf8");
+  expect(lightXml).toContain(
+    "<LineString><coordinates>100,26 101,27 102,28</coordinates></LineString>",
+  );
+  expect(lightXml).not.toMatch(/ExtendedData|gx:|<when>|tt:display/);
+  await expect(page.getByRole("heading", { name: "下载完成" })).toBeVisible();
+  await lightweight.uncheck();
+  await expect(options.locator(".export-hint")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("export-kml-mobile.png") });
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(page.locator("html")).toHaveClass("dark");
@@ -409,24 +604,18 @@ test("library entry points and favicon work on mobile", async ({
   const request = page.waitForRequest("**/api/work/preview");
   const kmlDownload = page.waitForEvent("download");
   await page.getByRole("button", { name: "导出", exact: true }).click();
-  expect((await request).postDataJSON().options.collection).toMatchObject({
-    rdpToleranceMeters: 12.5,
-    singlePlacemark: true,
-    includePlacemarkSamples: true,
-    categories: ["Train"],
+  expect((await request).postDataJSON().options.collection).toEqual({
+    singlePlacemark: false,
+    lightweight: false,
+    categories: ["Default"],
   });
   const download = await kmlDownload;
-  expect(download.suggestedFilename()).toBe("Train.SinglePlacemark.kml");
+  expect(download.suggestedFilename()).toBe("Default.kml");
   const xml = await readFile((await download.path())!, "utf8");
-  expect(
-    await page.evaluate((xml) => {
-      const doc = new DOMParser().parseFromString(xml, "application/xml");
-      return {
-        marks: doc.getElementsByTagNameNS("*", "Placemark").length,
-        timedTrack: doc.getElementsByTagNameNS("*", "Track").length > 0,
-      };
-    }, xml),
-  ).toEqual({ marks: 1, timedTrack: true });
+  expect(xml).toContain("<Document><name>202610</name>");
+  expect(xml).toContain("100,26 101,27,0 102,28,8.25");
+  expect(xml).toContain("2026-10-01T00:00:00.123456789Z");
+  expect(xml).toContain("TrackTags");
   await expect(
     page.getByRole("button", { name: "导出", exact: true }),
   ).toBeEnabled();
@@ -444,6 +633,7 @@ test("library entry points and favicon work on mobile", async ({
   await page.getByRole("combobox", { name: "导出类型", exact: true }).click();
   await page.getByRole("option", { name: "PNG图像", exact: true }).click();
   await expect(page.getByRole("region", { name: "出图设置" })).toBeVisible();
+  await expectExportLabels(page, ["画框比例", "输出宽度（像素）", "标题"]);
   await expect(
     page.getByRole("combobox", { name: "导出类型", exact: true }),
   ).toContainText("PNG图像");

@@ -6,6 +6,7 @@ import type { Readable } from "node:stream";
 import { z } from "zod";
 import { publicConfig } from "../domain/config.js";
 import { AppError } from "../domain/errors.js";
+import { ArchiveClient } from "../infrastructure/archive/client.js";
 import { EditPreviews } from "../infrastructure/archive/edit-previews.js";
 import { ExportCleanup } from "../infrastructure/export-cleanup.js";
 import { userStateDir } from "../infrastructure/paths.js";
@@ -16,6 +17,7 @@ import { WorkFiles } from "../infrastructure/work-files.js";
 import { BusinessRunner } from "../infrastructure/work-runner.js";
 import type { ConfigStore } from "../services/ports.js";
 import { exportEncoding } from "../shared/export-format.js";
+import { CollectionSizeRequestSchema } from "../shared/collection-export.js";
 import { WorkRequestSchema } from "../shared/work.js";
 import { trackRoutes } from "./tracks.js";
 export interface WorkOptions {
@@ -34,6 +36,7 @@ export function workRoutes(
     | Promise<{
         queue: TaskQueue;
         files: WorkFiles;
+        sizePreview: ArchiveClient;
         edits: EditPreviews;
         runner: BusinessRunner;
         exports: ExportCleanup;
@@ -108,7 +111,9 @@ export function workRoutes(
       // as a coarse safety net on a timer.
       cleanupTimer = setInterval(sweep, 60_000);
       cleanupTimer.unref();
-      return { queue, files, edits, runner, exports };
+      // Full-library comparisons must not queue behind edits or block track details.
+      const sizePreview = new ArchiveClient(files.collectionCache);
+      return { queue, files, edits, runner, exports, sizePreview };
     })());
   if (options)
     app.addHook("onReady", async () => {
@@ -119,6 +124,7 @@ export function workRoutes(
     if (engine) {
       const value = await engine;
       clearInterval(cleanupTimer);
+      await value.sizePreview.close();
       await value.queue.close();
       value.edits.close();
     }
@@ -180,6 +186,17 @@ export function workRoutes(
     const task = (await get()).queue.store.read(taskId(request.params));
     if (!task) throw new AppError("USER_INPUT", "任务不存在");
     return (await get()).queue.store.public(task);
+  });
+  app.post("/api/work/collection-sizes", async (request, reply) => {
+    const selection = CollectionSizeRequestSchema.parse(request.body);
+    const controller = new AbortController();
+    reply.raw.once("close", () => {
+      if (!reply.raw.writableFinished) controller.abort();
+    });
+    const { runner, sizePreview } = await get();
+    const file = await runner.trackDatabase();
+    reply.header("Cache-Control", "no-store");
+    return sizePreview.collectionSizes(file, selection, controller.signal);
   });
   app.post("/api/work/preview", async (request) => {
     const input = WorkRequestSchema.parse(request.body);

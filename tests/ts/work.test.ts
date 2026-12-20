@@ -39,6 +39,7 @@ import { LocalKmlFiles } from "../../dist/node/infrastructure/kml-files.js";
 import { createApp } from "../../dist/node/server/app.js";
 import type { WorkRunner } from "../../dist/node/services/work-ports.js";
 import { exportEncoding } from "../../dist/node/shared/export-format.js";
+import type { CollectionSizes } from "../../dist/node/shared/collection-export.js";
 import type { WorkRequest, WorkTask } from "../../dist/node/shared/work.js";
 import {
   WorkRequestSchema,
@@ -595,12 +596,92 @@ it.each([
     expect(await readFile(permanent, "utf8")).toBe("permanent file");
   },
 );
+it("measures both KML layouts in bytes for the same selection without creating exports", async () => {
+  const { dir, archive, call } = await server();
+  const route = "/api/work/collection-sizes";
+  const database = path.join(archive, "archive.sqlite3");
+  const entries = [
+    "Default/2026-10-01 中文.kml",
+    "Default/2025-09-10 山 & 河.kml",
+    "Train/2025-09-12 火车.kml",
+  ];
+  const client = new ArchiveClient(path.join(dir, "state", "collection-cache"));
+  cleanup.push(() => client.close());
+  const raw = await client.readBytes(database, entries[0]!);
+  transaction(database, true, (db) => {
+    addEntry(db, entries[1]!, raw, "Default");
+    addEntry(db, entries[2]!, raw, "Train");
+  });
+  const categories = ["Default", "Train", "Flight"] as const;
+  const before = await readdir(archive);
+  const result = await call<CollectionSizes>(route, { categories, entries });
+  expect(result).toMatchObject({
+    matched: 3,
+    regularSkipped: 0,
+    lightweightSkipped: 0,
+    sameEntries: true,
+  });
+  expect(await readdir(archive)).toEqual(before);
+  const parses = (await client.stats()).parses;
+  for (const lightweight of [false, true]) {
+    const exported = await client.execute({
+      kind: "rebuild",
+      database,
+      output: path.join(dir, "outputs"),
+      entries,
+      collection: {
+        singlePlacemark: lightweight,
+        lightweight,
+        categories: [...categories],
+      },
+    });
+    const sizes = await Promise.all(exported.paths!.map((file) => stat(file)));
+    expect(sizes.reduce((sum, file) => sum + file.size, 0)).toBe(
+      lightweight ? result.lightweightBytes : result.regularBytes,
+    );
+  }
+  expect((await client.stats()).parses).toBe(parses);
+  expect(result.lightweightBytes).toBeLessThan(result.regularBytes);
+  expect(await call(route, { categories: ["Train"] })).toMatchObject({
+    matched: 2,
+    regularSkipped: 1,
+    lightweightSkipped: 0,
+    sameEntries: false,
+  });
+  expect(await call(route, { categories: ["Flight"], entries })).toMatchObject({
+    matched: 0,
+  });
+  await expect(
+    call(route, { categories, entries: ["Default/不存在.kml"] }),
+  ).rejects.toThrow("已不存在");
+  for (const invalid of [
+    { categories: [] },
+    { categories, entries: [] },
+    { categories, output: dir },
+    { categories: ["Train", "Train"] },
+  ])
+    await expect(call(route, invalid)).rejects.toThrow();
+});
 it("rejects empty, duplicate and unknown collection choices", () => {
   for (const collection of [
     { singlePlacemark: true, categories: [] },
     { singlePlacemark: true, categories: ["Train", "Train"] },
     { singlePlacemark: false, categories: ["unknown"] },
     { singlePlacemark: "true", categories: ["Train"] },
+    { singlePlacemark: false, categories: ["Train"], lightweight: true },
+    { singlePlacemark: true, categories: ["Train"], keepAltitude: true },
+    {
+      singlePlacemark: true,
+      categories: ["Train"],
+      lightweight: true,
+      includePlacemarkSamples: true,
+    },
+    {
+      singlePlacemark: true,
+      categories: ["Train"],
+      lightweight: true,
+      rdpToleranceMeters: 1,
+    },
     ...[-1, NaN, Infinity, "10"].map((rdpToleranceMeters) => ({
       singlePlacemark: true,
       categories: ["Train"],

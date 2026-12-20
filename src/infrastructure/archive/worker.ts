@@ -1,8 +1,11 @@
 import type { QueuedEdit } from "./client.js";
 import { ArchiveWriter } from "./writer.js";
+import { CollectionCache } from "./collection-cache.js";
+import { collectionSizes, rebuild } from "./collections.js";
+import type { CollectionSizeRequest } from "../../shared/collection-export.js";
 import { planPush, type PreviewTag } from "./import-plan.js";
 import type { ArchiveInput, ArchiveRequest } from "../../domain/archive.js";
-import { parentPort } from "node:worker_threads";
+import { parentPort, workerData } from "node:worker_threads";
 import { ArchiveStore } from "./store.js";
 import { trackDetail } from "./track-reader.js";
 import { applyRollback, previewRollback } from "./rollback.js";
@@ -18,6 +21,7 @@ import {
 } from "./database.js";
 // One message at a time: a single connection serves the whole worker.
 enableSharedConnections();
+const { cacheDir } = workerData as { cacheDir?: string };
 const store = new ArchiveStore();
 const writer = new ArchiveWriter();
 const exportsInProgress = new Map<number, AbortController>();
@@ -27,13 +31,14 @@ parentPort!.on(
     id: number;
     op: string;
     request?: ArchiveRequest;
+    selection?: CollectionSizeRequest;
     push?: { entries: ArchiveInput[]; tags: PreviewTag[] };
     edit?: QueuedEdit;
     detail?: Parameters<typeof trackDetail>;
     operationId?: string;
     rollback?: RollbackApply;
     output?: string;
-    cancelPush?: Int32Array<SharedArrayBuffer>;
+    cancelFlag?: Int32Array<SharedArrayBuffer>;
     path: string;
     entries?: string[];
     name?: string;
@@ -49,6 +54,21 @@ parentPort!.on(
         : undefined;
     if (controller) exportsInProgress.set(m.id, controller);
     try {
+      // Only the speculative worker yields CPU time between batches.
+      let nextYield = performance.now() + 50;
+      const check = () => {
+        if (
+          m.op === "collection-sizes" &&
+          m.cancelFlag &&
+          performance.now() >= nextYield
+        ) {
+          Atomics.wait(m.cancelFlag, 0, 0, 5);
+          nextYield = performance.now() + 50;
+        }
+        if (m.cancelFlag && Atomics.load(m.cancelFlag, 0))
+          throw new AppError("CANCELLED", "操作已取消");
+      };
+      check();
       let result: unknown;
       switch (m.op) {
         case "edit-apply": {
@@ -91,13 +111,21 @@ parentPort!.on(
           break;
         }
         case "write":
-          if (m.request?.kind === "push" && m.cancelPush) {
-            const flag = m.cancelPush;
-            result = await writer.push(m.request, () => {
-              if (Atomics.load(flag, 0))
-                throw new AppError("CANCELLED", "操作已取消");
-            });
-          } else result = await writer.execute(m.request!, controller?.signal);
+          if (m.request?.kind === "push")
+            result = await writer.push(m.request, check);
+          else if (m.request?.kind === "rebuild")
+            result = await rebuild(m.request, { cacheDir, check });
+          else {
+            result = await writer.execute(m.request!, controller?.signal);
+            if (m.request?.kind === "delete") {
+              const cache = CollectionCache.open(cacheDir, m.request.database);
+              cache?.remove(m.request.request.expected.entry_id);
+              cache?.close();
+            }
+          }
+          break;
+        case "collection-sizes":
+          result = collectionSizes(m.path, m.selection!, { cacheDir, check });
           break;
         case "catalog":
           result = store.catalog(m.path);

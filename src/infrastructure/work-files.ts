@@ -33,6 +33,7 @@ const inside = (root: string, file: string) => {
 const identity = (info: BigIntStats) =>
   `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`;
 export class WorkFiles {
+  readonly collectionCache: string;
   readonly uploads: string;
   readonly exports: string;
   private readonly staged = new LruStore<
@@ -43,6 +44,7 @@ export class WorkFiles {
     readonly stateDir: string,
     readonly roots: string[],
   ) {
+    this.collectionCache = path.join(stateDir, "collection-cache");
     this.uploads = path.join(stateDir, "uploads");
     this.exports = path.join(stateDir, "exports");
   }

@@ -1,3 +1,9 @@
+import Database from "better-sqlite3";
+import { AppError } from "../../dist/node/domain/errors.js";
+import {
+  collectionSizes,
+  rebuild,
+} from "../../dist/node/infrastructure/archive/collections.js";
 import { seedLegacySamples } from "./legacy-samples.js";
 import { it, expect, afterEach } from "vitest";
 import type { XmlElement } from "libxml2-wasm";
@@ -8,6 +14,8 @@ import {
   mkdtempSync,
   rmSync,
   readFileSync,
+  readdirSync,
+  writeFileSync,
   existsSync,
   statSync,
 } from "node:fs";
@@ -339,6 +347,255 @@ it("collection choices intersect selected entries with categories and keep the c
     }
   }
 });
+it("reuses prepared fragments across workers and only parses added or changed tracks", async () => {
+  const f = await fixture();
+  const dir = path.join(f.dir, "cache");
+  const prepare = new ArchiveClient(dir);
+  clean.push(() => prepare.close());
+  const selection = { categories: ["Default" as const] };
+  const first = await prepare.collectionSizes(f.file, selection);
+  const cold = (await prepare.stats()).parses;
+  expect(cold).toBeGreaterThan(0);
+  await prepare.close();
+  const client = new ArchiveClient(dir);
+  clean.push(() => client.close());
+  expect(await client.collectionSizes(f.file, selection)).toEqual(first);
+  for (const lightweight of [false, true]) {
+    const request = {
+      kind: "rebuild" as const,
+      database: f.file,
+      collection: { ...selection, lightweight, singlePlacemark: lightweight },
+    };
+    const result = await client.execute({
+      ...request,
+      output: path.join(f.dir, "warm"),
+    });
+    const fresh = await f.writer.execute({
+      ...request,
+      output: path.join(f.dir, "fresh"),
+    });
+    const bytes = readFileSync(result.paths![0]!);
+    expect(bytes).toEqual(readFileSync(fresh.paths![0]!));
+    expect(bytes.length).toBe(
+      lightweight ? first.lightweightBytes : first.regularBytes,
+    );
+  }
+  const parses = async () => (await client.stats()).parses;
+  expect(await parses()).toBe(0);
+  const next = "Default/2026-11-15 more.kml";
+  const id = transaction(
+    f.file,
+    true,
+    (db) => addEntry(db, next, raw, "Default").id,
+  );
+  const both = await client.collectionSizes(f.file, selection);
+  expect(both.matched).toBe(2);
+  const added = await parses();
+  expect(added).toBe(cold);
+  expect(
+    await client.collectionSizes(f.file, { ...selection, entries: [f.name] }),
+  ).toEqual(first);
+  const settings = trackDetail(f.file, f.id).settings;
+  f.set({ ...settings, gaps: [] });
+  const changed = await client.collectionSizes(f.file, selection);
+  expect(changed.lightweightBytes).toBeLessThan(both.lightweightBytes);
+  expect(await parses()).toBe(added + cold);
+  const beforeDelete = await parses();
+  await client.execute({
+    kind: "delete",
+    database: f.file,
+    request: {
+      archive_id: readTransaction(f.file, archiveId),
+      request_key: randomUUID(),
+      expected: reference(f.versions.current(id)),
+    },
+  });
+  const remaining = await client.collectionSizes(f.file, selection);
+  expect(remaining.matched).toBe(1);
+  expect(await parses()).toBe(beforeDelete);
+  const db = new Database(path.join(dir, "collections-v1.sqlite3"), {
+    readonly: true,
+  });
+  try {
+    expect(db.prepare("SELECT DISTINCT entry FROM fragments").all()).toEqual([
+      { entry: f.id },
+    ]);
+  } finally {
+    db.close();
+  }
+});
+
+it("repairs broken cache entries and exports with an unavailable cache", async () => {
+  const f = await fixture();
+  const cacheDir = path.join(f.dir, "cache");
+  const file = path.join(cacheDir, "collections-v1.sqlite3");
+  const selection = { categories: ["Default" as const] };
+  const expected = collectionSizes(f.file, selection, { cacheDir });
+  const db = new Database(file);
+  try {
+    db.exec(
+      "UPDATE fragments SET bytes=123 WHERE light=0; UPDATE fragments SET payload=x'00' WHERE light=1",
+    );
+  } finally {
+    db.close();
+  }
+  expect(collectionSizes(f.file, selection, { cacheDir })).toEqual(expected);
+  const request = {
+    kind: "rebuild" as const,
+    database: f.file,
+    output: path.join(f.dir, "out"),
+    collection: { ...selection, lightweight: true, singlePlacemark: true },
+  };
+  const exported = await rebuild(request, { cacheDir });
+  const data = readFileSync(exported.paths![0]!);
+  expect(data.length).toBe(expected.lightweightBytes);
+  const uncached = await rebuild(request, { cacheDir: file });
+  expect(readFileSync(uncached.paths![0]!)).toEqual(data);
+  writeFileSync(file, "damaged");
+  expect(collectionSizes(f.file, selection, { cacheDir })).toEqual(expected);
+  const repaired = new Database(file, { readonly: true });
+  try {
+    expect(
+      repaired.prepare("SELECT count(*) FROM fragments").pluck().get(),
+    ).toBe(2);
+  } finally {
+    repaired.close();
+  }
+});
+
+it("keeps finished fragments when interrupted and never publishes a cancelled stage", async () => {
+  const f = await fixture();
+  const cacheDir = path.join(f.dir, "cache");
+  const selection = { categories: ["Default" as const] };
+  const next = "Default/2026-11-15 more.kml";
+  transaction(f.file, true, (db) => addEntry(db, next, raw, "Default"));
+  let calls = 0;
+  const check = () => {
+    if (++calls === 3) throw new AppError("CANCELLED", "操作已取消");
+  };
+  expect(() => collectionSizes(f.file, selection, { cacheDir, check })).toThrow(
+    "操作已取消",
+  );
+  const client = new ArchiveClient(cacheDir);
+  clean.push(() => client.close());
+  await client.collectionSizes(f.file, { ...selection, entries: [f.name] });
+  expect((await client.stats()).parses).toBe(0);
+  const output = path.join(f.dir, "out");
+  const request = {
+    kind: "rebuild" as const,
+    database: f.file,
+    output,
+    collection: { ...selection, singlePlacemark: false },
+  };
+  const result = await rebuild({ ...request, entries: [f.name] }, { cacheDir });
+  const previous = readFileSync(result.paths![0]!);
+  calls = 0;
+  await expect(rebuild(request, { cacheDir, check })).rejects.toMatchObject({
+    code: "CANCELLED",
+  });
+  expect(readdirSync(output)).toEqual(["Default.kml"]);
+  expect(readFileSync(result.paths![0]!)).toEqual(previous);
+  const completed = await client.execute(request);
+  expect(readFileSync(completed.paths![0]!).length).toBeGreaterThan(
+    previous.length,
+  );
+  expect((await client.stats()).parses).toBe(0);
+});
+
+it("exports only visible lightweight lines and explicit tunnels without changing the archive", async () => {
+  const f = await fixture();
+  const settings = trackDetail(f.file, f.id).settings;
+  const [first, middle, last] = settings.order;
+  f.set({
+    ...settings,
+    ignored: [middle!],
+    gaps: [{ from: first!, to: last!, reason: "tunnel" }],
+  });
+  const before = meta(f.file);
+  const result = await f.writer.execute({
+    kind: "rebuild",
+    database: f.file,
+    output: path.join(f.dir, "light"),
+    collection: {
+      singlePlacemark: true,
+      lightweight: true,
+      categories: ["Default"],
+    },
+  });
+  expect(result.warnings).toEqual([]);
+  expect(result.paths).toEqual([
+    path.join(f.dir, "light", "Default.Lightweight.kml"),
+  ]);
+  const bytes = readFileSync(result.paths![0]!);
+  expect(bytes.toString()).not.toMatch(
+    /ExtendedData|Schema|gx:|tt:|<when>|xmlns:| id=/,
+  );
+  withDocument(bytes, (doc) => {
+    expect(doc.find("//kml:Placemark", namespaces)).toHaveLength(1);
+    expect(doc.get("//kml:LineStyle/kml:color", namespaces)?.content).toBe(
+      "ff2257ff",
+    );
+    expect(
+      doc
+        .find("//kml:MultiGeometry/kml:LineString/kml:coordinates", namespaces)
+        .map((n) => n.content),
+    ).toEqual([
+      "120,30 120.01,30",
+      "120.04,30 120.05,30",
+      "120.01,30 120.04,30",
+    ]);
+  });
+  expect(meta(f.file)).toEqual(before);
+  expect(Buffer.from(f.store.readBytes(f.file, f.name))).toEqual(raw);
+});
+
+it("preserves fine detail, repeated visits and segment boundaries in lightweight KML", async () => {
+  const f = await fixture();
+  const entry = "Default/2026-11-19 crossing.kml";
+  const source =
+    Buffer.from(`<kml xmlns="${namespaces.kml}" xmlns:gx="${namespaces.gx}"><Document>
+    <name>设备记录</name><Placemark><name>起点</name><Point><coordinates>5,6</coordinates></Point></Placemark>
+    <Placemark><description>时长</description><MultiGeometry>
+      <gx:Track><gx:coord>179.99999991 0 0</gx:coord><gx:coord>179.99999991 0 1</gx:coord><gx:coord>179.99999991 0 1</gx:coord><gx:coord>180 0 2.00</gx:coord><gx:coord>-179.99999991 0 -1</gx:coord></gx:Track>
+      <LineString><coordinates>1,2,4.00 1,2 1,2 3,4 1,2</coordinates></LineString>
+      <LineString><coordinates>1,2 1,2 1,2</coordinates></LineString>
+      <LineString><coordinates>3,4</coordinates></LineString>
+    </MultiGeometry></Placemark></Document></kml>`);
+  transaction(f.file, true, (db) => addEntry(db, entry, source, "Default"));
+  for (const keepAltitude of [false, true]) {
+    const result = await f.writer.execute({
+      kind: "rebuild",
+      database: f.file,
+      output: path.join(f.dir, "light"),
+      entries: [entry],
+      collection: {
+        singlePlacemark: true,
+        lightweight: true,
+        keepAltitude,
+        categories: ["Default"],
+      },
+    });
+    expect(result.warnings).toEqual([]);
+    const bytes = readFileSync(result.paths![0]!);
+    expect(bytes.toString()).not.toMatch(
+      /设备记录|起点|时长|<Point>|NaN|undefined/,
+    );
+    withDocument(bytes, (doc) => {
+      expect(
+        doc.find("//kml:coordinates", namespaces).map((n) => n.content),
+      ).toEqual([
+        keepAltitude
+          ? "179.99999991,0,0 179.99999991,0,1 180,0,2 -179.99999991,0,-1"
+          : "179.99999991,0 180,0 -179.99999991,0",
+        keepAltitude ? "1,2,4 1,2 3,4 1,2" : "1,2 3,4 1,2",
+        "1,2 1,2",
+        "3,4 3,4",
+      ]);
+      expect(readTrackData(doc).tracks[0]!.segments).toHaveLength(4);
+    });
+  }
+});
+
 it("bounds distance evaluations on a long zigzag and skips them for unmappable extensions", () => {
   const n = 2048;
   const latitude = Float64Array.from({ length: n }, (_, i) => 35 + i * 0.0001);

@@ -127,11 +127,13 @@ function ArchiveExport({
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [task, setTask] = useState<WorkTask>();
-  const [validTolerance, setValidTolerance] = useState(true);
-  const canExport =
-    !!archive && validTolerance && options.collection?.categories.length !== 0;
+  const canExport = !!archive && options.collection?.categories.length !== 0;
   async function exportTracks() {
     setBusy(true);
+    if (options.collection)
+      void queryClient.cancelQueries({
+        queryKey: ["collection-sizes", archive],
+      });
     setError("");
     setTask(undefined);
     try {
@@ -164,8 +166,8 @@ function ArchiveExport({
   return (
     <>
       <ExportOptions
+        entries={entries}
         options={options}
-        onToleranceValidityChange={setValidTolerance}
         onOptionsChange={(value) => setOptions((old) => ({ ...old, ...value }))}
         zip={operation === "archive:backup"}
         busy={busy}

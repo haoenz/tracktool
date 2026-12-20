@@ -216,7 +216,7 @@ export class BusinessRunner implements WorkRunner {
     }
     const config = await this.config.load(),
       xml = new XmlWorkers(),
-      archive = new ArchiveClient();
+      archive = new ArchiveClient(this.files.collectionCache);
     const ctx = createContext({ config, mode, signal, report, xml }),
       kmlFiles = new ScopedKmlFiles(this.files),
       kml = new KmlService(kmlFiles, xml, archive);

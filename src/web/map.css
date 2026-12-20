@@ -224,6 +224,12 @@
 .settings-group > legend {
   margin-bottom: 6px;
   padding: 0;
+}
+.settings-group > legend,
+.settings-field-label,
+.print-panel > label,
+.list-filter-fields label,
+.list-location-filter .filter-category {
   color: var(--foreground);
   font-size: 12px;
   font-weight: 600;
@@ -240,9 +246,13 @@
   font-weight: 600;
   letter-spacing: 0.02em;
 }
-/* Third level: the individual feature rows inside a category. */
 .settings-choice-label {
   margin: 0;
+}
+.settings-choice-label,
+.settings-layer-name,
+.settings-layer-options > label,
+.export-categories .ui-checkbox label {
   color: var(--foreground);
   font-size: 12px;
   font-weight: 400;
@@ -274,9 +284,6 @@
 .settings-field-label {
   display: block;
   margin-bottom: 6px;
-  color: var(--foreground);
-  font-size: 12px;
-  font-weight: 600;
 }
 .export-scope {
   display: grid;
@@ -292,7 +299,8 @@
   gap: 12px;
   font-size: 0.875rem;
 }
-.export-field > label,
+.lightweight-field > .settings-field-label,
+.export-field > .settings-field-label,
 .export-scope .settings-field-label {
   margin: 0;
 }
@@ -1204,10 +1212,6 @@ button.settings-layer-toggle:focus-visible {
   display: grid;
   gap: 8px;
 }
-.list-filter-fields label {
-  display: block;
-  font-weight: 500;
-}
 .list-filter-dates {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1296,9 +1300,6 @@ button.settings-layer-toggle:focus-visible {
   display: flex;
   align-items: center;
   gap: 12px;
-}
-.list-location-filter .filter-category {
-  font-weight: 500;
 }
 .list-location-filter .filter-result {
   flex: 1;

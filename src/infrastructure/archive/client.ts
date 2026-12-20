@@ -9,6 +9,10 @@ import { Worker } from "node:worker_threads";
 import type { MapStore } from "../../services/map-service.js";
 import type { Catalog, CatalogSummary } from "../../shared/map.js";
 import type { ErrorInfo } from "../../shared/contracts.js";
+import type {
+  CollectionSizeRequest,
+  CollectionSizes,
+} from "../../shared/collection-export.js";
 import { AppError, checkCancelled } from "../../domain/errors.js";
 import type { EditApply, TrackDetail } from "../../shared/track-edit.js";
 import type { TaskLease } from "../../services/work-ports.js";
@@ -26,12 +30,13 @@ export type QueuedEdit = {
   lease: TaskLease;
 };
 type Request = {
+  selection?: CollectionSizeRequest;
   edit?: QueuedEdit;
   detail?: Parameters<typeof trackDetail>;
   operationId?: string;
   rollback?: RollbackApply;
   output?: string;
-  cancelPush?: Int32Array<SharedArrayBuffer>;
+  cancelFlag?: Int32Array<SharedArrayBuffer>;
   op: string;
   request?: ArchiveRequest;
   push?: { entries: ArchiveInput[]; tags: PreviewTag[] };
@@ -49,6 +54,7 @@ type Job = {
   timer?: ReturnType<typeof setTimeout>;
 };
 export class ArchiveClient implements MapStore {
+  constructor(private readonly cacheDir?: string) {}
   private worker?: Worker;
   private stopping?: Promise<number>;
   private active?: Job;
@@ -75,8 +81,8 @@ export class ArchiveClient implements MapStore {
       job.abort = () => {
         if (this.active === job) {
           // Let the transaction report which side of COMMIT won the race.
-          if (job.request.cancelPush) {
-            Atomics.store(job.request.cancelPush, 0, 1);
+          if (job.request.cancelFlag) {
+            Atomics.store(job.request.cancelFlag, 0, 1);
             return;
           }
           if (
@@ -116,6 +122,7 @@ export class ArchiveClient implements MapStore {
       // File workers must not inherit a caller's --input-type/eval/loader flags.
       const worker = new Worker(new URL("./worker.js", import.meta.url), {
         execArgv: [],
+        workerData: { cacheDir: this.cacheDir },
       });
       this.worker = worker;
       worker.on(
@@ -147,7 +154,13 @@ export class ArchiveClient implements MapStore {
       current.request.op !== "edit-apply" &&
       current.request.request?.kind !== "backup"
     )
-      current.timer = setTimeout(() => current.abort(), 120_000);
+      current.timer = setTimeout(
+        () => current.abort(),
+        current.request.op === "collection-sizes" ||
+          current.request.request?.kind === "rebuild"
+          ? 30 * 60_000
+          : 120_000,
+      );
     this.worker.postMessage({ id: current.id, ...current.request });
   }
   private finish(error?: unknown, value?: unknown, drain = true) {
@@ -175,12 +188,27 @@ export class ArchiveClient implements MapStore {
     );
   }
   execute(request: ArchiveRequest, signal?: AbortSignal) {
-    const cancelPush =
-      request.kind === "push"
+    const cancelFlag =
+      request.kind === "push" || request.kind === "rebuild"
         ? new Int32Array(new SharedArrayBuffer(4))
         : undefined;
     return this.call<ArchiveResult>(
-      { op: "write", request, cancelPush },
+      { op: "write", request, cancelFlag },
+      signal,
+    );
+  }
+  collectionSizes(
+    path: string,
+    selection: CollectionSizeRequest,
+    signal?: AbortSignal,
+  ) {
+    return this.call<CollectionSizes>(
+      {
+        op: "collection-sizes",
+        path,
+        selection,
+        cancelFlag: new Int32Array(new SharedArrayBuffer(4)),
+      },
       signal,
     );
   }
@@ -237,7 +265,7 @@ export class ArchiveClient implements MapStore {
     for (const job of [...this.queue]) job.abort();
     if (
       (this.active?.request.request?.kind === "backup" ||
-        this.active?.request.cancelPush) &&
+        this.active?.request.cancelFlag) &&
       this.worker
     ) {
       const worker = this.worker;

@@ -15,8 +15,8 @@ export const xmlText = (s: string) =>
     .replaceAll(">", "&gt;")
     .replaceAll('"', "&quot;")
     .replaceAll("'", "&apos;");
-export const kmlRoot = (body: string) =>
-  `<?xml version="1.0" encoding="utf-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">${body}</kml>`;
+export const kmlOpening = `<?xml version="1.0" encoding="utf-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2">`;
+export const kmlRoot = (body: string) => kmlOpening + body + "</kml>";
 export function distance(a: [number, number], b: [number, number]): number {
   return GeographicLib.Geodesic.WGS84.Inverse(a[1], a[0], b[1], b[0]).s12!;
 }
