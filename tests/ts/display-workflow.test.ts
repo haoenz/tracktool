@@ -837,6 +837,28 @@ it("simplifies each collection segment in meters and keeps original aligned samp
       });
     }
   }
+  for (const rdpToleranceMeters of [0, 12.5, 0]) {
+    const result = await f.writer.execute({
+      kind: "rebuild",
+      database: f.file,
+      output: path.join(f.dir, "rdp-light"),
+      entries: [entry],
+      collection: {
+        singlePlacemark: true,
+        lightweight: true,
+        categories: ["Flight"],
+        rdpToleranceMeters,
+      },
+    });
+    expect(result.warnings).toEqual([]);
+    const xml = readFileSync(result.paths![0]!, "utf8");
+    expect(xml).toContain(
+      rdpToleranceMeters
+        ? ">179.999,0 -179.999,0<"
+        : ">179.999,0 180,0.0001 -179.999,0<",
+    );
+    expect(xml).toContain(rdpToleranceMeters ? ">2,0 4,0<" : ">2,0 3,0 4,0<");
+  }
   expect(Buffer.from(f.store.readBytes(f.file, entry))).toEqual(source);
 });
 it("opts into segment-linked Placemark samples in a single Placemark and preserves them on re-export", async () => {

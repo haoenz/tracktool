@@ -1,3 +1,4 @@
+import { collectionMarkup } from "../../shared/lightweight-kml.js";
 import {
   closeSync,
   fsyncSync,
@@ -33,11 +34,6 @@ import { exportDisplay, lightweightLines } from "./display-export.js";
 import { CollectionCache, type Part } from "./collection-cache.js";
 import { ExportMembers, exportRows, type Row } from "./export-members.js";
 
-const styles: Record<Category, [string, string]> = {
-  Default: ["普通行程", "ff2257ff"],
-  Train: ["火车行程", "ff413830"],
-  Flight: ["飞机行程", "1ab5ad00"],
-};
 type Preparation = {
   cacheDir?: string;
   capacityMiB?: number;
@@ -201,10 +197,7 @@ class Collections {
     options?: CollectionOptions,
   ) {
     const rows = this.rows.filter((row) => row.category === category);
-    const [name, color] = styles[category];
-    const style = `<LineStyle><color>${color}</color><width>3</width></LineStyle>`;
-    const placemark = `<Placemark><name>${name}</name><Style>${style}</Style>`;
-    const end = "</MultiGeometry></Placemark></Document></kml>";
+    const { name, style, placemark, opening, end } = collectionMarkup(category);
     const folders = new Map<string, string>();
     if (classic) {
       const parts = classicParts();
@@ -229,9 +222,7 @@ class Collections {
       classic.append(end);
     }
     if (!light && !regular) return;
-    light?.append(
-      `<?xml version="1.0" encoding="UTF-8"?><kml xmlns="${namespaces.kml}"><Document>${placemark}<MultiGeometry>`,
-    );
+    light?.append(opening);
     regular?.append(
       `${kmlOpening}<Folder><name>${name}</name><Style id="${category}">${style}</Style>`,
     );
@@ -271,8 +262,13 @@ class Collections {
           if (light)
             this.tryRow(row, light, () => {
               light.append(
-                options?.keepAltitude
-                  ? lightweightLines(this.db, row.path, true)
+                options?.keepAltitude || options?.rdpToleranceMeters
+                  ? lightweightLines(
+                      this.db,
+                      row.path,
+                      !!options.keepAltitude,
+                      options.rdpToleranceMeters,
+                    )
                   : (projected ?? this.members.lightweight(row, light.writing)),
               );
             });

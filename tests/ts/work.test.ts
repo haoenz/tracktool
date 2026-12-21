@@ -899,6 +899,21 @@ it("measures both KML layouts in bytes for the same selection without creating e
   ])
     await expect(call(route, invalid)).rejects.toThrow();
 });
+it("accepts meter-based simplification for lightweight files", () => {
+  expect(
+    WorkRequestSchema.safeParse({
+      operation: "archive:rebuild",
+      options: {
+        collection: {
+          singlePlacemark: true,
+          lightweight: true,
+          categories: ["Train"],
+          rdpToleranceMeters: 5,
+        },
+      },
+    }).success,
+  ).toBe(true);
+});
 it("rejects empty, duplicate and unknown collection choices", () => {
   for (const collection of [
     { singlePlacemark: true, categories: [] },
@@ -912,12 +927,6 @@ it("rejects empty, duplicate and unknown collection choices", () => {
       categories: ["Train"],
       lightweight: true,
       includePlacemarkSamples: true,
-    },
-    {
-      singlePlacemark: true,
-      categories: ["Train"],
-      lightweight: true,
-      rdpToleranceMeters: 1,
     },
     ...[-1, NaN, Infinity, "10"].map((rdpToleranceMeters) => ({
       singlePlacemark: true,

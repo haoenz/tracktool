@@ -72,11 +72,9 @@ const collectionOptions = z
   .refine(
     (o) =>
       o.lightweight
-        ? o.singlePlacemark &&
-          !o.includePlacemarkSamples &&
-          !o.rdpToleranceMeters
+        ? o.singlePlacemark && !o.includePlacemarkSamples
         : !o.keepAltitude,
-    "轻量化仅支持单个地标，不能同时导出逐点数据或简化轨迹。保留海拔选项仅用于轻量化导出。",
+    "轻量化仅支持单个地标，不能同时导出逐点数据。保留海拔选项仅用于轻量化导出。",
   );
 export type CollectionOptions = z.infer<typeof collectionOptions>;
 

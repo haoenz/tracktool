@@ -1,5 +1,5 @@
 import type Database from "better-sqlite3";
-import type { TrackSegment } from "../../domain/trackdata.js";
+import { lightweightLine } from "../../shared/lightweight-kml.js";
 import type { TrackReference } from "../../shared/track-reference.js";
 import type { PlacemarkSamples } from "../xml/placemark-samples.js";
 import {
@@ -45,33 +45,34 @@ export function exportDisplay(
   );
 }
 
-function lightweightLine(segment: TrackSegment, keepAltitude: boolean) {
-  const { longitude, latitude, altitude } = segment;
-  const points: string[] = [];
-  for (let i = 0; i < longitude.length; i++) {
-    const height = keepAltitude ? altitude?.[i] : undefined;
-    const xy = `${longitude[i]},${latitude[i]}`;
-    const point = Number.isFinite(height) ? `${xy},${height}` : xy;
-    if (point !== points.at(-1)) points.push(point);
-  }
-  // A stationary segment still needs two vertices to be a KML LineString.
-  if (points.length === 1) points.push(points[0]!);
-  return `<LineString><coordinates>${points.join(" ")}</coordinates></LineString>`;
-}
-
 export function lightweightLines(
   db: Database.Database,
   entry: string,
   keepAltitude: boolean,
+  tolerance = 0,
 ) {
   const { raw, segments, settings } = displayInput(db, entry);
   const source = withDocument(raw, (doc) => readTrackData(doc));
-  return viewLines(displayed(source, segments, settings).view, keepAltitude);
+  return viewLines(
+    displayed(source, segments, settings).view,
+    keepAltitude,
+    tolerance,
+  );
 }
 
-export function viewLines(view: DisplayView, keepAltitude = false) {
-  const lines = view.segments.map((segment) =>
-    lightweightLine(segment, keepAltitude),
+export function viewLines(
+  view: DisplayView,
+  keepAltitude = false,
+  tolerance = 0,
+) {
+  const lines = view.segments.map(
+    (segment) =>
+      lightweightLine(
+        segment.longitude,
+        segment.latitude,
+        tolerance,
+        keepAltitude ? segment.altitude : null,
+      ).xml,
   );
   for (const edge of view.connections) {
     const coordinates = edge.coordinates
