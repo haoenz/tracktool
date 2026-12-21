@@ -118,7 +118,7 @@ export class MapResources {
     const workers = setting("TRACKTOOL_MAP_DOWNLOADS", 8, 1, 32),
       capacity =
         (options.cacheMiB ??
-          setting("TRACKTOOL_MAP_CACHE_MIB", 1024, 1, 16384)) *
+          setting("TRACKTOOL_MAP_CACHE_MIB", 1024, 0, 4096)) *
         1024 *
         1024;
     const limits: Record<string, number> = {

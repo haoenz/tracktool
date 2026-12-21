@@ -596,8 +596,185 @@ it.each([
     expect(await readFile(permanent, "utf8")).toBe("permanent file");
   },
 );
-it("measures both KML layouts in bytes for the same selection without creating exports", async () => {
+it("reports a read-only export cache setting when the server cannot save it", async () => {
+  const app = await createApp({
+    configStore: { load: async () => ({ export_cache_enabled: false }) },
+    access: { publicOrigin: "https://tracktool.test" },
+    token: "work-test",
+  });
+  cleanup.push(() => app.close());
+  const url = "/api/settings/export-cache";
+  const headers = { host: "tracktool.test", "X-Tracktool-Token": "work-test" };
+  expect((await app.inject({ url, headers })).json()).toEqual({
+    enabled: false,
+    capacityMiB: 512,
+    readOnly: true,
+  });
+  const result = await app.inject({
+    url,
+    headers,
+    method: "POST",
+    payload: { enabled: true },
+  });
+  expect(result.statusCode).toBe(403);
+  expect(result.json().error.message).toContain("无法在网页修改");
+});
+
+it("toggles the shared export cache without restarting or changing on-demand results", async () => {
+  const { dir, config, call, settled } = await server();
+  const route = "/api/settings/export-cache";
+  expect(await call(route)).toEqual({
+    enabled: true,
+    capacityMiB: 512,
+    readOnly: false,
+  });
+  for (const body of [
+    {},
+    { enabled: 0 },
+    { capacityMiB: -1 },
+    { capacityMiB: 3073 },
+    { capacityMiB: 4097 },
+    { capacityMiB: 1.1 },
+    { capacityMiB: "1" },
+    { capacityMiB: 1, enabled: true },
+    { enabled: "false" },
+    { enabled: false, archive_path: dir },
+  ])
+    await expect(call(route, body)).rejects.toThrow();
+  expect(await call(route, { enabled: false })).toEqual({
+    enabled: false,
+    capacityMiB: 512,
+    readOnly: false,
+  });
+  expect(JSON.parse(await readFile(config, "utf8")).export_cache_enabled).toBe(
+    false,
+  );
+  const entries = ["Default/2026-10-01 中文.kml"];
+  const categories = ["Default"];
+  const cache = path.join(
+    dir,
+    "state",
+    "collection-cache",
+    "collections-v1.sqlite3",
+  );
+  const prepare = "/api/work/prepare-export";
+  const compare = () =>
+    call<CollectionSizes>("/api/work/collection-sizes", {
+      categories,
+      entries,
+    });
+  await call(prepare, { entries });
+  await expect(call(prepare, { entries: [] })).rejects.toThrow();
+  const sizes = await compare();
+  expect(sizes.matched).toBe(1);
+  expect(existsSync(cache)).toBe(false);
+  for (const lightweight of [undefined, false, true]) {
+    const plan = await call<WorkTask>(
+      "/api/work/preview",
+      lightweight === undefined
+        ? { operation: "archive:backup", options: { entries } }
+        : {
+            operation: "archive:rebuild",
+            options: {
+              entries,
+              collection: {
+                categories,
+                lightweight,
+                singlePlacemark: lightweight,
+              },
+            },
+          },
+    );
+    expect((await settled(plan.id)).status).toBe("succeeded");
+    const applied = await call<WorkTask>(
+      `/api/work/tasks/${plan.id}/apply`,
+      {},
+    );
+    const task = await settled(applied.id);
+    expect(task.status).toBe("succeeded");
+    expect(task.output!.paths).toHaveLength(1);
+    const { size } = await stat(task.output!.paths[0]!);
+    if (lightweight === undefined) expect(size).toBeGreaterThan(0);
+    else
+      expect(size).toBe(
+        lightweight ? sizes.lightweightBytes : sizes.regularBytes,
+      );
+    expect(existsSync(cache)).toBe(false);
+  }
+  await call(route, { enabled: true });
+  await call(prepare, { entries });
+  expect(existsSync(cache)).toBe(true);
+  expect(await compare()).toEqual(sizes);
+  await call(route, { enabled: false });
+  expect(await call(route, { capacityMiB: 1 })).toEqual({
+    enabled: false,
+    capacityMiB: 1,
+    readOnly: false,
+  });
+  expect(JSON.parse(await readFile(config, "utf8")).export_cache_mib).toBe(1);
+  const db = new Database(cache);
+  db.exec(`INSERT INTO fragments (archive,entry,source,light,bytes,checksum,stamp,used,payload)
+    VALUES ('old','old','old',0,2000000,'','',0,zeroblob(2000000))`);
+  db.close();
+  const saved = await readFile(cache);
+  expect(saved.length).toBeGreaterThan(1024 * 1024);
+  await call(prepare, {
+    entries,
+    encoding: { format: "zip-zstd", compression: "normal" },
+  });
+  expect(await compare()).toEqual(sizes);
+  expect((await readFile(cache)).equals(saved)).toBe(true);
+  await call(route, { enabled: true });
+  expect(await compare()).toEqual(sizes);
+  expect((await stat(cache)).size).toBeLessThanOrEqual(1024 * 1024);
+  await expect(
+    call(prepare, { entries: ["Default/missing.kml"] }),
+  ).rejects.toThrow("已不存在");
+});
+
+it("prepares selected ZIP members without creating exports and shares them with the size comparison", async () => {
   const { dir, archive, call } = await server();
+  const database = path.join(archive, "archive.sqlite3");
+  const entries = ["Default/2026-10-01 中文.kml"];
+  const route = "/api/work/prepare-export";
+  const encoding = { format: "zip-zstd", compression: "normal" } as const;
+  const exportsDir = path.join(dir, "state", "exports");
+  expect(await call(route, { entries })).toEqual({ ok: true });
+  expect(await call(route, { entries, encoding })).toEqual({ ok: true });
+  expect(await readdir(exportsDir)).toEqual([]);
+  const client = new ArchiveClient(path.join(dir, "state", "collection-cache"));
+  cleanup.push(() => client.close());
+  expect(
+    (
+      await client.collectionSizes(database, {
+        categories: ["Default"],
+        entries,
+      })
+    ).matched,
+  ).toBe(1);
+  await client.execute({
+    kind: "backup",
+    database,
+    entries,
+    exportOptions: encoding,
+    temporary: true,
+    output: path.join(dir, "warm.zip"),
+  });
+  expect((await client.stats()).parses).toBe(0);
+  await expect(
+    call(route, { entries: ["Default/missing.kml"] }),
+  ).rejects.toThrow("已不存在");
+  for (const invalid of [
+    { entries: [] },
+    { output: dir },
+    { encoding: { ...encoding, format: "7zip" } },
+    { encoding: { ...encoding, compression: "slow" } },
+  ])
+    await expect(call(route, invalid)).rejects.toThrow();
+});
+
+it("measures both KML layouts in bytes for the same selection without creating exports", async () => {
+  const { dir, archive, call, settled } = await server();
   const route = "/api/work/collection-sizes";
   const database = path.join(archive, "archive.sqlite3");
   const entries = [
@@ -641,6 +818,66 @@ it("measures both KML layouts in bytes for the same selection without creating e
     );
   }
   expect((await client.stats()).parses).toBe(parses);
+  const selected = await call<CollectionSizes>(route, {
+    categories,
+    entries,
+    omitEmptyCategories: true,
+  });
+  expect(selected.matched).toBe(3);
+  expect(selected.regularBytes).toBeLessThan(result.regularBytes);
+  expect(selected.lightweightBytes).toBeLessThan(result.lightweightBytes);
+  for (const lightweight of [false, true]) {
+    const preview = await call<WorkTask>("/api/work/preview", {
+      operation: "archive:rebuild",
+      options: {
+        entries,
+        collection: {
+          categories,
+          singlePlacemark: lightweight,
+          lightweight,
+          omitEmptyCategories: true,
+        },
+      },
+    });
+    const planned = await settled(preview.id);
+    expect(planned.status).toBe("succeeded");
+    const applied = await call<WorkTask>(
+      `/api/work/tasks/${preview.id}/apply`,
+      {},
+    );
+    const done = await settled(applied.id);
+    expect(done.status).toBe("succeeded");
+    const files = done.output!.paths;
+    expect(files).toEqual(planned.output!.paths);
+    expect(files.map((file) => path.basename(file))).toEqual(
+      ["Default", "Train"].map(
+        (kind) => kind + (lightweight ? ".Lightweight.kml" : ".kml"),
+      ),
+    );
+    const sizes = await Promise.all(files.map((file) => stat(file)));
+    expect(sizes.reduce((sum, file) => sum + file.size, 0)).toBe(
+      lightweight ? selected.lightweightBytes : selected.regularBytes,
+    );
+  }
+  const empty = { categories: ["Flight"], entries, omitEmptyCategories: true };
+  expect(await call(route, empty)).toMatchObject({
+    matched: 0,
+    regularBytes: 0,
+    lightweightBytes: 0,
+  });
+  await expect(
+    client.execute({
+      kind: "rebuild",
+      database,
+      output: path.join(dir, "empty"),
+      entries,
+      collection: {
+        singlePlacemark: false,
+        omitEmptyCategories: true,
+        categories: ["Flight"],
+      },
+    }),
+  ).rejects.toThrow("没有可聚合导出的行程类别");
   expect(result.lightweightBytes).toBeLessThan(result.regularBytes);
   expect(await call(route, { categories: ["Train"] })).toMatchObject({
     matched: 2,

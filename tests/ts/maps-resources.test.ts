@@ -371,11 +371,15 @@ it("resizes the tile cache immediately using pending read recency", async () => 
     expect(cache.get("recent")).toBeUndefined();
     cache.put("oversized", Buffer.alloc(5));
     expect(cache.get("oversized")).toBeUndefined();
-    expect(() => cache.setCapacity(0)).toThrow();
+    expect(() => cache.setCapacity(-1)).toThrow();
     cache.setCapacity(12);
     cache.put("new", Buffer.alloc(8));
     expect(cache.get("old")).toBeDefined();
     expect(cache.get("new")).toHaveLength(8);
+    cache.setCapacity(0);
+    cache.put("more", Buffer.alloc(1));
+    expect(cache.get("new")).toBeUndefined();
+    expect(cache.get("more")).toBeUndefined();
   } finally {
     cache.close();
   }

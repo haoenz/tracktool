@@ -10,6 +10,7 @@ import type { MapStore } from "../../services/map-service.js";
 import type { Catalog, CatalogSummary } from "../../shared/map.js";
 import type { ErrorInfo } from "../../shared/contracts.js";
 import type {
+  ExportPreparation,
   CollectionSizeRequest,
   CollectionSizes,
 } from "../../shared/collection-export.js";
@@ -30,6 +31,7 @@ export type QueuedEdit = {
   lease: TaskLease;
 };
 type Request = {
+  preparation?: ExportPreparation;
   selection?: CollectionSizeRequest;
   edit?: QueuedEdit;
   detail?: Parameters<typeof trackDetail>;
@@ -54,7 +56,10 @@ type Job = {
   timer?: ReturnType<typeof setTimeout>;
 };
 export class ArchiveClient implements MapStore {
-  constructor(private readonly cacheDir?: string) {}
+  constructor(
+    private readonly cacheDir?: string,
+    readonly capacityMiB?: number,
+  ) {}
   private worker?: Worker;
   private stopping?: Promise<number>;
   private active?: Job;
@@ -122,7 +127,7 @@ export class ArchiveClient implements MapStore {
       // File workers must not inherit a caller's --input-type/eval/loader flags.
       const worker = new Worker(new URL("./worker.js", import.meta.url), {
         execArgv: [],
-        workerData: { cacheDir: this.cacheDir },
+        workerData: { cacheDir: this.cacheDir, capacityMiB: this.capacityMiB },
       });
       this.worker = worker;
       worker.on(
@@ -157,6 +162,7 @@ export class ArchiveClient implements MapStore {
       current.timer = setTimeout(
         () => current.abort(),
         current.request.op === "collection-sizes" ||
+          current.request.op === "prepare-export" ||
           current.request.request?.kind === "rebuild"
           ? 30 * 60_000
           : 120_000,
@@ -194,6 +200,21 @@ export class ArchiveClient implements MapStore {
         : undefined;
     return this.call<ArchiveResult>(
       { op: "write", request, cancelFlag },
+      signal,
+    );
+  }
+  prepareExport(
+    path: string,
+    preparation: ExportPreparation,
+    signal?: AbortSignal,
+  ) {
+    return this.call<void>(
+      {
+        op: "prepare-export",
+        path,
+        preparation,
+        cancelFlag: new Int32Array(new SharedArrayBuffer(4)),
+      },
       signal,
     );
   }

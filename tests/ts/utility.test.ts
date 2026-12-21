@@ -70,6 +70,12 @@ it("config set validates tag ownership, persists Unicode atomically and previews
   expect(value["track_tag.Train"]).toContain("散步");
   await store.set("auto_fill_locations", "off");
   expect((await store.load()).auto_fill_locations).toBe(false);
+  expect((await store.load()).export_cache_enabled).toBe(true);
+  await store.set("export_cache_enabled", "off");
+  await expect(store.set("export_cache_enabled", "invalid")).rejects.toThrow(
+    "必须是 true 或 false",
+  );
+  expect((await store.load()).export_cache_enabled).toBe(false);
   await expect(store.set("unknown-setting", "off")).rejects.toThrow();
   await expect(store.set("unknown", "x")).rejects.toThrow();
   expect(JSON.parse(readFileSync(file, "utf8"))["track_tag.Train"]).toContain(

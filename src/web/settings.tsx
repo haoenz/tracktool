@@ -2,6 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ChevronRight, LogOut, Map, Route, Server } from "lucide-react";
 import { Button, Select } from "./components/controls.js";
 import { PanelHeader } from "./components/panel-header.js";
+import { ExportCacheControl } from "./export-cache-settings.js";
 import { TileCacheControl } from "./tile-cache-settings.js";
 import { useTheme } from "./theme.js";
 
@@ -52,7 +53,13 @@ export default function Settings({
       ) : section?.id === "tracks" ? (
         <>{tracks ?? <p>地图资源就绪后可调整轨迹样式。</p>}</>
       ) : section?.id === "server" ? (
-        <TileCacheControl />
+        <>
+          <p className="mt-4 text-sm text-muted-foreground">
+            两项缓存合计最多 4096 MiB。设为 0 可停用该项缓存。
+          </p>
+          <TileCacheControl />
+          <ExportCacheControl />
+        </>
       ) : (
         <>
           <div className="settings-appearance">

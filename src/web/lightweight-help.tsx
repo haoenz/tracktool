@@ -12,6 +12,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "./components/ui/popover.js";
+import { useExportCacheSettings } from "./export-cache-settings.js";
 import { useWorkspace } from "./workspace.js";
 
 function size(bytes: number) {
@@ -63,10 +64,16 @@ function Comparison({ data }: { data: CollectionSizes }) {
   );
 }
 
-function usePreparation(selection: CollectionSizeRequest, busy: boolean) {
+function usePreparation(
+  selection: CollectionSizeRequest,
+  busy: boolean,
+  requested: boolean,
+) {
+  const settings = useExportCacheSettings();
+  const active = requested || settings.data?.enabled === true;
   const { archive } = useWorkspace();
   return useQuery({
-    queryKey: ["collection-sizes", archive, selection],
+    queryKey: ["collection-sizes", archive, selection, active],
     queryFn: async ({ signal }) => {
       // Coalesce quick category changes before starting archive work.
       await new Promise((resolve) => setTimeout(resolve, 180));
@@ -78,7 +85,7 @@ function usePreparation(selection: CollectionSizeRequest, busy: boolean) {
       );
     },
     staleTime: Infinity,
-    enabled: !busy && !!archive && selection.categories.length > 0,
+    enabled: active && !busy && !!archive && selection.categories.length > 0,
     refetchOnWindowFocus: false,
     retry: false,
     gcTime: 0,
@@ -122,8 +129,8 @@ export function LightweightHelp({
   lightweight: boolean;
   selection: CollectionSizeRequest;
 }) {
-  const query = usePreparation(selection, busy);
   const [open, setOpen] = useState(false);
+  const query = usePreparation(selection, busy, open && lightweight);
   const label = lightweight ? "查看节省空间" : "轻量化说明";
   return (
     <Popover open={open} onOpenChange={setOpen}>

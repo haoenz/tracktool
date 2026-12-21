@@ -793,6 +793,82 @@ test("map content hides inherited controls and lists every feature category", as
   ).toBeChecked();
 });
 
+test("export cache setting persists, rolls back on failure and keeps size previews on demand", async ({
+  page,
+  request,
+}) => {
+  const path = "/api/settings/export-cache";
+  const headers = { "X-Tracktool-Token": "e2e" };
+  const server = page.getByRole("button", { name: "服务端配置", exact: true });
+  const control = page.getByRole("switch", {
+    name: "轨迹导出缓存",
+    exact: true,
+  });
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/map?panel=settings");
+    await server.click();
+    await expect(control).toBeChecked();
+    await page.route("**" + path, (route) => route.fulfill({ status: 503 }), {
+      times: 1,
+    });
+    await control.press("Space");
+    await expect(page.getByRole("alert")).toContainText("503");
+    await expect(control).toBeChecked();
+    await control.click();
+    await expect(control).not.toBeChecked();
+    await expect(control).toBeEnabled();
+    const capacity = page.getByRole("spinbutton", {
+      name: "轨迹导出缓存上限（MiB）",
+    });
+    const save = page.getByRole("button", { name: "保存导出缓存上限" });
+    await expect(capacity).toHaveValue("512");
+    await capacity.fill("-1");
+    await expect(save).toBeDisabled();
+    await capacity.fill("3073");
+    await save.click();
+    await expect(page.getByRole("alert")).toContainText("3072 MiB");
+    await capacity.fill("64");
+    await save.click();
+    await expect(page.getByText("导出缓存上限已保存")).toBeVisible();
+    await page.reload();
+    await server.click();
+    await expect(control).toBeEnabled();
+    await expect(control).not.toBeChecked();
+    await expect(capacity).toHaveValue("64");
+
+    const calls: string[] = [];
+    page.on("request", (req) => {
+      const url = new URL(req.url());
+      if (
+        ["/api/work/prepare-export", "/api/work/collection-sizes"].includes(
+          url.pathname,
+        )
+      )
+        calls.push(url.pathname);
+    });
+    const settings = page.waitForResponse("**" + path);
+    await page.goto("/map?panel=export&format=zip");
+    expect((await (await settings).json()).enabled).toBe(false);
+    await page.waitForTimeout(350);
+    await page.getByRole("combobox", { name: "导出类型" }).click();
+    await page.getByRole("option", { name: "聚合KML" }).click();
+    await page.getByRole("checkbox", { name: "轻量化", exact: true }).check();
+    await page.waitForTimeout(350);
+    expect(calls).toEqual([]);
+    await page.getByRole("button", { name: "查看节省空间" }).click();
+    await expect(
+      page.getByRole("dialog", { name: "查看节省空间" }),
+    ).toContainText("普通导出");
+    expect(calls).toEqual(["/api/work/collection-sizes"]);
+  } finally {
+    await request.post(path, { headers, data: { capacityMiB: 512 } });
+    expect(
+      (await request.post(path, { headers, data: { enabled: true } })).ok(),
+    ).toBe(true);
+  }
+});
+
 for (const width of [1280, 390]) {
   test(`tile cache capacity persists at ${width}px`, async ({
     page,

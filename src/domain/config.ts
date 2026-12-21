@@ -1,3 +1,8 @@
+import { CACHE_LIMIT_MIB } from "../shared/cache-capacity.js";
+import {
+  DEFAULT_EXPORT_CACHE_MIB,
+  ExportCacheCapacitySchema,
+} from "../shared/collection-export.js";
 import { TileCacheCapacitySchema } from "../shared/tile-cache.js";
 import type { PublicConfig } from "../shared/contracts.js";
 import {
@@ -11,6 +16,8 @@ export type ConfigData = Record<string, unknown>;
 export const DEFAULTS: ConfigData = {
   log_level: "INFO",
   map_cache_mib: 1024,
+  export_cache_enabled: true,
+  export_cache_mib: DEFAULT_EXPORT_CACHE_MIB,
   archive_path: "",
   auto_fill_locations: true,
   google_api_key: "",
@@ -34,6 +41,47 @@ export function parseBool(value: unknown): boolean | undefined {
   if (["true", "on", "yes", "1"].includes(text)) return true;
   if (["false", "off", "no", "0"].includes(text)) return false;
   return undefined;
+}
+// Existing settings can exceed the new budget. Keep the tile allocation
+// (including any environment override) first, then use the remaining space.
+export function cacheCapacities(config: ConfigData, tileOverride?: string) {
+  const bounded = (value: unknown, fallback: number) => {
+    const n = Number(value);
+    return Number.isInteger(n) && n >= 0
+      ? Math.min(n, CACHE_LIMIT_MIB)
+      : fallback;
+  };
+  const map_cache_mib = bounded(tileOverride ?? config.map_cache_mib, 1024);
+  const export_cache_mib = Math.min(
+    bounded(config.export_cache_mib, DEFAULT_EXPORT_CACHE_MIB),
+    CACHE_LIMIT_MIB - map_cache_mib,
+  );
+  return { map_cache_mib, export_cache_mib };
+}
+
+export function checkCacheCapacity(
+  config: ConfigData,
+  key: "map_cache_mib" | "export_cache_mib",
+  value: number,
+  tileOverride?: string,
+) {
+  const current = cacheCapacities(config, tileOverride);
+  const other =
+    key === "map_cache_mib" ? current.export_cache_mib : current.map_cache_mib;
+  if (value + other > CACHE_LIMIT_MIB)
+    throw new AppError(
+      "USER_INPUT",
+      `两项缓存合计不能超过 ${CACHE_LIMIT_MIB} MiB，当前此项最多可设为 ${CACHE_LIMIT_MIB - other} MiB`,
+    );
+}
+
+export function exportCacheSettings(config: ConfigData, tileOverride?: string) {
+  const capacityMiB = cacheCapacities(config, tileOverride).export_cache_mib;
+  return {
+    enabled:
+      capacityMiB > 0 && (parseBool(config.export_cache_enabled) ?? true),
+    capacityMiB,
+  };
 }
 export function parseTagSpec(spec: string): { sign: string; names: string[] } {
   const sign = /^[+-]/.test(spec) ? spec[0]! : "";
@@ -100,10 +148,20 @@ export function changeTagList(
 export function normalizeScalar(key: string, value: string): unknown {
   if (!Object.hasOwn(DEFAULTS, key))
     throw new AppError("USER_INPUT", `未知的配置项：${key}`);
-  if (key === "map_cache_mib") {
-    const parsed = TileCacheCapacitySchema.safeParse(Number(value));
+  if (key === "export_cache_mib") {
+    const parsed = ExportCacheCapacitySchema.safeParse(
+      value.trim() ? Number(value) : NaN,
+    );
     if (!parsed.success)
-      throw new AppError("USER_INPUT", "瓦片缓存容量需为 1–16384 MiB 的整数");
+      throw new AppError("USER_INPUT", "导出缓存容量需为 0–4096 MiB 的整数");
+    return parsed.data;
+  }
+  if (key === "map_cache_mib") {
+    const parsed = TileCacheCapacitySchema.safeParse(
+      value.trim() ? Number(value) : NaN,
+    );
+    if (!parsed.success)
+      throw new AppError("USER_INPUT", "瓦片缓存容量需为 0–4096 MiB 的整数");
     return parsed.data;
   }
   if (key === "log_level") {
@@ -112,7 +170,7 @@ export function normalizeScalar(key: string, value: string): unknown {
       throw new AppError("USER_INPUT", `未知的日志级别：${value}`);
     return parsed.data;
   }
-  if (key === "auto_fill_locations") {
+  if (key === "auto_fill_locations" || key === "export_cache_enabled") {
     const parsed = parseBool(value);
     if (parsed === undefined)
       throw new AppError("USER_INPUT", `${key} 必须是 true 或 false`);

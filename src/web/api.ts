@@ -126,7 +126,7 @@ export async function downloadWorkFiles(
   }
 }
 
-export async function downloadWorkFile(
+async function downloadWorkFile(
   task: import("../shared/work.js").WorkTask,
   index: number,
   name: string,

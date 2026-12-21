@@ -47,12 +47,22 @@ it("validates, persists and applies cache settings without downloading map resou
       capacityMiB: 1024,
       readOnly: false,
     });
-    for (const capacityMiB of [0, -1, 1.5, 16385, "512", null])
+    for (const capacityMiB of [-1, 1.5, 3585, 4097, "512", null])
       expect((await server.call({ capacityMiB })).status).toBe(400);
     expect((await server.call({ capacityMiB: 1 }, "wrong")).status).toBe(403);
     expect(
       (await server.call({ capacityMiB: 2, archive_path: dir })).status,
     ).toBe(400);
+    expect((await server.call({ capacityMiB: 3584 })).status).toBe(200);
+    await expect(store.set("export_cache_mib", "513")).rejects.toThrow(
+      "512 MiB",
+    );
+    await store.set("export_cache_mib", "0");
+    expect((await server.call({ capacityMiB: 4096 })).status).toBe(200);
+    expect((await server.call({ capacityMiB: 0 })).status).toBe(200);
+    await store.set("export_cache_mib", "4096");
+    expect((await server.call({ capacityMiB: 1 })).status).toBe(400);
+    await store.set("export_cache_mib", "512");
     expect((await server.call({ capacityMiB: 2 })).status).toBe(200);
     resources!.tiles.put("a", Buffer.alloc(700_000), 1);
     resources!.tiles.put("b", Buffer.alloc(700_000), 2);
@@ -87,6 +97,9 @@ it("validates, persists and applies cache settings without downloading map resou
       readOnly: true,
     });
     expect((await server.call({ capacityMiB: 2 })).status).toBe(403);
+    await expect(store.set("export_cache_mib", "4033")).rejects.toThrow(
+      "4032 MiB",
+    );
     expect(fetcher).not.toHaveBeenCalled();
   } finally {
     await server.app.close();

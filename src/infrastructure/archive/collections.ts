@@ -25,69 +25,25 @@ import { filenameDate, memberDate } from "../../domain/archive.js";
 import { AppError } from "../../domain/errors.js";
 import { kmlOpening, xmlText } from "../../domain/kml-edit.js";
 import { syncDirectory, temporary } from "../durable-files.js";
-import { PARSER_VERSION } from "../track-index.js";
 import type { PlacemarkSamples } from "../xml/placemark-samples.js";
 import { DISPLAY_NS } from "../xml/display-metadata.js";
 import { namespaces, withDocument } from "../xml/document.js";
 import { readTransaction, snapshot, transaction } from "./database.js";
 import { exportDisplay, lightweightLines } from "./display-export.js";
-import { CollectionCache } from "./collection-cache.js";
-import { hashJson } from "./identity.js";
-import { DISPLAY_VERSION } from "./presentation.js";
+import { CollectionCache, type Part } from "./collection-cache.js";
+import { ExportMembers, exportRows, type Row } from "./export-members.js";
 
 const styles: Record<Category, [string, string]> = {
   Default: ["普通行程", "ff2257ff"],
   Train: ["火车行程", "ff413830"],
   Flight: ["飞机行程", "1ab5ad00"],
 };
-type Row = {
-  id: string;
-  path: string;
-  category: Category | null;
-  version_id: string;
-  presentation_id: string;
-  sha256: string;
-  settings_sha256: string;
+type Preparation = {
+  cacheDir?: string;
+  capacityMiB?: number;
+  check?: () => void;
 };
-type Preparation = { cacheDir?: string; check?: () => void };
 type Sink = (content: string | Buffer) => void;
-
-function collectionRows(
-  db: Database.Database,
-  cache: CollectionCache | undefined,
-  selected?: string[],
-  check?: () => void,
-) {
-  const all = db
-    .prepare(
-      `SELECT id,path,category,version_id,presentation_id,sha256,settings_sha256
-    FROM active_archive_entries ORDER BY path`,
-    )
-    .all() as Row[];
-  const requested = selected && new Set(selected);
-  const rows = requested ? all.filter((row) => requested.has(row.path)) : all;
-  if (requested && (!requested.size || rows.length !== requested.size))
-    throw new AppError(
-      "USER_INPUT",
-      "部分所选轨迹已不存在，请返回列表重新选择",
-    );
-  const sources = new Map<string, string>();
-  if (cache) {
-    const { archive_id } = db
-      .prepare("SELECT archive_id FROM archive_meta")
-      .get() as { archive_id: string };
-    // Bump the fragment version when either web serializer changes.
-    for (const [index, row] of all.entries()) {
-      if (index % 256 === 255) check?.();
-      sources.set(
-        row.id,
-        hashJson([1, PARSER_VERSION, DISPLAY_VERSION, archive_id, row]),
-      );
-    }
-    cache.prune(sources);
-  }
-  return { rows, sources };
-}
 
 const serialize = (nodes: XmlNode[]) =>
   nodes
@@ -171,17 +127,16 @@ type Layouts = { regular?: Output; light?: Output; classic?: Output };
 class Collections {
   readonly warnings: string[] = [];
   readonly rows: Row[];
-  private readonly sources: Map<string, string>;
+  private readonly members: ExportMembers;
   constructor(
     private readonly db: Database.Database,
-    private readonly cache: CollectionCache | undefined,
+    cache: CollectionCache | undefined,
     selected?: string[],
     private readonly check?: () => void,
   ) {
-    const { rows, sources } = collectionRows(db, cache, selected, check);
-    this.rows = rows;
-    this.sources = sources;
-    for (const row of rows)
+    this.members = new ExportMembers(db, cache, selected, check);
+    this.rows = this.members.rows;
+    for (const row of this.rows)
       if (!row.category)
         this.warnings.push(`Unclassified entry omitted: ${row.path}`);
   }
@@ -198,30 +153,44 @@ class Collections {
     }
   }
 
-  private member(
+  private regular(
     row: Row,
-    light: boolean,
     writing: boolean,
     options?: CollectionOptions,
+    withLight?: (part: Part) => void,
   ) {
-    const source = this.sources.get(row.id);
-    const cached = source && this.cache?.read(row.id, source, light, writing);
-    if (cached) return cached;
-    const xml = light
-      ? lightweightLines(this.db, row.path, options?.keepAltitude ?? false)
-      : withDocument(
-          exportDisplay(
+    const part = options?.rdpToleranceMeters
+      ? {
+          content: exportDisplay(
             this.db,
             row.path,
             undefined,
             true,
-            options?.rdpToleranceMeters,
+            options.rdpToleranceMeters,
           ),
-          (doc) => folder(row.path, doc.root.find("./*")),
-        );
-    const content = Buffer.from(xml);
-    if (source) this.cache?.write(row.id, source, light, content);
-    return { bytes: content.length, content };
+          body: undefined,
+        }
+      : this.members.complete(row, writing, withLight);
+    if (!part.body)
+      return withDocument(part.content!, (doc) =>
+        folder(row.path, doc.root.find("./*")),
+      );
+    const { offset, length, declarations } = part.body;
+    const name = path.basename(row.path, path.extname(row.path));
+    const opening = Buffer.from(
+      `<Folder${declarations}><name>${xmlText(name)}</name>`,
+    );
+    const closing = Buffer.from("</Folder>");
+    const bytes = opening.length + length + closing.length;
+    if (!writing) return { bytes };
+    return {
+      bytes,
+      content: Buffer.concat([
+        opening,
+        part.content!.subarray(offset, offset + length),
+        closing,
+      ]),
+    };
   }
 
   // Both layouts share the same wrappers in counting and writing mode. Prepare
@@ -277,21 +246,35 @@ class Collections {
       for (const [month, entries] of groups) {
         let monthOpen = false;
         for (const row of entries) {
-          if (light)
-            this.tryRow(row, light, () => {
-              light.append(this.member(row, true, light.writing, options));
-            });
+          let projected: Part | undefined;
           if (regular)
             this.tryRow(row, regular, () => {
               if (classic && !folders.has(row.id)) return;
               if (!month) filenameDate(row.path);
               const part = classic
                 ? folders.get(row.id)!
-                : this.member(row, false, regular.writing, options);
+                : this.regular(
+                    row,
+                    regular.writing,
+                    options,
+                    light
+                      ? (part) => {
+                          projected = part;
+                        }
+                      : undefined,
+                  );
               if (!yearOpen) regular.append(`<Folder><name>${year}</name>`);
               if (!monthOpen) regular.append(`<Document><name>${month}</name>`);
               monthOpen = yearOpen = true;
               regular.append(part);
+            });
+          if (light)
+            this.tryRow(row, light, () => {
+              light.append(
+                options?.keepAltitude
+                  ? lightweightLines(this.db, row.path, true)
+                  : (projected ?? this.members.lightweight(row, light.writing)),
+              );
             });
         }
         if (monthOpen) regular?.append("</Document>");
@@ -303,15 +286,47 @@ class Collections {
   }
 }
 
+function includedCategories(
+  rows: Row[],
+  {
+    categories,
+    omitEmptyCategories,
+  }: Pick<CollectionSizeRequest, "categories" | "omitEmptyCategories">,
+) {
+  if (!omitEmptyCategories) return categories;
+  const present = new Set(rows.map((row) => row.category));
+  return categories.filter((category) => present.has(category));
+}
+
+function targetsForRows(rows: Row[], collection?: CollectionOptions) {
+  if (!collection?.omitEmptyCategories) return collectionTargets(collection);
+  const categories = includedCategories(rows, collection);
+  if (!categories.length)
+    throw new AppError("USER_INPUT", "所选轨迹中没有可聚合导出的行程类别");
+  return collectionTargets({ ...collection, categories });
+}
+
+export function plannedCollectionTargets(
+  file: string,
+  collection?: CollectionOptions,
+  entries?: string[],
+) {
+  if (!collection?.omitEmptyCategories) return collectionTargets(collection);
+  return readTransaction(file, (db) =>
+    targetsForRows(exportRows(db, undefined, entries).rows, collection),
+  );
+}
+
 export function collectionSizes(
   file: string,
-  { categories, entries }: CollectionSizeRequest,
-  { cacheDir, check }: Preparation = {},
+  selection: CollectionSizeRequest,
+  { cacheDir, capacityMiB, check }: Preparation = {},
 ): CollectionSizes {
   return readTransaction(file, (db) => {
-    const cache = CollectionCache.open(cacheDir, file);
+    const cache = CollectionCache.open(cacheDir, file, capacityMiB);
     try {
-      const collections = new Collections(db, cache, entries, check);
+      const collections = new Collections(db, cache, selection.entries, check);
+      const categories = includedCategories(collections.rows, selection);
       const regular = output(),
         light = output();
       for (const category of categories)
@@ -342,7 +357,7 @@ export async function rebuild(
     entries,
     collection,
   }: Extract<ArchiveRequest, { kind: "rebuild" }>,
-  { cacheDir, check }: Preparation = {},
+  { cacheDir, capacityMiB, check }: Preparation = {},
 ): Promise<ArchiveResult> {
   const staged: { stage: string; target: string }[] = [];
   const handles = new Set<number>();
@@ -364,12 +379,14 @@ export async function rebuild(
         (!collection.singlePlacemark || collection.lightweight) &&
         !collection.keepAltitude &&
         !collection.rdpToleranceMeters;
-      const cache = standard ? CollectionCache.open(cacheDir, file) : undefined;
+      const cache = standard
+        ? CollectionCache.open(cacheDir, file, capacityMiB)
+        : undefined;
       try {
         const collections = new Collections(db, cache, entries, check);
         mkdirSync(directory, { recursive: true });
         for (const [category, targets] of Map.groupBy(
-          collectionTargets(collection),
+          targetsForRows(collections.rows, collection),
           (target) => target.category,
         )) {
           const layouts: Layouts = {};

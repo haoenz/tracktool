@@ -44,6 +44,8 @@ import {
   displayed,
 } from "../../dist/node/infrastructure/archive/presentation.js";
 import { exportDisplay } from "../../dist/node/infrastructure/archive/display-export.js";
+import { exportEncoding } from "../../dist/node/shared/export-format.js";
+import { readPackedExport } from "../../dist/node/infrastructure/archive/packed-export.js";
 import { readZip } from "../../dist/node/infrastructure/archive/zip.js";
 import {
   namespaces,
@@ -355,7 +357,7 @@ it("reuses prepared fragments across workers and only parses added or changed tr
   const selection = { categories: ["Default" as const] };
   const first = await prepare.collectionSizes(f.file, selection);
   const cold = (await prepare.stats()).parses;
-  expect(cold).toBeGreaterThan(0);
+  expect(cold).toBe(1);
   await prepare.close();
   const client = new ArchiveClient(dir);
   clean.push(() => client.close());
@@ -423,6 +425,148 @@ it("reuses prepared fragments across workers and only parses added or changed tr
   } finally {
     db.close();
   }
+});
+
+it("shares one standalone KML and one projection across ZIP profiles, TAR and both collections", async () => {
+  const f = await fixture(),
+    dir = path.join(f.dir, "cache");
+  const client = new ArchiveClient(dir);
+  clean.push(() => client.close());
+  const selection = { entries: [f.name], categories: ["Default" as const] };
+  const standalone = readTransaction(f.file, (db) => exportDisplay(db, f.name));
+  await client.prepareExport(f.file, { entries: selection.entries });
+  expect((await client.stats()).parses).toBe(1);
+  const sizes = await client.collectionSizes(f.file, selection);
+  const readCache = () => {
+    const db = new Database(path.join(dir, "collections-v1.sqlite3"), {
+      readonly: true,
+    });
+    try {
+      expect(db.prepare("SELECT count(*) FROM fragments").pluck().get()).toBe(
+        2,
+      );
+      return db
+        .prepare("SELECT layout,payload FROM fragments WHERE light=0")
+        .get() as { layout: string; payload: Buffer };
+    } finally {
+      db.close();
+    }
+  };
+  for (const [format, compression] of [
+    ["zip-deflate", "normal"],
+    ["zip-zstd", "extreme"],
+    ["zip-zstd", "normal"],
+    ["zip-deflate", "extreme"],
+    ["zip-deflate", "store"],
+    ["tar-xz", "normal"],
+  ] as const) {
+    const encoding = { format, compression };
+    await client.prepareExport(f.file, {
+      entries: selection.entries,
+      encoding,
+    });
+    const cached = readCache();
+    const output = path.join(
+      f.dir,
+      format === "tar-xz" ? "test.tar.xz" : "test.zip",
+    );
+    await client.execute({
+      kind: "backup",
+      database: f.file,
+      output,
+      temporary: true,
+      entries: selection.entries,
+      exportOptions: encoding,
+    });
+    const files: string[] = [];
+    await readPackedExport(
+      output,
+      (name, bytes) => {
+        files.push(name);
+        expect(Buffer.from(bytes)).toEqual(standalone);
+      },
+      encoding,
+    );
+    expect(files).toEqual([f.name]);
+    if (format !== "tar-xz" && compression !== "store") {
+      const { codec, level } = exportEncoding(encoding);
+      expect(JSON.parse(cached.layout).encoding).toEqual({ codec, level });
+      expect(readFileSync(output).includes(cached.payload)).toBe(true);
+    }
+    expect(await client.collectionSizes(f.file, selection)).toEqual(sizes);
+  }
+  for (const lightweight of [false, true]) {
+    const result = await client.execute({
+      kind: "rebuild",
+      database: f.file,
+      output: path.join(f.dir, "out"),
+      entries: selection.entries,
+      collection: {
+        categories: selection.categories,
+        lightweight,
+        singlePlacemark: lightweight,
+      },
+    });
+    expect(statSync(result.paths![0]!).size).toBe(
+      lightweight ? sizes.lightweightBytes : sizes.regularBytes,
+    );
+  }
+  expect((await client.stats()).parses).toBe(1);
+});
+
+it("preserves inherited namespaces, UTF-8 boundaries, comments, CDATA and style references in shared exports", async () => {
+  const f = await fixture();
+  const dir = path.join(f.dir, "cache");
+  const client = new ArchiveClient(dir);
+  clean.push(() => client.close());
+  const entry = "Default/2026-11-15 长 & 河.kml";
+  const content =
+    Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><!--前言--><kml xmlns="${namespaces.kml}" xmlns:x="urn:travel" xml:lang="zh" hint="地图"><Document>
+ <Style id="s"><LineStyle><width>2</width></LineStyle></Style>
+ <Placemark><name>山川</name><styleUrl>#s</styleUrl><description><![CDATA[</kml> & <路线>]]></description>
+ <ExtendedData><x:custom>补充</x:custom></ExtendedData>
+ <LineString><coordinates>120,30 121,31</coordinates></LineString></Placemark><!--保留-->
+ </Document></kml><!--后记-->`);
+  transaction(f.file, true, (db) => addEntry(db, entry, content, "Default"));
+  const selection = { entries: [entry], categories: ["Default" as const] };
+  const sizes = await client.collectionSizes(f.file, selection);
+  const output = path.join(f.dir, "shared.zip");
+  await client.execute({
+    kind: "backup",
+    database: f.file,
+    entries: [entry],
+    temporary: true,
+    output,
+    exportOptions: { format: "zip-deflate", compression: "normal" },
+  });
+  const expected = readTransaction(f.file, (db) => exportDisplay(db, entry));
+  await readZip(output, (name, bytes) => {
+    expect(name).toBe(entry);
+    expect(Buffer.from(bytes)).toEqual(expected);
+  });
+  const result = await client.execute({
+    kind: "rebuild",
+    database: f.file,
+    entries: [entry],
+    output: path.join(f.dir, "out"),
+    collection: { categories: selection.categories, singlePlacemark: false },
+  });
+  const bytes = readFileSync(result.paths![0]!);
+  expect(bytes.length).toBe(sizes.regularBytes);
+  expect(bytes.toString()).toContain("<!--保留-->");
+  expect(bytes.toString()).not.toMatch(/前言|后记/);
+  withDocument(bytes, (doc) => {
+    const ns = { ...namespaces, x: "urn:travel" };
+    expect(doc.get("//x:custom", ns)?.content).toBe("补充");
+    expect(doc.get("//kml:description", ns)?.content).toBe("</kml> & <路线>");
+    expect(doc.get("//kml:styleUrl", ns)?.content).toBe(
+      "#" + doc.get("//kml:Document/kml:Style/@id", ns)?.content,
+    );
+    expect(doc.get("//kml:Folder[@xml:lang='zh']/kml:name", ns)?.content).toBe(
+      "2026-11-15 长 & 河",
+    );
+  });
+  expect((await client.stats()).parses).toBe(1);
 });
 
 it("repairs broken cache entries and exports with an unavailable cache", async () => {

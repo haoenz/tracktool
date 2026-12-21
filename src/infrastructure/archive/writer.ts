@@ -44,7 +44,8 @@ import {
   transaction,
 } from "./database.js";
 import { deleteEntry, previewDeletion, type DeleteFault } from "./deletion.js";
-import { exportDisplay } from "./display-export.js";
+import { ExportMembers } from "./export-members.js";
+import { CollectionCache } from "./collection-cache.js";
 import { downloadFile } from "./download.js";
 import { fullBackup, restoreBackup, type BackupFault } from "./full-backup.js";
 import {
@@ -74,7 +75,6 @@ export type FaultPoint =
   | "export-published"
   | "before-export-commit";
 export type FaultHook = (point: FaultPoint) => void | Promise<void>;
-type Entry = { id: string; path: string; sha256: string };
 export function addEntry(
   db: Database.Database,
   name: string,
@@ -88,6 +88,8 @@ export class ArchiveWriter {
   constructor(
     private readonly xml: XmlPort = new XmlWorkers(1, 0),
     private readonly fault: FaultHook = () => {},
+    private readonly cacheDir?: string,
+    private readonly capacityMiB?: number,
   ) {}
   async execute(
     request: ArchiveRequest,
@@ -425,72 +427,75 @@ export class ArchiveWriter {
             revision: number;
           }
         ).revision;
-        let entries = db
-          .prepare(
-            `SELECT path,sha256 FROM active_archive_entries ORDER BY path`,
-          )
-          .all() as Entry[];
-        if (selected) {
-          const requested = new Set(selected);
-          entries = entries.filter((e) => requested.has(e.path));
-          if (!requested.size || entries.length !== requested.size)
-            throw new AppError(
-              "USER_INPUT",
-              "部分所选轨迹已不存在，请返回列表重新选择",
-            );
-        }
-        // Re-reading every member after writing doubles CPU on large exports.
-        // Byte verification stays available behind an explicit switch; the
-        // default path validates the container plus the writer's own checks.
-        const verify = process.env.TRACKTOOL_VERIFY_EXPORT === "1";
-        const expectedHashes: string[] = [];
-        function* originals() {
-          for (const e of entries) {
-            const unavailable = db
-              .prepare(
-                "SELECT v.manifest_status FROM archive_entries e JOIN track_versions v ON v.id=e.current_version_id WHERE e.path=?",
-              )
-              .get(e.path) as { manifest_status: string };
-            const fallback = unavailable.manifest_status !== "ready";
-            if (fallback)
-              warnings.push(
-                `${e.path}: 段清单不可用，压缩包中保留原字节，未应用展示设置`,
-              );
-            const raw = fallback
-              ? rawObject(db, e.sha256)
-              : exportDisplay(db, e.path);
-            if (verify) expectedHashes.push(digest(raw));
-            yield { path: e.path, raw };
+        const cache = CollectionCache.open(
+          this.cacheDir,
+          file,
+          this.capacityMiB,
+        );
+        try {
+          const members = new ExportMembers(
+            db,
+            cache,
+            selected,
+            () => checkCancelled(signal),
+            options,
+          );
+          const entries = members.rows;
+          // Re-reading every member after writing doubles CPU on large exports.
+          // Byte verification stays available behind an explicit switch; the
+          // default path validates the container plus the writer's own checks.
+          const verify = process.env.TRACKTOOL_VERIFY_EXPORT === "1";
+          const expectedHashes: string[] = [];
+          function* originals() {
+            for (const e of entries) {
+              checkCancelled(signal);
+              const fallback = e.manifest_status !== "ready";
+              if (fallback)
+                warnings.push(
+                  `${e.path}: 段清单不可用，压缩包中保留原字节，未应用展示设置`,
+                );
+              const member = fallback ? undefined : members.complete(e, true);
+              if (member?.compressed) {
+                if (verify) expectedHashes.push(member.compressed.checksum);
+                yield { path: e.path, compressed: member.compressed };
+              } else {
+                const raw = member ? member.content! : rawObject(db, e.sha256);
+                if (verify) expectedHashes.push(digest(raw));
+                yield { path: e.path, raw };
+              }
+            }
           }
+          await writePackedExport(stage, originals(), options, signal);
+          if (!verify) {
+            await checkPackedStructure(
+              stage,
+              entries.map((entry) => entry.path),
+              options,
+              signal,
+            );
+          } else {
+            let index = 0;
+            await readPackedExport(
+              stage,
+              (name, raw) => {
+                const expected = entries[index++];
+                if (
+                  !expected ||
+                  expected.path !== name ||
+                  expectedHashes[index - 1] !== digest(raw)
+                )
+                  throw new AppError("USER_INPUT", "压缩包内容校验失败");
+              },
+              options,
+              signal,
+            );
+            if (index !== entries.length)
+              throw new AppError("USER_INPUT", "压缩包内容校验失败");
+          }
+          return rev;
+        } finally {
+          cache?.close();
         }
-        await writePackedExport(stage, originals(), options, signal);
-        if (!verify) {
-          await checkPackedStructure(
-            stage,
-            entries.map((entry) => entry.path),
-            options,
-            signal,
-          );
-        } else {
-          let index = 0;
-          await readPackedExport(
-            stage,
-            (name, raw) => {
-              const expected = entries[index++];
-              if (
-                !expected ||
-                expected.path !== name ||
-                expectedHashes[index - 1] !== digest(raw)
-              )
-                throw new AppError("USER_INPUT", "压缩包内容校验失败");
-            },
-            options,
-            signal,
-          );
-          if (index !== entries.length)
-            throw new AppError("USER_INPUT", "压缩包内容校验失败");
-        }
-        return rev;
       });
       checkCancelled(signal);
       await this.fault("before-export-publish");

@@ -1,3 +1,4 @@
+import { PrepareExport } from "./prepare-export.js";
 import { TrackStyleSettings } from "./track-style-settings.js";
 import type { ArchiveAction as ArchiveActionKind } from "./work-page.js";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -405,6 +406,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
     void queryClient.invalidateQueries({ queryKey: ["overview"] });
     void queryClient.invalidateQueries({ queryKey: ["track-history"] });
     void queryClient.invalidateQueries({ queryKey: ["collection-sizes"] });
+    void queryClient.invalidateQueries({ queryKey: ["prepare-export"] });
     // Inactive edit snapshots must not seed the next edit with a pre-restore version.
     queryClient.removeQueries({ queryKey: ["track-detail"], type: "inactive" });
     const next = await api<CatalogSummary>("/api/archive", {
@@ -1313,6 +1315,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
                     }
                   />
                 </div>
+                {!exportKind && <PrepareExport entries={exportEntries} />}
                 {(exportKind === "zip" || exportKind === "kml") && (
                   <Suspense fallback={<PanelLoading />}>
                     <ArchiveAction

@@ -1,8 +1,12 @@
 import type { QueuedEdit } from "./client.js";
 import { ArchiveWriter } from "./writer.js";
+import { prepareExport } from "./export-members.js";
 import { CollectionCache } from "./collection-cache.js";
 import { collectionSizes, rebuild } from "./collections.js";
-import type { CollectionSizeRequest } from "../../shared/collection-export.js";
+import type {
+  CollectionSizeRequest,
+  ExportPreparation,
+} from "../../shared/collection-export.js";
 import { planPush, type PreviewTag } from "./import-plan.js";
 import type { ArchiveInput, ArchiveRequest } from "../../domain/archive.js";
 import { parentPort, workerData } from "node:worker_threads";
@@ -21,9 +25,12 @@ import {
 } from "./database.js";
 // One message at a time: a single connection serves the whole worker.
 enableSharedConnections();
-const { cacheDir } = workerData as { cacheDir?: string };
+const { cacheDir, capacityMiB } = workerData as {
+  cacheDir?: string;
+  capacityMiB?: number;
+};
 const store = new ArchiveStore();
-const writer = new ArchiveWriter();
+const writer = new ArchiveWriter(undefined, undefined, cacheDir, capacityMiB);
 const exportsInProgress = new Map<number, AbortController>();
 parentPort!.on(
   "message",
@@ -40,7 +47,7 @@ parentPort!.on(
     output?: string;
     cancelFlag?: Int32Array<SharedArrayBuffer>;
     path: string;
-    entries?: string[];
+    preparation?: ExportPreparation;
     name?: string;
     sha256?: string;
   }) => {
@@ -58,7 +65,7 @@ parentPort!.on(
       let nextYield = performance.now() + 50;
       const check = () => {
         if (
-          m.op === "collection-sizes" &&
+          (m.op === "collection-sizes" || m.op === "prepare-export") &&
           m.cancelFlag &&
           performance.now() >= nextYield
         ) {
@@ -114,18 +121,36 @@ parentPort!.on(
           if (m.request?.kind === "push")
             result = await writer.push(m.request, check);
           else if (m.request?.kind === "rebuild")
-            result = await rebuild(m.request, { cacheDir, check });
+            result = await rebuild(m.request, { cacheDir, capacityMiB, check });
           else {
             result = await writer.execute(m.request!, controller?.signal);
             if (m.request?.kind === "delete") {
-              const cache = CollectionCache.open(cacheDir, m.request.database);
+              const cache = CollectionCache.open(
+                cacheDir,
+                m.request.database,
+                capacityMiB,
+              );
               cache?.remove(m.request.request.expected.entry_id);
               cache?.close();
             }
           }
           break;
+        case "prepare-export":
+          prepareExport(
+            m.path,
+            m.preparation!.entries,
+            cacheDir,
+            check,
+            m.preparation!.encoding,
+            capacityMiB,
+          );
+          break;
         case "collection-sizes":
-          result = collectionSizes(m.path, m.selection!, { cacheDir, check });
+          result = collectionSizes(m.path, m.selection!, {
+            cacheDir,
+            capacityMiB,
+            check,
+          });
           break;
         case "catalog":
           result = store.catalog(m.path);

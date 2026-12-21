@@ -246,9 +246,19 @@ export async function checkZipStructure(
     await reader.close();
   }
 }
+export type CompressedMember = {
+  payload: Uint8Array;
+  uncompressedSize: number;
+  crc32: number;
+  checksum: string;
+};
+export type PackedMember =
+  | { path: string; raw: Uint8Array }
+  | { path: string; compressed: CompressedMember };
+
 export async function writeZip(
   file: string,
-  entries: Iterable<{ path: string; raw: Uint8Array }>,
+  entries: Iterable<PackedMember>,
   options: ExportOptions = {},
   signal?: AbortSignal,
 ): Promise<void> {
@@ -278,7 +288,21 @@ export async function writeZip(
     );
     for (const entry of entries) {
       checkCancelled(signal);
-      await writer.add(entry.path, new Uint8ArrayReader(entry.raw), { signal });
+      if ("compressed" in entry) {
+        await writer.add(
+          entry.path,
+          new Uint8ArrayReader(entry.compressed.payload),
+          {
+            signal,
+            passThrough: true,
+            uncompressedSize: entry.compressed.uncompressedSize,
+            crc32: entry.compressed.crc32,
+          },
+        );
+      } else
+        await writer.add(entry.path, new Uint8ArrayReader(entry.raw), {
+          signal,
+        });
     }
     await writer.close();
     fsyncSync(fd);

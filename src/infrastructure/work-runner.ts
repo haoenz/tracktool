@@ -2,13 +2,17 @@ import type { ArchiveInput, Category } from "../domain/archive.js";
 import { lstat, readdir } from "node:fs/promises";
 import path from "node:path";
 import { entryName } from "../domain/archive.js";
-import { parseBool, resolveApiKey, tagMap } from "../domain/config.js";
+import {
+  exportCacheSettings,
+  parseBool,
+  resolveApiKey,
+  tagMap,
+} from "../domain/config.js";
 import { AppError, checkCancelled, errorInfo } from "../domain/errors.js";
 import { createContext } from "../services/context.js";
 import { KmlService } from "../services/kml-service.js";
 import type { ConfigStore } from "../services/ports.js";
 import type { TaskLease, WorkRunner } from "../services/work-ports.js";
-import { collectionTargets } from "../shared/collection-export.js";
 import type { BatchResult, TaskEvent } from "../shared/contracts.js";
 import type {
   ImportItem,
@@ -17,6 +21,7 @@ import type {
   WorkRequest,
 } from "../shared/work.js";
 import { ArchiveClient } from "./archive/client.js";
+import { plannedCollectionTargets } from "./archive/collections.js";
 import { deletionReceipt } from "./archive/deletion.js";
 import { databasePath, readTransaction } from "./archive/database.js";
 import { EditError, editReceipt } from "./archive/edit-receipt.js";
@@ -216,7 +221,11 @@ export class BusinessRunner implements WorkRunner {
     }
     const config = await this.config.load(),
       xml = new XmlWorkers(),
-      archive = new ArchiveClient(this.files.collectionCache);
+      cache = exportCacheSettings(config, process.env.TRACKTOOL_MAP_CACHE_MIB),
+      archive = new ArchiveClient(
+        cache.enabled ? this.files.collectionCache : undefined,
+        cache.capacityMiB,
+      );
     const ctx = createContext({ config, mode, signal, report, xml }),
       kmlFiles = new ScopedKmlFiles(this.files),
       kml = new KmlService(kmlFiles, xml, archive);
@@ -519,15 +528,24 @@ export class BusinessRunner implements WorkRunner {
           if (!this.files.exportDirectory(target))
             throw new AppError("USER_INPUT", "临时导出目录无效，请重新导出");
           output.temporary = true;
-          output.data = await kml.archiveOperation(ctx, {
+          const rebuilt = await kml.archiveOperation(ctx, {
             kind: "rebuild",
             collection: o.collection,
             entries: o.entries,
             database,
             output: target,
           });
-          for (const { name } of collectionTargets(o.collection))
-            paths.add(path.join(target, name));
+          output.data = rebuilt;
+          if (mode === "plan") {
+            for (const { name } of plannedCollectionTargets(
+              database,
+              o.collection,
+              o.entries,
+            ))
+              paths.add(path.join(target, name));
+          } else {
+            for (const file of rebuilt.paths ?? []) paths.add(file);
+          }
         } else
           output.data = await kml.archiveOperation(ctx, {
             kind: kind as "status" | "recover",

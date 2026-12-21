@@ -11,6 +11,17 @@ import type { WorkTask } from "../../src/shared/work.js";
 import { namedKml } from "./import-fixture.js";
 import { filterTracks, tool } from "./map-tools.js";
 
+async function expectDirectExport(page: Page) {
+  const panel = page.locator(".export-panel");
+  await expect(
+    panel.getByRole("button", { name: "导出", exact: true }),
+  ).toBeEnabled({ timeout: 20_000 });
+  await expect(panel.getByRole("alert")).toHaveCount(0);
+  await expect(
+    panel.locator(".export-options ~ *, .export-actions ~ *"),
+  ).toHaveCount(0);
+}
+
 async function expectExportLabels(page: Page, fields: string[]) {
   const panel = page.locator(".export-panel");
   for (const name of ["导出范围", "导出类型", ...fields]) {
@@ -100,6 +111,54 @@ test("lightweight label and checkbox align with opposite panel edges", async ({
   await expect(checkbox).toBeChecked();
 });
 
+test("opening export warms the current selection and changing ZIP settings prepares only that profile", async ({
+  page,
+}) => {
+  const entry = "Default/2026-10-01 中文.kml";
+  const tasks: string[] = [];
+  page.on("request", (request) => {
+    if (request.url().endsWith("/api/work/preview")) tasks.push(request.url());
+  });
+  await page.goto("/map?panel=library");
+  await page.getByRole("button", { name: "批量操作", exact: true }).click();
+  await page
+    .getByRole("button", { name: "选择 " + entry, exact: true })
+    .click();
+  async function prepared(action: () => Promise<void>) {
+    const response = page.waitForResponse("**/api/work/prepare-export");
+    await action();
+    const completed = await response;
+    expect(completed.ok()).toBe(true);
+    return completed.request().postDataJSON();
+  }
+  expect(
+    await prepared(() =>
+      page
+        .getByRole("region", { name: "所选轨迹操作" })
+        .getByRole("button", { name: "导出", exact: true })
+        .click(),
+    ),
+  ).toEqual({ entries: [entry] });
+  await page.getByRole("combobox", { name: "导出类型" }).click();
+  expect(
+    await prepared(() =>
+      page.getByRole("option", { name: "压缩包", exact: true }).click(),
+    ),
+  ).toEqual({
+    entries: [entry],
+    encoding: { format: "zip-deflate", compression: "extreme" },
+  });
+  expect(
+    await prepared(() =>
+      page.getByRole("radio", { name: "正常", exact: true }).click(),
+    ),
+  ).toEqual({
+    entries: [entry],
+    encoding: { format: "zip-deflate", compression: "normal" },
+  });
+  expect(tasks).toEqual([]);
+});
+
 test("prepares both KML sizes on selection and reuses the result across help and checkbox changes", async ({
   page,
 }, info) => {
@@ -125,9 +184,16 @@ test("prepares both KML sizes on selection and reuses the result across help and
   await page.getByRole("combobox", { name: "导出类型" }).click();
   await page.getByRole("option", { name: "聚合KML" }).click();
   const checkbox = page.getByRole("checkbox", { name: "轻量化", exact: true });
+  await expect(
+    page.getByRole("group", { name: "类别", exact: true }),
+  ).toHaveCount(0);
+  await expect(
+    page.getByRole("group", { name: "聚合 KML 选项" }).getByRole("checkbox"),
+  ).toHaveCount(1);
   const initial = {
     categories: ["Default", "Train", "Flight"],
     entries: [entry],
+    omitEmptyCategories: true,
   };
   await expect.poll(() => requests).toEqual([initial]);
   const help = page.getByRole("button", { name: "轻量化说明" });
@@ -145,20 +211,6 @@ test("prepares both KML sizes on selection and reuses the result across help and
   const compare = page.getByRole("button", { name: "查看节省空间" });
   const dialog = page.getByRole("dialog", { name: "查看节省空间" });
   await compare.click();
-  await expect(dialog).toContainText("普通导出");
-  await page.keyboard.press("Escape");
-  expect(requests).toEqual([initial]);
-  const categories = page.getByRole("group", { name: "类别", exact: true });
-  for (const choice of await categories.getByRole("checkbox").all())
-    await choice.uncheck();
-  await compare.click();
-  await expect(dialog).toContainText("请至少选择一个行程类别");
-  await page.keyboard.press("Escape");
-  await categories.getByRole("checkbox", { name: "普通行程" }).check();
-  const subset = { categories: ["Default"], entries: [entry] };
-  await expect.poll(() => requests.at(-1)).toEqual(subset);
-  const prepared = requests.length;
-  await compare.click();
   await expect(dialog).toContainText(/预计节省 .+（.+%）/);
   await expect(dialog).toContainText("普通导出");
   await expect(checkbox).toBeChecked();
@@ -166,13 +218,45 @@ test("prepares both KML sizes on selection and reuses the result across help and
     path: info.outputPath("lightweight-savings.png"),
     animations: "disabled",
   });
-  expect(requests).toHaveLength(prepared);
   await page.keyboard.press("Escape");
-  await categories.getByRole("checkbox", { name: "普通行程" }).uncheck();
+  expect(requests).toEqual([initial]);
+  const pending = page.waitForRequest("**/api/work/preview");
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "导出", exact: true }).click();
+  const { entries, collection } = (await pending).postDataJSON().options;
+  expect(entries).toEqual(initial.entries);
+  expect(collection).toEqual({
+    categories: initial.categories,
+    omitEmptyCategories: true,
+    lightweight: true,
+    singlePlacemark: true,
+  });
+  expect((await download).suggestedFilename()).toBe("Default.Lightweight.kml");
+  await expectDirectExport(page);
+});
+
+test("whole-library KML exports still allow a category filter and require a selection", async ({
+  page,
+}) => {
+  await page.goto("/map?panel=export&format=kml");
+  const categories = page.getByRole("group", { name: "类别", exact: true });
+  await expect(categories.getByRole("checkbox", { checked: true })).toHaveCount(
+    3,
+  );
+  for (const choice of await categories.getByRole("checkbox").all())
+    await choice.uncheck();
+  const submit = page.getByRole("button", { name: "导出", exact: true });
+  await expect(submit).toBeDisabled();
+  await page.getByRole("checkbox", { name: "轻量化", exact: true }).check();
+  await page.getByRole("button", { name: "查看节省空间" }).click();
+  await expect(
+    page.getByRole("dialog", { name: "查看节省空间" }),
+  ).toContainText("请至少选择一个行程类别");
+  await page.keyboard.press("Escape");
+  const pending = page.waitForRequest("**/api/work/collection-sizes");
   await categories.getByRole("checkbox", { name: "火车行程" }).check();
-  await compare.click();
-  await expect(dialog).toContainText("没有符合所选类别的轨迹");
-  expect(requests.at(-1)).toEqual({ categories: ["Train"], entries: [entry] });
+  await expect(submit).toBeEnabled();
+  expect((await pending).postDataJSON()).toEqual({ categories: ["Train"] });
 });
 
 test("a pending comparison yields to the chosen download and stops on a format change", async ({
@@ -274,13 +358,7 @@ for (const format of EXPORT_FORMAT_OPTIONS) {
       expect(download.suggestedFilename()).toBe(encoding.filename);
       const bytes = await readFile((await download.path())!);
       expect(bytes.length).toBeGreaterThan(0);
-      // Extreme xz compression can outrun the default assertion timeout.
-      await expect(page.getByRole("heading", { name: "下载完成" })).toBeVisible(
-        { timeout: 20_000 },
-      );
-      await expect(
-        page.getByRole("button", { name: "导出", exact: true }),
-      ).toBeEnabled();
+      await expectDirectExport(page);
     }
   });
 }
@@ -338,24 +416,11 @@ test("archive upload, backup, read-only download and real deletion use separate 
   const automaticDownload = page.waitForEvent("download");
   await page.getByRole("button", { name: "导出", exact: true }).click();
   expect((await automaticDownload).suggestedFilename()).toBe("Archive.zip");
-  const result = page.getByRole("region", { name: "导出结果" });
-  await expect(result.getByRole("heading", { name: "下载完成" })).toBeVisible();
-  await expect(result.getByText("Archive.zip", { exact: true })).toBeVisible();
-  await expect(
-    result.getByText("服务端输出位置", { exact: true }),
-  ).toBeHidden();
-  await expect(result.getByRole("button", { name: "刷新轨迹库" })).toHaveCount(
-    0,
-  );
-  await expect(result.getByText("已下载", { exact: true })).toBeVisible();
-  await expect(
-    result.getByRole("button", { name: "下载", exact: true }),
-  ).toHaveCount(0);
-  await expect(result).toContainText("临时文件已清理");
+  await expectDirectExport(page);
   const event = page.waitForEvent("download");
   await page.getByRole("button", { name: "导出", exact: true }).click();
   expect((await event).suggestedFilename()).toBe("Archive.zip");
-  await expect(result.getByRole("heading", { name: "下载完成" })).toBeVisible();
+  await expectDirectExport(page);
   await tool(page, "轨迹库");
   if (!(await page.getByLabel("筛选轨迹", { exact: true }).isVisible()))
     await tool(page, "轨迹库");
@@ -432,7 +497,7 @@ test("library offers no standalone editor or independent file tools", async ({
   await expect(page.getByLabel("操作", { exact: true })).toHaveCount(0);
 });
 
-test("export apply failure leaves a retryable result instead of a pending state", async ({
+test("export errors appear above the same button and retry downloads without a result panel", async ({
   page,
 }) => {
   await page.goto("/map?panel=export");
@@ -443,7 +508,10 @@ test("export apply failure leaves a retryable result instead of a pending state"
   );
   await page.getByRole("button", { name: "导出", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("请求失败（503）");
-  await expect(page.getByRole("heading", { name: "导出失败" })).toBeVisible();
+  await expect(
+    page.locator(".export-options [role=alert] ~ .export-actions"),
+  ).toBeVisible();
+  await expect(page.getByRole("region", { name: "导出结果" })).toHaveCount(0);
   await expect(
     page.getByRole("button", { name: "导出", exact: true }),
   ).toBeEnabled();
@@ -457,12 +525,16 @@ test("export apply failure leaves a retryable result instead of a pending state"
   try {
     await page.getByRole("button", { name: "导出", exact: true }).click();
     expect((await download).suggestedFilename()).toBe("Archive.zip");
-    await expect(page.getByRole("heading", { name: "导出完成" })).toBeVisible();
+    const button = page.getByRole("button", { name: "导出", exact: true });
+    await expect(button).toBeDisabled();
+    await expect(button).toHaveAttribute("aria-busy", "true");
+    await expect(
+      page.locator(".export-options ~ *, .export-actions ~ *"),
+    ).toHaveCount(0);
   } finally {
     receipt.resolve();
   }
-  await expect(page.getByRole("heading", { name: "下载完成" })).toBeVisible();
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expectDirectExport(page);
 });
 
 test("interrupted export downloads remain retryable and are removed after receipt", async ({
@@ -500,16 +572,36 @@ test("interrupted export downloads remain retryable and are removed after receip
   const bytes = await readFile(file);
   await page.unroute("**/api/work/tasks/*/download?*");
   const downloaded = page.waitForEvent("download");
-  await page
-    .getByRole("region", { name: "导出结果" })
-    .getByRole("button", { name: "下载", exact: true })
-    .click();
+  await page.getByRole("button", { name: "导出", exact: true }).click();
   expect(await readFile((await (await downloaded).path())!)).toEqual(bytes);
-  await expect(page.getByRole("heading", { name: "下载完成" })).toBeVisible();
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expectDirectExport(page);
   await expect.poll(() => existsSync(file)).toBe(false);
   await expect.poll(async () => (await readTask()).exportsCleaned).toBe(true);
   expect(acknowledgements).toHaveLength(1);
+});
+
+test("retrying a KML download skips categories already received", async ({
+  page,
+}) => {
+  await page.goto("/map?panel=export&format=kml");
+  await page.getByRole("checkbox", { name: "飞机行程" }).uncheck();
+  await page.getByRole("checkbox", { name: "轻量化", exact: true }).check();
+  const downloads: string[] = [];
+  page.on("download", (file) => downloads.push(file.suggestedFilename()));
+  await page.route(
+    "**/api/work/tasks/*/download?index=1",
+    (route) => route.fulfill({ status: 503, body: "Unavailable" }),
+    { times: 1 },
+  );
+  const button = page.getByRole("button", { name: "导出", exact: true });
+  await button.click();
+  await expect(page.getByRole("alert")).toContainText("请求失败（503）");
+  await expect.poll(() => downloads).toEqual(["Default.Lightweight.kml"]);
+  await button.click();
+  await expectDirectExport(page);
+  await expect
+    .poll(() => downloads)
+    .toEqual(["Default.Lightweight.kml", "Train.Lightweight.kml"]);
 });
 
 test("library entry points and favicon work on mobile", async ({
@@ -592,7 +684,7 @@ test("library entry points and favicon work on mobile", async ({
     "<LineString><coordinates>100,26 101,27 102,28</coordinates></LineString>",
   );
   expect(lightXml).not.toMatch(/ExtendedData|gx:|<when>|tt:display/);
-  await expect(page.getByRole("heading", { name: "下载完成" })).toBeVisible();
+  await expectDirectExport(page);
   await lightweight.uncheck();
   await expect(options.locator(".export-hint")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("export-kml-mobile.png") });
@@ -619,16 +711,9 @@ test("library entry points and favicon work on mobile", async ({
   await expect(
     page.getByRole("button", { name: "导出", exact: true }),
   ).toBeEnabled();
-  const result = page.getByRole("region", { name: "导出结果" });
-  await expect(result.getByRole("heading", { name: "下载完成" })).toBeVisible();
-  expect(
-    await result.evaluate(
-      (element) => element.scrollWidth <= element.clientWidth,
-    ),
-  ).toBe(true);
-  await result.scrollIntoViewIfNeeded();
+  await expectDirectExport(page);
   await page.screenshot({
-    path: info.outputPath("export-result-mobile-dark.png"),
+    path: info.outputPath("export-downloaded-mobile-dark.png"),
   });
   await page.getByRole("combobox", { name: "导出类型", exact: true }).click();
   await page.getByRole("option", { name: "PNG图像", exact: true }).click();

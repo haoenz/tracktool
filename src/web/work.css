@@ -1,14 +1,3 @@
-.work-output,
-.work-log {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  max-height: 380px;
-  overflow: auto;
-  background: var(--muted);
-  padding: 12px;
-  font-size: 12px;
-  border-radius: 6px;
-}
 .wrap-path,
 .ui-descriptions dd {
   overflow-wrap: anywhere;

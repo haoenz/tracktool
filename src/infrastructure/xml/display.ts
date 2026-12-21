@@ -36,19 +36,46 @@ function locate(root: XmlElement, path: number[]) {
   }
   return node;
 }
+export type KmlBody = { offset: number; length: number; declarations: string };
+export type DisplayView = ReturnType<typeof evaluatePresentation>;
+export type DisplayCapture = {
+  body?: KmlBody;
+  onView?: (view: DisplayView) => void;
+};
+
+// Scope inherited declarations to this track's folder. Nonstandard default
+// namespaces and documents with a DTD use the standalone XML parser instead.
+function inheritedDeclarations(root: XmlElement) {
+  const ns = root.namespaces;
+  if (ns[""] !== namespaces.kml) return;
+  const attribute = (name: string, value: string) =>
+    ` ${name}="${xmlText(value).replaceAll("\t", "&#9;").replaceAll("\n", "&#10;").replaceAll("\r", "&#13;")}"`;
+  const declarations = Object.entries(ns)
+    .filter(
+      ([prefix, uri]) => prefix && !(prefix === "gx" && uri === namespaces.gx),
+    )
+    .map(([prefix, uri]) => attribute("xmlns:" + prefix, uri));
+  for (const attr of root.attrs)
+    if (attr.prefix === "xml" && attr.name !== "id")
+      declarations.push(attribute("xml:" + attr.name, attr.content));
+  return declarations.join("");
+}
+
 /** Keep original sample values and XML references in the presentation export. */
 export function displayKml(
   input: SegmentInput,
   showTunnels = true,
   rdpToleranceMeters = 0,
   samples?: PlacemarkSamples,
-): Uint8Array {
+  capture?: DisplayCapture,
+): Buffer {
   return withDocument(input.raw, (doc) => {
     const view = evaluatePresentation(
       bindSegments(readTrackData(doc), input.segments),
       input.settings,
       showTunnels,
     );
+    capture?.onView?.(view);
     const nodes = new Map(
       input.segments.map((s) => [s.segment_id, locate(doc.root, s.locator)]),
     );
@@ -168,7 +195,16 @@ export function displayKml(
     const container = found instanceof XmlElement ? found : doc.root;
     const marker = `display-${randomUUID()}`;
     container.addComment(marker);
-    const out = doc
+    // Delimit the root contents in the serializer, never by matching XML text.
+    // Comments, CDATA and processing instructions may themselves contain tags.
+    const declarations = capture && inheritedDeclarations(doc.root);
+    const start = `start-${marker}`,
+      end = `end-${marker}`;
+    if (declarations !== undefined) {
+      doc.root.firstChild!.prependComment(start);
+      doc.root.addComment(end);
+    }
+    let out = doc
       .toString({ encoding: "utf-8" })
       .replace(
         `<!--${marker}-->`,
@@ -176,6 +212,24 @@ export function displayKml(
           lines.join("") +
           `<tt:display xmlns:tt="${DISPLAY_NS}">${xmlText(JSON.stringify(metadata))}</tt:display>`,
       );
+    if (capture && declarations !== undefined) {
+      const first = `<!--${start}-->`,
+        last = `<!--${end}-->`;
+      const i = out.indexOf(first),
+        j = out.lastIndexOf(last);
+      if (i < 0 || j < i + first.length)
+        throw new AppError("TOOL", "无法确定 KML 正文范围");
+      const header = out.slice(0, i),
+        footer = out.slice(j + last.length);
+      const body = out.slice(i + first.length, j);
+      if (!header.includes("<!DOCTYPE"))
+        capture.body = {
+          offset: Buffer.byteLength(header),
+          length: Buffer.byteLength(body),
+          declarations,
+        };
+      out = header + body + footer;
+    }
     const bytes = Buffer.from(out);
     if (bytes.length > 128 * 1024 ** 2)
       throw new AppError("USER_INPUT", "展示导出超过 128 MiB");

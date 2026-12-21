@@ -3,6 +3,8 @@ import path from "node:path";
 import type { ConfigData } from "../domain/config.js";
 import {
   changeTagList,
+  cacheCapacities,
+  checkCacheCapacity,
   DEFAULTS,
   normalizeScalar,
   tagMap,
@@ -58,6 +60,18 @@ export class FileConfigStore implements ConfigStore {
     const next = key.startsWith("track_tag.")
       ? changeTagList(current, key, value)
       : { ...current, [key]: this.normalize(key, value) };
+    if (key === "map_cache_mib" || key === "export_cache_mib") {
+      const override =
+        key === "export_cache_mib"
+          ? this.environment.env.TRACKTOOL_MAP_CACHE_MIB
+          : undefined;
+      const valueMiB = Number(next[key]);
+      checkCacheCapacity(current, key, valueMiB);
+      if (override !== undefined)
+        checkCacheCapacity(current, key, valueMiB, override);
+      // Persist repaired legacy values together, without copying an environment override.
+      Object.assign(next, cacheCapacities(current), { [key]: valueMiB });
+    }
     tagMap(next);
     if (!plan) {
       await mkdir(path.dirname(this.path), { recursive: true });

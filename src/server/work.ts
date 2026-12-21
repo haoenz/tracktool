@@ -4,7 +4,11 @@ import { createReadStream } from "node:fs";
 import path from "node:path";
 import type { Readable } from "node:stream";
 import { z } from "zod";
-import { publicConfig } from "../domain/config.js";
+import {
+  checkCacheCapacity,
+  exportCacheSettings,
+  publicConfig,
+} from "../domain/config.js";
 import { AppError } from "../domain/errors.js";
 import { ArchiveClient } from "../infrastructure/archive/client.js";
 import { EditPreviews } from "../infrastructure/archive/edit-previews.js";
@@ -17,7 +21,11 @@ import { WorkFiles } from "../infrastructure/work-files.js";
 import { BusinessRunner } from "../infrastructure/work-runner.js";
 import type { ConfigStore } from "../services/ports.js";
 import { exportEncoding } from "../shared/export-format.js";
-import { CollectionSizeRequestSchema } from "../shared/collection-export.js";
+import {
+  CollectionSizeRequestSchema,
+  ExportPreparationSchema,
+  ExportCacheUpdateSchema,
+} from "../shared/collection-export.js";
 import { WorkRequestSchema } from "../shared/work.js";
 import { trackRoutes } from "./tracks.js";
 export interface WorkOptions {
@@ -31,12 +39,53 @@ export function workRoutes(
   envKey?: string,
   options?: WorkOptions,
 ) {
+  // A separate worker keeps comparisons off the editing queue. Stop its
+  // speculative work on disable without interrupting existing downloads.
+  let cachedPreview: ArchiveClient | undefined;
+  const directPreview = new ArchiveClient();
+  async function stopPreloading() {
+    const previous = cachedPreview;
+    cachedPreview = undefined;
+    await previous?.close();
+  }
+  const cacheSettings = async () => ({
+    ...exportCacheSettings(
+      await configStore.load(),
+      process.env.TRACKTOOL_MAP_CACHE_MIB,
+    ),
+    readOnly: !configStore.set,
+  });
+  app.get("/api/settings/export-cache", async (_request, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return cacheSettings();
+  });
+  app.post("/api/settings/export-cache", async (request) => {
+    const update = ExportCacheUpdateSchema.parse(request.body);
+    if (!configStore.set)
+      throw new AppError(
+        "FORBIDDEN",
+        "轨迹导出缓存由服务端配置控制，无法在网页修改",
+      );
+    if ("enabled" in update) {
+      await configStore.set("export_cache_enabled", String(update.enabled));
+      if (!update.enabled) await stopPreloading();
+    } else {
+      checkCacheCapacity(
+        await configStore.load(),
+        "export_cache_mib",
+        update.capacityMiB,
+        process.env.TRACKTOOL_MAP_CACHE_MIB,
+      );
+      await configStore.set("export_cache_mib", String(update.capacityMiB));
+      await stopPreloading();
+    }
+    return cacheSettings();
+  });
   let cleanupTimer: ReturnType<typeof setInterval> | undefined;
   let engine:
     | Promise<{
         queue: TaskQueue;
         files: WorkFiles;
-        sizePreview: ArchiveClient;
         edits: EditPreviews;
         runner: BusinessRunner;
         exports: ExportCleanup;
@@ -111,9 +160,7 @@ export function workRoutes(
       // as a coarse safety net on a timer.
       cleanupTimer = setInterval(sweep, 60_000);
       cleanupTimer.unref();
-      // Full-library comparisons must not queue behind edits or block track details.
-      const sizePreview = new ArchiveClient(files.collectionCache);
-      return { queue, files, edits, runner, exports, sizePreview };
+      return { queue, files, edits, runner, exports };
     })());
   if (options)
     app.addHook("onReady", async () => {
@@ -124,7 +171,8 @@ export function workRoutes(
     if (engine) {
       const value = await engine;
       clearInterval(cleanupTimer);
-      await value.sizePreview.close();
+      await stopPreloading();
+      await directPreview.close();
       await value.queue.close();
       value.edits.close();
     }
@@ -187,17 +235,40 @@ export function workRoutes(
     if (!task) throw new AppError("USER_INPUT", "任务不存在");
     return (await get()).queue.store.public(task);
   });
-  app.post("/api/work/collection-sizes", async (request, reply) => {
-    const selection = CollectionSizeRequestSchema.parse(request.body);
-    const controller = new AbortController();
-    reply.raw.once("close", () => {
-      if (!reply.raw.writableFinished) controller.abort();
+  for (const endpoint of ["prepare-export", "collection-sizes"] as const) {
+    app.post(`/api/work/${endpoint}`, async (request, reply) => {
+      const controller = new AbortController();
+      reply.raw.once("close", () => {
+        if (!reply.raw.writableFinished) controller.abort();
+      });
+      const { runner, files } = await get();
+      const file = await runner.trackDatabase();
+      const { enabled, capacityMiB } = await cacheSettings();
+      reply.header("Cache-Control", "no-store");
+      if (
+        cachedPreview &&
+        (!enabled || cachedPreview.capacityMiB !== capacityMiB)
+      )
+        await stopPreloading();
+      const preview = enabled
+        ? (cachedPreview ??= new ArchiveClient(
+            files.collectionCache,
+            capacityMiB,
+          ))
+        : directPreview;
+      if (endpoint === "prepare-export") {
+        const preparation = ExportPreparationSchema.parse(request.body);
+        if (enabled)
+          await preview.prepareExport(file, preparation, controller.signal);
+        return { ok: true };
+      }
+      return preview.collectionSizes(
+        file,
+        CollectionSizeRequestSchema.parse(request.body),
+        controller.signal,
+      );
     });
-    const { runner, sizePreview } = await get();
-    const file = await runner.trackDatabase();
-    reply.header("Cache-Control", "no-store");
-    return sizePreview.collectionSizes(file, selection, controller.signal);
-  });
+  }
   app.post("/api/work/preview", async (request) => {
     const input = WorkRequestSchema.parse(request.body);
     if (

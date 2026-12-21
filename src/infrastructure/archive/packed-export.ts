@@ -11,9 +11,13 @@ import {
   type ExportOptions,
 } from "../../shared/export-format.js";
 import { syncFile } from "../durable-files.js";
-import { checkZipStructure, readZip, writeZip } from "./zip.js";
+import {
+  checkZipStructure,
+  readZip,
+  writeZip,
+  type PackedMember,
+} from "./zip.js";
 
-type Member = { path: string; raw: Uint8Array };
 type Consumer = (name: string, raw: Uint8Array) => void | Promise<void>;
 
 async function throughXz(
@@ -81,7 +85,7 @@ async function throughXz(
 
 export async function writePackedExport(
   file: string,
-  entries: Iterable<Member>,
+  entries: Iterable<PackedMember>,
   options: ExportOptions = {},
   signal?: AbortSignal,
 ) {
@@ -109,6 +113,8 @@ export async function writePackedExport(
     for (const entry of entries) {
       checkCancelled(signal);
       memberName(entry.path);
+      if ("compressed" in entry)
+        throw new AppError("TOOL", "TAR 需要未压缩的文件内容");
       await new Promise<void>((resolve, reject) => {
         archive.entry(
           {

@@ -1066,7 +1066,11 @@ for (const width of [1280, 390]) {
     const actions = panel.getByRole("region", { name: "所选轨迹操作" });
     const requests: string[] = [];
     page.on("request", (request) => {
-      if (request.method() === "POST" && request.url().includes("/api/work/"))
+      if (
+        request.method() === "POST" &&
+        request.url().includes("/api/work/") &&
+        !request.url().endsWith("/api/work/prepare-export")
+      )
         requests.push(request.url());
     });
     await batch.click();

@@ -1,5 +1,21 @@
+import { CacheCapacitySchema } from "./cache-capacity.js";
 import { z } from "zod";
+import { EXPORT_FORMATS, COMPRESSION_PRESETS } from "./export-format.js";
 import { TRACK_KINDS } from "./track-style.js";
+
+export const DEFAULT_EXPORT_CACHE_MIB = 512;
+export const ExportCacheCapacitySchema = CacheCapacitySchema;
+export const ExportCacheSettingsSchema = z
+  .object({
+    enabled: z.boolean(),
+    capacityMiB: ExportCacheCapacitySchema,
+    readOnly: z.boolean(),
+  })
+  .strict();
+export const ExportCacheUpdateSchema = z.union([
+  ExportCacheSettingsSchema.pick({ enabled: true }),
+  ExportCacheSettingsSchema.pick({ capacityMiB: true }),
+]);
 
 const categories = z
   .array(z.enum(TRACK_KINDS))
@@ -13,9 +29,23 @@ const categories = z
 export const CollectionSizeRequestSchema = z
   .object({
     categories,
+    omitEmptyCategories: z.boolean().optional(),
     entries: z.array(z.string().min(1).max(4096)).min(1).optional(),
   })
   .strict();
+export const ExportPreparationSchema = CollectionSizeRequestSchema.pick({
+  entries: true,
+}).extend({
+  encoding: z
+    .object({
+      format: z.enum(EXPORT_FORMATS),
+      compression: z.enum(COMPRESSION_PRESETS),
+    })
+    .strict()
+    .optional(),
+});
+export type ExportPreparation = z.infer<typeof ExportPreparationSchema>;
+
 export type CollectionSizeRequest = z.infer<typeof CollectionSizeRequestSchema>;
 export type CollectionSizes = {
   regularBytes: number;
@@ -35,6 +65,7 @@ const collectionOptions = z
     lightweight: z.boolean().optional(),
     keepAltitude: z.boolean().optional(),
     categories,
+    omitEmptyCategories: z.boolean().optional(),
     rdpToleranceMeters,
   })
   .strict()

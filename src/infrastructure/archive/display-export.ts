@@ -2,7 +2,11 @@ import type Database from "better-sqlite3";
 import type { TrackSegment } from "../../domain/trackdata.js";
 import type { TrackReference } from "../../shared/track-reference.js";
 import type { PlacemarkSamples } from "../xml/placemark-samples.js";
-import { displayKml } from "../xml/display.js";
+import {
+  displayKml,
+  type DisplayCapture,
+  type DisplayView,
+} from "../xml/display.js";
 import { withDocument } from "../xml/document.js";
 import { readTrackData } from "../xml/trackdata.js";
 import { rawObject } from "./database.js";
@@ -30,12 +34,14 @@ export function exportDisplay(
   showTunnels = true,
   rdpToleranceMeters = 0,
   samples?: PlacemarkSamples,
-): Uint8Array {
+  capture?: DisplayCapture,
+) {
   return displayKml(
     displayInput(db, entry, ref),
     showTunnels,
     rdpToleranceMeters,
     samples,
+    capture,
   );
 }
 
@@ -60,10 +66,20 @@ export function lightweightLines(
 ) {
   const { raw, segments, settings } = displayInput(db, entry);
   const source = withDocument(raw, (doc) => readTrackData(doc));
-  const { data } = displayed(source, segments, settings);
-  return data.tracks
-    .flatMap((track) =>
-      track.segments.map((segment) => lightweightLine(segment, keepAltitude)),
-    )
-    .join("");
+  return viewLines(displayed(source, segments, settings).view, keepAltitude);
+}
+
+export function viewLines(view: DisplayView, keepAltitude = false) {
+  const lines = view.segments.map((segment) =>
+    lightweightLine(segment, keepAltitude),
+  );
+  for (const edge of view.connections) {
+    const coordinates = edge.coordinates
+      .map((point) => point.join(","))
+      .join(" ");
+    lines.push(
+      `<LineString><coordinates>${coordinates}</coordinates></LineString>`,
+    );
+  }
+  return lines.join("");
 }

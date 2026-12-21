@@ -34,8 +34,8 @@ export function TileCacheControl() {
   }, [retry]);
   const save = async () => {
     const parsed = TileCacheCapacitySchema.safeParse(Number(draft));
-    if (!parsed.success) {
-      setMessage("请输入 1–16384 MiB 的整数");
+    if (!draft || !parsed.success) {
+      setMessage("请输入 0–4096 MiB 的整数");
       return;
     }
     setBusy(true);
@@ -69,8 +69,8 @@ export function TileCacheControl() {
           id="tile-cache-capacity"
           className="w-44 grow"
           type="number"
-          min={1}
-          max={16384}
+          min={0}
+          max={4096}
           step={1}
           value={draft}
           placeholder={loading ? "正在读取缓存设置…" : undefined}
@@ -88,6 +88,7 @@ export function TileCacheControl() {
           disabled={
             !settings ||
             settings.readOnly ||
+            !draft ||
             draft === String(settings.capacityMiB)
           }
         >

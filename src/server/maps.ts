@@ -4,6 +4,7 @@ import os from "node:os";
 import { z } from "zod";
 import type { ConfigStore } from "../services/ports.js";
 import { TileCacheCapacitySchema } from "../shared/tile-cache.js";
+import { cacheCapacities, checkCacheCapacity } from "../domain/config.js";
 import { AppError } from "../domain/errors.js";
 import { MAP_LABEL_FONTS } from "../shared/map-label.js";
 import { OVERVIEW_TILING } from "../domain/overview.js";
@@ -92,11 +93,10 @@ export function mapRoutes(
     service = new MapService(client);
   let resources: MapResources | undefined;
   const cacheSettings = async () => ({
-    capacityMiB: TileCacheCapacitySchema.parse(
-      process.env.TRACKTOOL_MAP_CACHE_MIB !== undefined
-        ? Number(process.env.TRACKTOOL_MAP_CACHE_MIB)
-        : ((await options.configStore?.load())?.map_cache_mib ?? 1024),
-    ),
+    capacityMiB: cacheCapacities(
+      (await options.configStore?.load()) ?? {},
+      process.env.TRACKTOOL_MAP_CACHE_MIB,
+    ).map_cache_mib,
     readOnly:
       process.env.TRACKTOOL_MAP_CACHE_MIB !== undefined ||
       !options.configStore?.set,
@@ -139,6 +139,11 @@ export function mapRoutes(
           "FORBIDDEN",
           "瓦片缓存容量由服务端配置控制，无法在网页修改",
         );
+      checkCacheCapacity(
+        await options.configStore!.load(),
+        "map_cache_mib",
+        capacityMiB,
+      );
       const r = await cacheResources();
       await options.configStore!.set!("map_cache_mib", String(capacityMiB));
       try {

@@ -38,8 +38,8 @@ export class TileCache {
     this.flushTimer.unref();
   }
   setCapacity(capacity: number) {
-    if (!Number.isSafeInteger(capacity) || capacity < 1)
-      throw new AppError("USER_INPUT", "瓦片缓存容量必须为正整数");
+    if (!Number.isSafeInteger(capacity) || capacity < 0)
+      throw new AppError("USER_INPUT", "瓦片缓存容量必须为非负整数");
     if (capacity === this.capacity) return;
     this.flush();
     const previous = this.capacity;
@@ -53,6 +53,7 @@ export class TileCache {
     this.db.pragma("incremental_vacuum");
   }
   get(key: string): Buffer | undefined {
+    if (!this.capacity) return;
     const row = this.select.get(key) as { data: Buffer } | undefined;
     if (row) {
       this.dirty.delete(key);
@@ -93,7 +94,7 @@ export class TileCache {
     this.remove.run(key);
   }
   put(key: string, data: Buffer, accessed = Date.now() / 1000) {
-    if (data.length > this.capacity) return;
+    if (!this.capacity || data.length > this.capacity) return;
     // Let eviction see recent reads before it picks victims.
     this.flush();
     this.db
