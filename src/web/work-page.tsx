@@ -1,3 +1,7 @@
+import type { OverviewStatus } from "../shared/overview.js";
+import type { SelectedTrack } from "../shared/map.js";
+import { downloadBlob } from "./lib/download.js";
+import { useLocalExport } from "./local-export.js";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { TRACK_KINDS } from "../shared/track-style.js";
@@ -13,24 +17,25 @@ import "./work.css";
 export type ArchiveAction =
   "archive:push" | "archive:backup" | "archive:rebuild";
 
+type ExportScope = {
+  entries?: string[];
+  overview?: OverviewStatus;
+  onPreview?: (tracks?: SelectedTrack[]) => void;
+};
 export function ArchiveWorkPage({
   fixedOperation,
-  entries,
-}: {
-  fixedOperation: ArchiveAction;
-  entries?: string[];
-}) {
+  ...scope
+}: ExportScope & { fixedOperation: ArchiveAction }) {
   if (fixedOperation === "archive:push") return <ImportPanel />;
-  return <ArchiveExport operation={fixedOperation} entries={entries} />;
+  return <ArchiveExport operation={fixedOperation} {...scope} />;
 }
 
 function ArchiveExport({
   operation,
   entries,
-}: {
-  operation: "archive:backup" | "archive:rebuild";
-  entries?: string[];
-}) {
+  overview,
+  onPreview,
+}: ExportScope & { operation: "archive:backup" | "archive:rebuild" }) {
   const { archive } = useWorkspace();
   const queryClient = useQueryClient();
   const [options, setOptions] = useState<WorkRequest["options"]>(
@@ -47,6 +52,7 @@ function ArchiveExport({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const interruptedDownload = useRef<string | undefined>(undefined);
+  const local = useLocalExport(overview, options.collection, entries);
   const canExport = !!archive && options.collection?.categories.length !== 0;
 
   async function prepareFiles() {
@@ -80,6 +86,10 @@ function ArchiveExport({
         : ["prepare-export"],
     });
     try {
+      if (local.data && !interruptedDownload.current) {
+        for (const file of local.data.files) downloadBlob(file.blob, file.name);
+        return;
+      }
       const completed = await prepareFiles();
       interruptedDownload.current = completed.id;
       await downloadWorkFiles(completed);
@@ -101,7 +111,9 @@ function ArchiveExport({
       }}
       zip={operation === "archive:backup"}
       busy={busy}
-      disabled={!canExport}
+      disabled={!canExport || local.pending}
+      local={local}
+      onPreview={onPreview}
       onExport={() => void exportTracks()}
     >
       {options.format && options.compression && (

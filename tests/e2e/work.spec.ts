@@ -9,7 +9,7 @@ import {
 } from "../../src/shared/export-format.js";
 import type { WorkTask } from "../../src/shared/work.js";
 import { namedKml } from "./import-fixture.js";
-import { filterTracks, tool } from "./map-tools.js";
+import { disableTrackCache, filterTracks, tool } from "./map-tools.js";
 
 async function expectDirectExport(page: Page) {
   const panel = page.locator(".export-panel");
@@ -114,6 +114,7 @@ test("lightweight label and checkbox align with opposite panel edges", async ({
 test("opening export warms the current selection and changing ZIP settings prepares only that profile", async ({
   page,
 }) => {
+  await disableTrackCache(page);
   const entry = "Default/2026-10-01 中文.kml";
   const tasks: string[] = [];
   page.on("request", (request) => {
@@ -162,6 +163,7 @@ test("opening export warms the current selection and changing ZIP settings prepa
 test("prepares both KML sizes on selection and reuses the result across help and checkbox changes", async ({
   page,
 }, info) => {
+  await disableTrackCache(page);
   await page.setViewportSize({ width: 390, height: 940 });
   const entry = "Default/2026-10-01 中文.kml";
   const requests: unknown[] = [];
@@ -238,6 +240,7 @@ test("prepares both KML sizes on selection and reuses the result across help and
 test("whole-library KML exports still allow a category filter and require a selection", async ({
   page,
 }) => {
+  await disableTrackCache(page);
   await page.goto("/map?panel=export&format=kml");
   const categories = page.getByRole("group", { name: "类别", exact: true });
   await expect(categories.getByRole("checkbox", { checked: true })).toHaveCount(
@@ -262,6 +265,7 @@ test("whole-library KML exports still allow a category filter and require a sele
 test("a pending comparison yields to the chosen download and stops on a format change", async ({
   page,
 }) => {
+  await disableTrackCache(page);
   await page.addInitScript(() => {
     const original = window.fetch;
     window.fetch = (input, init) => {
@@ -583,6 +587,7 @@ test("interrupted export downloads remain retryable and are removed after receip
 test("retrying a KML download skips categories already received", async ({
   page,
 }) => {
+  await disableTrackCache(page);
   await page.goto("/map?panel=export&format=kml");
   await page.getByRole("checkbox", { name: "飞机行程" }).uncheck();
   await page.getByRole("checkbox", { name: "轻量化", exact: true }).check();
@@ -607,6 +612,7 @@ test("retrying a KML download skips categories already received", async ({
 test("library entry points and favicon work on mobile", async ({
   page,
 }, info) => {
+  await disableTrackCache(page);
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/map");
   const icon = await page.locator('link[rel="icon"]').getAttribute("href");
@@ -662,7 +668,8 @@ test("library entry points and favicon work on mobile", async ({
   ).toBeInViewport({ ratio: 1 });
   await lightweight.check();
   await expect(options.getByRole("checkbox")).toHaveCount(4);
-  await expect(options.locator(".export-hint")).toHaveCount(0);
+  await expect(page.getByLabel("轨迹简化容差（米）")).toHaveValue("0");
+  await expect(options.getByRole("status")).toContainText("服务端导出");
   await expect(
     page.getByRole("button", { name: "导出", exact: true }),
   ).toBeInViewport({ ratio: 1 });

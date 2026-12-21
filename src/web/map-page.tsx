@@ -331,6 +331,7 @@ function Editor({ initial }: { initial: Bootstrap }) {
     `tracktool.library-list:${initial.initialArchive}`,
     false,
   );
+  const [exportPreview, setExportPreview] = useState<SelectedTrack[]>();
   const [analysisOverlay, setAnalysisOverlay] = useState<AnalysisOverlay>();
   const [detailAction, setDetailAction] = useState<{
     operation: Operation;
@@ -1323,12 +1324,22 @@ function Editor({ initial }: { initial: Bootstrap }) {
                     }
                   />
                 </div>
-                {!exportKind && <PrepareExport entries={exportEntries} />}
+                {!exportKind && !preferences.tracks && (
+                  <PrepareExport entries={exportEntries} />
+                )}
                 {(exportKind === "zip" || exportKind === "kml") && (
                   <Suspense fallback={<PanelLoading />}>
                     <ArchiveAction
                       key={`${exportKind}:${JSON.stringify(exportEntries)}`}
                       entries={exportEntries}
+                      overview={
+                        catalog?.archiveId === overview.query.data?.archiveId &&
+                        (catalog?.revision ?? 0) <=
+                          (overview.query.data?.revision ?? -1)
+                          ? overview.query.data
+                          : undefined
+                      }
+                      onPreview={setExportPreview}
                       fixedOperation={
                         exportKind === "zip"
                           ? "archive:backup"
@@ -1698,12 +1709,16 @@ function Editor({ initial }: { initial: Bootstrap }) {
             geolocation={!printMode}
             state={print.inRange ? print.rangeState : state}
             config={config}
-            tracks={printMode ? emptyTracks : (editMap?.tracks ?? liveTracks)}
+            tracks={
+              printMode
+                ? emptyTracks
+                : (exportPreview ?? editMap?.tracks ?? liveTracks)
+            }
             overviewReplacement={liveTracks.length ? overview.id : undefined}
             overview={overview.query.data}
             overviewSelected={printMode ? "" : overview.id}
             overviewVisibility={printMode ? printVisibility : browseVisibility}
-            hideOverview={!printMode && !!editMap}
+            hideOverview={!printMode && (!!editMap || !!exportPreview)}
             analysisOverlay={
               panel === "library" &&
               detailOpen &&
@@ -1724,7 +1739,9 @@ function Editor({ initial }: { initial: Bootstrap }) {
             }
             highlightSegment={printMode ? undefined : editMap?.segment}
             onPointPick={printMode ? undefined : editMap?.pick}
-            onOverviewPick={printMode ? undefined : handleOverviewPick}
+            onOverviewPick={
+              printMode || exportPreview ? undefined : handleOverviewPick
+            }
             onOverviewLoading={overview.setLoading}
             onOverviewVersion={overview.published}
             onOverviewError={handleOverviewError}

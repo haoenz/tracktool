@@ -5,6 +5,7 @@ import type {
   CollectionSizeRequest,
   CollectionSizes,
 } from "../shared/collection-export.js";
+import { preferences } from "./cache-options.js";
 import { api } from "./api.js";
 import { Button } from "./components/controls.js";
 import {
@@ -15,7 +16,7 @@ import {
 import { useExportCacheSettings } from "./export-cache-settings.js";
 import { useWorkspace } from "./workspace.js";
 
-function size(bytes: number) {
+export function size(bytes: number) {
   const units = ["B", "KB", "MB", "GB", "TB"];
   let index = 0;
   while (bytes >= 1000 && index < units.length - 1) {
@@ -70,7 +71,8 @@ function usePreparation(
   requested: boolean,
 ) {
   const settings = useExportCacheSettings();
-  const active = requested || settings.data?.enabled === true;
+  const active =
+    requested || (!preferences.tracks && settings.data?.enabled === true);
   const { archive } = useWorkspace();
   return useQuery({
     queryKey: ["collection-sizes", archive, selection, active],
@@ -159,7 +161,7 @@ export function LightweightHelp({
           ) : (
             <>
               <p>
-                每类轨迹合为一个地标，保留原始线形、分段和隧道连接线。省略时间、海拔、起终点标记和扩展数据，无法按时间回放。
+                每类轨迹合为一个地标，默认保留原始线形、分段和隧道连接线。调高简化容差可进一步减少点数。省略时间、海拔、起终点标记和扩展数据，无法按时间回放。
               </p>
               <p className="mt-2 text-xs text-muted-foreground">
                 勾选后点此查看能节省多少空间。

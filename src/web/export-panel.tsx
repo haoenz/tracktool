@@ -7,12 +7,119 @@ import {
 } from "../shared/export-format.js";
 import { TRACK_KINDS, TRACK_STYLES } from "../shared/track-style.js";
 import type { CollectionOptions } from "../shared/collection-export.js";
-import type { ReactNode } from "react";
+import { useState, useEffect, type ReactNode } from "react";
 import { Download } from "lucide-react";
-import { Button, Checkbox, Select, RadioGroup } from "./components/controls.js";
-import { LightweightHelp } from "./lightweight-help.js";
+import {
+  Button,
+  Checkbox,
+  Input,
+  Select,
+  RadioGroup,
+} from "./components/controls.js";
+import { LightweightHelp, size } from "./lightweight-help.js";
+import type { SelectedTrack } from "../shared/map.js";
+import type { useLocalExport } from "./local-export.js";
+import { useWorkspace } from "./workspace.js";
+
+type LocalPreview = {
+  local: ReturnType<typeof useLocalExport>;
+  onPreview?: (tracks?: SelectedTrack[]) => void;
+};
+
+function PreviewActions({
+  local: { data },
+  onPreview,
+  reset,
+}: LocalPreview & { reset: () => void }) {
+  const [show, setShow] = useState(false);
+  const { fit } = useWorkspace();
+  useEffect(() => {
+    if (!show || !data?.preview.length || !onPreview) return;
+    onPreview(data.preview);
+    return () => onPreview(undefined);
+  }, [show, data, onPreview]);
+  return (
+    <div className="ml-2 flex flex-wrap gap-1">
+      {onPreview && !!data?.preview.length && (
+        <Button
+          size="sm"
+          variant="link"
+          className="px-1"
+          aria-pressed={show}
+          onClick={() => {
+            if (!show) fit(data.preview);
+            setShow(!show);
+          }}
+        >
+          {show ? "结束预览" : "在地图上预览"}
+        </Button>
+      )}
+      <Button
+        size="sm"
+        variant="link"
+        className="px-1"
+        onClick={() => {
+          reset();
+        }}
+      >
+        不简化
+      </Button>
+    </div>
+  );
+}
+function Simplification({
+  local: { pending, data },
+  tolerance,
+  onChange,
+}: Pick<LocalPreview, "local"> & {
+  tolerance: number;
+  onChange: (value: number) => void;
+}) {
+  const bytes = data?.files.reduce((sum, file) => sum + file.blob.size, 0);
+  return (
+    <div className="grid min-w-0 gap-1">
+      <div className="flex items-center gap-2">
+        <label
+          htmlFor="collection-tolerance"
+          className="settings-field-label shrink-0"
+        >
+          简化容差
+        </label>
+        <Input
+          id="collection-tolerance"
+          aria-label="轨迹简化容差（米）"
+          type="range"
+          min={0}
+          max={100}
+          step={0.5}
+          value={tolerance}
+          className="min-w-0 flex-1 border-0 px-0 shadow-none accent-primary"
+          onChange={(e) => {
+            const n = e.currentTarget.valueAsNumber;
+            onChange(n);
+          }}
+        />
+        <span className="text-sm tabular-nums">{tolerance} 米</span>
+      </div>
+      <p className="export-hint" role="status">
+        {pending
+          ? "正在本机生成…"
+          : data
+            ? `本机生成 · ${data.original.toLocaleString()} → ${data.kept.toLocaleString()} 点 · ${size(bytes ?? 0)}`
+            : "本机数据不可用，将由服务端导出。"}
+      </p>
+      {data?.partial && (
+        <p className="export-hint">
+          地图仅预览代表片段，文件包含全部所选轨迹。
+        </p>
+      )}
+    </div>
+  );
+}
 
 export function ExportOptions({
+  local,
+  onPreview,
   zip,
   entries,
   busy,
@@ -21,7 +128,7 @@ export function ExportOptions({
   options,
   onOptionsChange,
   children,
-}: {
+}: LocalPreview & {
   zip: boolean;
   entries?: string[];
   busy: boolean;
@@ -90,15 +197,30 @@ export function ExportOptions({
                 >
                   轻量化
                 </label>
-                <LightweightHelp
-                  busy={busy}
-                  lightweight={!!collection.lightweight}
-                  selection={{
-                    categories: collection.categories,
-                    entries,
-                    omitEmptyCategories: collection.omitEmptyCategories,
-                  }}
-                />
+                {collection.rdpToleranceMeters ? (
+                  <PreviewActions
+                    local={local}
+                    onPreview={onPreview}
+                    reset={() =>
+                      onOptionsChange({
+                        collection: {
+                          ...collection,
+                          rdpToleranceMeters: undefined,
+                        },
+                      })
+                    }
+                  />
+                ) : (
+                  <LightweightHelp
+                    busy={busy}
+                    lightweight={!!collection.lightweight}
+                    selection={{
+                      categories: collection.categories,
+                      entries,
+                      omitEmptyCategories: collection.omitEmptyCategories,
+                    }}
+                  />
+                )}
               </div>
               <Checkbox
                 id="collection-lightweight"
@@ -109,11 +231,26 @@ export function ExportOptions({
                       ...collection,
                       singlePlacemark: lightweight,
                       lightweight,
+                      rdpToleranceMeters: undefined,
                     },
                   })
                 }
               />
             </div>
+            {collection.lightweight && !!collection.categories.length && (
+              <Simplification
+                local={local}
+                tolerance={collection.rdpToleranceMeters ?? 0}
+                onChange={(n) =>
+                  onOptionsChange({
+                    collection: {
+                      ...collection,
+                      rdpToleranceMeters: n || undefined,
+                    },
+                  })
+                }
+              />
+            )}
             {!entries && (
               <div className="export-field export-categories">
                 <span className="settings-field-label">类别</span>
