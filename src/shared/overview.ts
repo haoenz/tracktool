@@ -98,7 +98,8 @@ export function compareOverviewSortKeys(
   b: OverviewSortKey,
   sort: string,
 ): number {
-  if (sort === "name") return a.name.localeCompare(b.name);
+  // Keep pagination stable across browsers and servers with different locales.
+  if (sort === "name") return a.name.localeCompare(b.name, "zh-CN");
   if (!a.dated || !b.dated) return a.dated ? -1 : b.dated ? 1 : 0;
   const order = a.time < b.time ? -1 : a.time > b.time ? 1 : 0;
   return sort === "date-asc" ? order : -order;
@@ -111,6 +112,12 @@ export function compareOverviewEntries(
 ): number {
   return (
     compareOverviewSortKeys(overviewSortKey(a), overviewSortKey(b), sort) ||
-    a.id.localeCompare(b.id)
+    a.id.localeCompare(b.id, "en")
   );
 }
+
+export const OverviewExtentSchema = z.object({
+  south: z.number(),
+  north: z.number(),
+  intervals: z.array(z.tuple([z.number(), z.number()])),
+});

@@ -1,7 +1,7 @@
 import { test, expect, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import type {} from "../../src/drawing/globals.js";
-import { tool } from "./map-tools.js";
+import { disableTrackCache, tool } from "./map-tools.js";
 import { resetDisplay } from "./display-reset.js";
 
 test.beforeEach(async ({ request }) => resetDisplay(request));
@@ -83,6 +83,7 @@ test("short map reads stay quiet and adjacent phases share one delayed indicator
 test("list refresh keeps rows, failure retries locally, and new filters do not reuse old rows", async ({
   page,
 }) => {
+  await disableTrackCache(page);
   await ready(page, "library");
   const row = page.getByRole("button", {
     name: "查看 Train/same.kml",

@@ -1,6 +1,6 @@
 import { pickAppearance } from "./map-tools.js";
 import { filterTracks, pickBasemap } from "./map-tools.js";
-import { tool } from "./map-tools.js";
+import { disableTrackCache, tool } from "./map-tools.js";
 import type {} from "../../src/drawing/globals.js";
 import { test, expect, type Page } from "@playwright/test";
 import { resetDisplay } from "./display-reset.js";
@@ -215,6 +215,7 @@ for (const width of [1280, 390]) {
   test(`map candidates restore the original page and scroll at ${width}px`, async ({
     page,
   }) => {
+    await disableTrackCache(page);
     await page.setViewportSize({ width, height: 844 });
     await page.route("**/api/overview/entries?*", async (route) => {
       const url = new URL(route.request().url());
@@ -298,13 +299,7 @@ test.beforeEach(async ({ request }) => {
 test("default overview requests viewport tiles, checks visible tracks, and restores camera", async ({
   page,
 }) => {
-  // Exercise the HTTP detail fallback independently of preload timing.
-  await page.addInitScript(() =>
-    localStorage.setItem(
-      "tracktool-local-cache",
-      JSON.stringify({ mode: "auto", maps: 512, tracks: 0, experiment: false }),
-    ),
-  );
+  await disableTrackCache(page);
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   const requests: string[] = [];
@@ -885,6 +880,7 @@ test("browse eye buttons filter map lines and points, survive searches and style
 test("list toolbar and page jump keep pagination at the desktop panel bottom", async ({
   page,
 }) => {
+  await disableTrackCache(page);
   await page.route("**/api/overview/entries?*", async (route) => {
     const response = await route.fetch();
     const body = await response.json();
@@ -929,6 +925,7 @@ test("list toolbar and page jump keep pagination at the desktop panel bottom", a
 test("multi-select separates selection scope from actions and preserves other pages", async ({
   page,
 }) => {
+  await disableTrackCache(page);
   await page.route("**/api/overview/entries?*", async (route) => {
     const fixtureUrl = new URL(route.request().url());
     fixtureUrl.searchParams.set("offset", "0");

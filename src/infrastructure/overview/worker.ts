@@ -6,7 +6,7 @@ import { AppError, errorInfo } from "../../domain/errors.js";
 import { currentDetail, detailGeometry } from "./detail.js";
 import {
   OVERVIEW_TILING,
-  OverviewExtent,
+  fragmentBounds,
   type DisplayFeature,
 } from "../../domain/overview.js";
 import {
@@ -100,19 +100,7 @@ async function run(command: OverviewCommand) {
     return Buffer.concat(parts);
   }
   if (command.op === "bounds") {
-    const selected = new OverviewExtent();
-    for (const id of command.ids) {
-      const track =
-        Object.hasOwn(manifest.fragments, id) && manifest.fragments[id];
-      if (!track)
-        throw new AppError(
-          "USER_INPUT",
-          "部分可见轨迹已更新，请刷新轨迹库后重试",
-        );
-      selected.includeSnapshot(track.visible);
-      if (command.showTunnels) selected.includeSnapshot(track.tunnels);
-    }
-    return selected.bounds();
+    return fragmentBounds(manifest.fragments, command.ids, command.showTunnels);
   }
   const entry = manifest.entries.find((e) => e.id === command.id);
   if (!entry) throw new AppError("USER_INPUT", "概览中没有该轨迹");

@@ -1,3 +1,5 @@
+import { currentCatalog } from "./track-cache.js";
+import { localBounds } from "../shared/overview-query.js";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
@@ -128,8 +130,11 @@ export function usePrintSession({
     gcTime: 0,
     staleTime: Infinity,
     retry: false,
-    queryFn: ({ signal }) =>
-      api<{
+    queryFn: async ({ signal }) => {
+      const data = currentCatalog(overview);
+      const local = data && localBounds(data, trackIds, showTunnels);
+      if (local) return local;
+      return api<{
         bounds: [number, number, number, number] | null;
         ids?: string[];
         count: number;
@@ -137,7 +142,8 @@ export function usePrintSession({
         "/api/overview/selection-bounds",
         { version, ids: trackIds, showTunnels, compact: true },
         signal,
-      ),
+      );
+    },
   });
   const fit = () => {
     if (!bounds.data?.bounds) return;

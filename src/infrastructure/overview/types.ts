@@ -2,6 +2,7 @@ import { pointLimit } from "../../shared/packed.js";
 import { z } from "zod";
 import {
   OverviewBounds,
+  OverviewExtentSchema,
   OverviewCrs,
   OverviewEntry,
   OverviewSummary,
@@ -20,18 +21,13 @@ export const LIMITS = {
   entries: 50_000,
   detailPoints: pointLimit,
 };
-const Extent = z.object({
-  south: z.number(),
-  north: z.number(),
-  intervals: z.array(z.tuple([z.number(), z.number()])),
-});
 const hash = z.string().regex(/^[a-f0-9]{64}$/);
 const Fragment = z.object({
   key: hash,
   hash,
   bytes: z.number().int().nonnegative(),
-  visible: Extent.optional(),
-  tunnels: Extent.optional(),
+  visible: OverviewExtentSchema.optional(),
+  tunnels: OverviewExtentSchema.optional(),
 });
 export type Fragment = z.infer<typeof Fragment>;
 export const Manifest = z.object({

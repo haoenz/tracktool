@@ -13,24 +13,12 @@ import { LIMITS } from "../infrastructure/overview/types.js";
 import { digest } from "../infrastructure/overview/files.js";
 import { sendCachedMapResource } from "./map-cache.js";
 import {
-  compareOverviewSortKeys,
-  overviewSortKey,
   OverviewCrs,
   OverviewVersion,
   type OverviewEntry,
   type OverviewStatus,
 } from "../shared/overview.js";
-const searchText = new WeakMap<OverviewEntry, string>();
-function entryText(entry: OverviewEntry) {
-  let text = searchText.get(entry);
-  if (text === undefined) {
-    text =
-      `${entry.name} ${entry.entry} ${entry.kind} ${entry.date} ${entry.tags ?? ""}`.toLocaleLowerCase();
-    searchText.set(entry, text);
-  }
-  return text;
-}
-
+import { filterOverview } from "../shared/overview-query.js";
 export function overviewRoutes(
   app: FastifyInstance,
   options: { archive: () => Promise<string>; cache?: string },
@@ -195,26 +183,11 @@ export function overviewRoutes(
     const key = JSON.stringify(filters);
     let rows = lists.get(key);
     if (!rows) {
-      const text = query.q.toLocaleLowerCase();
-      const ids = query.ids ? new Set(query.ids.split(",")) : undefined;
-      rows = m.entries
-        .filter(
-          (e) =>
-            (!query.from || (!!e.date && e.date >= query.from)) &&
-            (!query.to || (!!e.date && e.date <= query.to)) &&
-            (query.kinds
-              ? !query.kinds.length || query.kinds.includes(e.kind)
-              : query.kind === "all" || e.kind === query.kind) &&
-            (!ids || ids.has(e.id)) &&
-            (!text || entryText(e).includes(text)),
-        )
-        .map((entry) => ({ entry, key: overviewSortKey(entry) }))
-        .sort(
-          (a, b) =>
-            compareOverviewSortKeys(a.key, b.key, query.sort) ||
-            a.entry.id.localeCompare(b.entry.id),
-        )
-        .map((row) => row.entry);
+      rows = filterOverview(
+        m.entries,
+        query,
+        query.ids ? new Set(query.ids.split(",")) : undefined,
+      );
       lists.set(key, rows);
     }
     return {

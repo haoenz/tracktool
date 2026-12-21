@@ -259,3 +259,13 @@ export async function pickEditorPoint(
     );
   }
 }
+
+/** Keep server-path tests independent of the background sync timing. */
+export async function disableTrackCache(page: Page) {
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "tracktool-local-cache",
+      JSON.stringify({ mode: "auto", maps: 512, tracks: 0, experiment: false }),
+    ),
+  );
+}

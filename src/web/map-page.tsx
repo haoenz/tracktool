@@ -770,14 +770,19 @@ function Editor({ initial }: { initial: Bootstrap }) {
   const queryClient = useQueryClient();
   async function allMatching(signal: AbortSignal): Promise<OverviewEntry[]> {
     if (!overview.version) throw new Error("请等待列表加载完成");
+    const filters = {
+      version: overview.version,
+      q: filter,
+      kinds: JSON.stringify(kind),
+      ...dates,
+    };
+    const local = overview.localMatching(filters);
+    if (local) return local;
     const rows: OverviewEntry[] = [];
     for (let offset = 0; ; offset += 500) {
       const result = await overview.fetchEntries(
         {
-          version: overview.version,
-          q: filter,
-          kinds: JSON.stringify(kind),
-          ...dates,
+          ...filters,
           offset: String(offset),
           limit: "500",
         },

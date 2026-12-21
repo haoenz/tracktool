@@ -1,4 +1,11 @@
-import { cachedEntry, localDetail, watchGeometry } from "./track-cache.js";
+import { filterOverview } from "../shared/overview-query.js";
+import {
+  currentCatalog,
+  waitForCachedCatalog,
+  cachedEntry,
+  localDetail,
+  watchGeometry,
+} from "./track-cache.js";
 import { compareOverviewEntries } from "../shared/overview.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -142,8 +149,42 @@ export function useOverview(
   // finish separately and may be delayed by a slow or failed tile request.
   const listVersion = query.data?.version;
   useEffect(() => {
-    if (active && listVersion) return watchGeometry(listVersion);
+    if (active && query.data?.version) return watchGeometry(query.data);
   }, [active, listVersion]);
+  const localRows = useRef<{ key: string; rows: OverviewEntry[] } | undefined>(
+    undefined,
+  );
+  function localMatching(params: Record<string, string>) {
+    const data = currentCatalog(query.data);
+    if (!data || data.version !== params.version) return;
+    const {
+      q = "",
+      from = "",
+      to = "",
+      sort = "date-desc",
+      kinds = "[]",
+    } = params;
+    const key = JSON.stringify([
+      data.version,
+      q,
+      from,
+      to,
+      sort,
+      kinds,
+      candidates,
+    ]);
+    if (localRows.current?.key !== key) {
+      localRows.current = {
+        key,
+        rows: filterOverview(
+          data.entries,
+          { q, from, to, sort, kinds: JSON.parse(kinds) as string[] },
+          candidates.length ? new Set(candidates) : undefined,
+        ),
+      };
+    }
+    return localRows.current.rows;
+  }
   // Candidate selections are paged and "select all" walks every page; fetch
   // the whole candidate set once and slice locally instead of per page.
   const candidateCache = useRef<
@@ -153,6 +194,17 @@ export function useOverview(
     params: Record<string, string>,
     signal?: AbortSignal,
   ): Promise<OverviewEntries> {
+    await waitForCachedCatalog();
+    signal?.throwIfAborted();
+    const rows = localMatching(params);
+    if (rows) {
+      const start = Number(params.offset ?? 0);
+      return {
+        version: params.version!,
+        total: rows.length,
+        entries: rows.slice(start, start + Number(params.limit ?? 50)),
+      };
+    }
     const fetch = (query: Record<string, string>) =>
       api<OverviewEntries>(
         `/api/overview/entries?${new URLSearchParams(query)}`,
@@ -378,6 +430,7 @@ export function useOverview(
     setCandidates,
     listSearch,
     fetchEntries,
+    localMatching,
     offset,
     setOffset,
     version: listVersion,

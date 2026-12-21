@@ -6,7 +6,7 @@ import { displayCoordinate } from "../../src/shared/coordinates.js";
 import type { MapState } from "../../src/shared/map-state.js";
 import type { PrintDocument } from "../../src/shared/print.js";
 import { resetDisplay } from "./display-reset.js";
-import { pickBasemap, tool } from "./map-tools.js";
+import { disableTrackCache, pickBasemap, tool } from "./map-tools.js";
 
 test.beforeEach(async ({ request }) => resetDisplay(request));
 
@@ -42,6 +42,7 @@ for (const basemap of ["vector", "amap-road"]) {
     page,
     request,
   }, info) => {
+    await disableTrackCache(page);
     test.setTimeout(120_000);
     const headers = { "X-Tracktool-Token": "e2e" };
     const inserted = await request.post("/api/test/print-fixture", { headers });
@@ -259,6 +260,7 @@ test("mobile range stays above the half sheet and keeps a dateline extent throug
     await hideAllTracks(page);
     await page.getByRole("button", { name: "批量操作", exact: true }).click();
     await selectForExport(page, fixtures[2]!.path);
+    await expect(page.getByText("已选择 1 条轨迹用于导出。")).toBeVisible();
     await tool(page, "出图");
     await range(page);
     await expect(previewButton(page)).toBeEnabled({ timeout: 25_000 });

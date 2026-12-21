@@ -1,7 +1,7 @@
 import { pickEditorPoint } from "./map-tools.js";
 import { filterTracks, expectTrackFilter } from "./map-tools.js";
 import { test, expect, type Page } from "@playwright/test";
-import { tool } from "./map-tools.js";
+import { disableTrackCache, tool } from "./map-tools.js";
 import type {} from "../../src/drawing/globals.js";
 import type { TrackGeoJSON } from "../../src/shared/map.js";
 import { displayCoordinate } from "../../src/shared/coordinates.js";
@@ -28,6 +28,7 @@ async function call<T>(page: Page, url: string, body?: unknown): Promise<T> {
 test("list visibility covers all matching pages and stays independent of batch selection", async ({
   page,
 }) => {
+  await disableTrackCache(page);
   const batchPages: URLSearchParams[] = [];
   await page.route("**/api/overview/entries?*", async (route) => {
     const url = new URL(route.request().url());
@@ -182,13 +183,7 @@ test("list visibility covers all matching pages and stays independent of batch s
 test("details preserve list scroll; hover and focus do not repaint map highlights; mobile sheet stays usable", async ({
   page,
 }, info) => {
-  // Exercise the HTTP detail fallback independently of preload timing.
-  await page.addInitScript(() =>
-    localStorage.setItem(
-      "tracktool-local-cache",
-      JSON.stringify({ mode: "auto", maps: 512, tracks: 0, experiment: false }),
-    ),
-  );
+  await disableTrackCache(page);
   await page.goto("/map?panel=library");
   await expect(
     page.getByRole("complementary", { name: "地图控制面板" }),
