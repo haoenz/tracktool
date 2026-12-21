@@ -88,6 +88,14 @@ export async function buildOverview(
     const prior = request.previousVersion
       ? await readManifest(root, request.previousVersion).catch(() => undefined)
       : undefined;
+    const sibling = request.siblingVersion
+      ? await readManifest(root, request.siblingVersion).catch(() => undefined)
+      : undefined;
+    const shared = new Map(
+      sibling && sibling.fingerprint === fingerprint(stamp, sibling.crs)
+        ? sibling.entries.map((entry) => [entry.id, entry])
+        : [],
+    );
     const previous = new Map(
       prior?.archiveId === stamp.archiveId &&
         prior.crs === crs &&
@@ -153,70 +161,81 @@ export async function buildOverview(
       };
       let features: DisplayFeature[];
       try {
-        const ref = resolveTrack(db, { entry: row.path });
-        const presentation = readPresentation(db, ref);
-        entry.display_key = presentation.key;
-        entry.sampling = sampleLayout(presentation);
+        const other = shared.get(row.id);
+        const cached =
+          other?.display_key && !other.error && other.sha256 === row.sha256
+            ? await readObject(root, other.display_key).catch(() => undefined)
+            : undefined;
         let value: Coordinates;
-        try {
-          value = await readObject(root, row.sha256);
-        } catch {
-          value = coordinateData(readTrack(row.sha256));
-          if (value.points > LIMITS.points)
-            throw new AppError("TOOL", "单条轨迹超过概览点数预算");
-          const bytes = encodeObject(row.sha256, value);
-          account(bytes.length);
-          await atomic(objectPath(root, row.sha256), bytes);
-        }
-        entry.tags = value.tags;
-        entry.date = value.date || entry.date;
-        entry.start_time_us = value.start_time_us ?? undefined;
-        // Measuring every point is the expensive part of a rebuild; persist it
-        // with the geometry object so unchanged tracks are not re-measured.
-        entry.distance_m = value.distance_m;
-        {
+        if (cached) {
+          // Only the projected fragments depend on the basemap.
+          Object.assign(entry, other);
+          value = cached;
+        } else {
+          const ref = resolveTrack(db, { entry: row.path });
+          const presentation = readPresentation(db, ref);
+          entry.display_key = presentation.key;
+          entry.sampling = sampleLayout(presentation);
           try {
-            value = await readObject(root, presentation.key);
+            value = await readObject(root, row.sha256);
           } catch {
-            const source = {
-              source: row.path,
-              name: value.name,
-              track_tags: "",
-              start_name: "",
-              end_name: "",
-              tracks: [
-                {
-                  index: 1,
-                  placemark_id: "",
-                  name: value.name,
-                  segments: value.segments.map((coords, i) => ({
-                    kind:
-                      presentation.segments[i]?.geometry_kind ??
-                      ("LineString" as const),
-                    geometry_id: "",
-                    longitude: Float64Array.from(coords, (p) => p[0]),
-                    latitude: Float64Array.from(coords, (p) => p[1]),
-                    altitude: null,
-                    time_us: null,
-                  })),
-                },
-              ],
-            };
-            const display = displayed(
-              source,
-              presentation.segments,
-              presentation.settings,
-            );
-            value = {
-              ...coordinateData(display.data),
-              tunnel_segments: tunnelIndices(display),
-              tags: value.tags,
-              date: value.date,
-              start_time_us: value.start_time_us,
-            };
-            const bytes = encodeObject(presentation.key, value);
+            value = coordinateData(readTrack(row.sha256));
+            if (value.points > LIMITS.points)
+              throw new AppError("TOOL", "单条轨迹超过概览点数预算");
+            const bytes = encodeObject(row.sha256, value);
             account(bytes.length);
-            await atomic(objectPath(root, presentation.key), bytes);
+            await atomic(objectPath(root, row.sha256), bytes);
+          }
+          entry.tags = value.tags;
+          entry.date = value.date || entry.date;
+          entry.start_time_us = value.start_time_us ?? undefined;
+          // Measuring every point is the expensive part of a rebuild; persist it
+          // with the geometry object so unchanged tracks are not re-measured.
+          entry.distance_m = value.distance_m;
+          {
+            try {
+              value = await readObject(root, presentation.key);
+            } catch {
+              const source = {
+                source: row.path,
+                name: value.name,
+                track_tags: "",
+                start_name: "",
+                end_name: "",
+                tracks: [
+                  {
+                    index: 1,
+                    placemark_id: "",
+                    name: value.name,
+                    segments: value.segments.map((coords, i) => ({
+                      kind:
+                        presentation.segments[i]?.geometry_kind ??
+                        ("LineString" as const),
+                      geometry_id: "",
+                      longitude: Float64Array.from(coords, (p) => p[0]),
+                      latitude: Float64Array.from(coords, (p) => p[1]),
+                      altitude: null,
+                      time_us: null,
+                    })),
+                  },
+                ],
+              };
+              const display = displayed(
+                source,
+                presentation.segments,
+                presentation.settings,
+              );
+              value = {
+                ...coordinateData(display.data),
+                tunnel_segments: tunnelIndices(display),
+                tags: value.tags,
+                date: value.date,
+                start_time_us: value.start_time_us,
+              };
+              const bytes = encodeObject(presentation.key, value);
+              account(bytes.length);
+              await atomic(objectPath(root, presentation.key), bytes);
+            }
           }
         }
         features = overviewFeatures(

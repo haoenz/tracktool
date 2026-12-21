@@ -10,6 +10,7 @@ export function stopOverview() {
   for (const resolve of pending.values()) resolve();
 }
 export function startOverview(catalog: GeometryCatalog) {
+  if (worker && version === catalog.version) return;
   stopOverview();
   const instance = new Worker(
     new URL("./overview.worker.ts", import.meta.url),
@@ -36,8 +37,11 @@ export async function localTile(path: string, signal: AbortSignal) {
   const instance = worker,
     id = ++serial;
   return new Promise<ArrayBuffer | undefined>((resolve) => {
-    const timeout = setTimeout(stopOverview, 1800);
-    const cancel = () => finish();
+    const cancel = () => {
+      instance.postMessage({ cancel: id });
+      finish();
+    };
+    const timeout = setTimeout(cancel, 1800);
     const finish = (bytes?: ArrayBuffer) => {
       clearTimeout(timeout);
       pending.delete(id);

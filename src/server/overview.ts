@@ -96,25 +96,43 @@ export function overviewRoutes(
     return (await required()).retry(crs);
   });
   app.get("/api/overview/catalog", async (request) => {
-    const { version } = z
-      .object({ version: OverviewVersion })
+    const { version, base } = z
+      .object({ version: OverviewVersion, base: OverviewVersion.optional() })
       .strict()
       .parse(request.query);
-    const { archiveId, crs, entries, fragments } = await (
-      await required()
-    ).manifest(version);
-    return {
+    const service = await required();
+    const { archiveId, revision, crs, entries, fragments } =
+      await service.manifest(version);
+    const cached = base && service.cache.manifests.get(base);
+    const reuse =
+      cached &&
+      cached.archiveId === archiveId &&
+      cached.revision === revision &&
+      cached.crs !== crs &&
+      cached.entries.length === entries.length &&
+      cached.entries.every((row, i) => {
+        const entry = entries[i]!;
+        return (
+          entry.id === row.id &&
+          entry.sha256 === row.sha256 &&
+          entry.display_key === row.display_key &&
+          row.error === entry.error
+        );
+      });
+    const catalog = {
       version,
       archiveId,
       crs,
-      entries,
       fragments: Object.fromEntries(
         Object.entries(fragments).map(([id, { visible, tunnels }]) => [
           id,
           { visible, tunnels },
         ]),
       ),
-    } satisfies GeometryCatalog;
+    };
+    return reuse
+      ? { ...catalog, base }
+      : ({ ...catalog, entries } satisfies GeometryCatalog);
   });
   app.post(
     "/api/overview/samples",

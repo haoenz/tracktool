@@ -118,7 +118,7 @@ export function LocalCacheSettings() {
           会清空并关闭对应缓存。开启轨迹缓存后，浏览器会在后台下载原始坐标、时间、海拔和设备读数，退出登录后仍保留在本机。
         </p>
         <label className="flex items-center justify-between gap-2">
-          本机生成概览瓦片（实验）
+          本机生成概览瓦片
           <Switch
             checked={draft.experiment}
             disabled={!Number(draft.tracks)}

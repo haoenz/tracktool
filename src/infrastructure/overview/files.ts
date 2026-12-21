@@ -5,11 +5,10 @@ import path from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { z } from "zod";
 import { AppError } from "../../domain/errors.js";
-import { LruStore } from "../../domain/lru.js";
 import {
   OVERVIEW_TILING,
   projected,
-  intersectTile,
+  createTileLookup,
   type TileFragment,
 } from "../../domain/overview.js";
 import type { OverviewCrs } from "../../shared/overview.js";
@@ -112,12 +111,8 @@ export function fragmentPath(root: string, key: string) {
 }
 const fragmentIndex = new WeakMap<
   Manifest,
-  {
-    fragments: TileFragment[];
-    tiles: LruStore<number, TileFragment[]>;
-  }
+  ReturnType<typeof createTileLookup<TileFragment>>
 >();
-const fragmentBucketZoom = 4;
 
 export function tileFragments(
   manifest: Manifest,
@@ -125,33 +120,18 @@ export function tileFragments(
   x: number,
   y: number,
 ) {
-  let index = fragmentIndex.get(manifest);
-  if (!index) {
-    index = {
-      fragments: Object.values(manifest.fragments).map((f) => ({
+  let lookup = fragmentIndex.get(manifest);
+  if (!lookup) {
+    lookup = createTileLookup(
+      Object.values(manifest.fragments).map((f) => ({
         hash: f.hash,
         visible: projected(f.visible),
         tunnels: projected(f.tunnels),
       })),
-      tiles: new LruStore(32, 2 * LIMITS.entries, (rows) => rows.length),
-    };
-    fragmentIndex.set(manifest, index);
+    );
+    fragmentIndex.set(manifest, lookup);
   }
-  if (z === 0) return index.fragments.map((f) => f.hash);
-  let candidates = index.fragments;
-  if (z >= fragmentBucketZoom) {
-    const scale = 2 ** (z - fragmentBucketZoom);
-    const bx = Math.floor(x / scale),
-      by = Math.floor(y / scale);
-    const key = by * 2 ** fragmentBucketZoom + bx;
-    let bucket = index.tiles.get(key);
-    if (!bucket) {
-      bucket = intersectTile(candidates, fragmentBucketZoom, bx, by);
-      index.tiles.set(key, bucket);
-    }
-    candidates = bucket;
-  }
-  return intersectTile(candidates, z, x, y).map((f) => f.hash);
+  return lookup(z, x, y).map((f) => f.hash);
 }
 export function overviewTileKey(
   fragments: string[],

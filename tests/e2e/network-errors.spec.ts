@@ -1,7 +1,7 @@
 import { test, expect } from "@playwright/test";
 import { resetDisplay } from "./display-reset.js";
 import type {} from "../../src/drawing/globals.js";
-import { tool } from "./map-tools.js";
+import { disableTrackCache, tool } from "./map-tools.js";
 
 test.beforeEach(async ({ request }) => {
   await resetDisplay(request);
@@ -99,6 +99,7 @@ test("persistent tile failure blocks export; reconnect reloads and clears only t
 test("overview failures recover without leaving a sticky overview error", async ({
   page,
 }) => {
+  await disableTrackCache(page);
   await page.route("**/api/overview/tiles/**", (route) =>
     route.fulfill({ status: 503, body: "synthetic overview failure" }),
   );

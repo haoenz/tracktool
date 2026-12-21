@@ -26,7 +26,7 @@ function read(): Preferences {
     mode: "auto",
     maps: small ? 512 : 2048,
     tracks: small ? 256 : 512,
-    experiment: false,
+    experiment: true,
   };
 }
 export let preferences = read();

@@ -90,8 +90,11 @@ export class OverviewService {
         (!this.forced.has(crs) &&
           this.cache.current.get(crs)?.fingerprint === fp) ||
         this.failures.get(crs)?.fingerprint === fp
-      )
+      ) {
+        // A later status poll requests a fresh build for the active CRS.
+        this.wanted.delete(crs);
         continue;
+      }
       const job = {
         crs,
         fingerprint: fp,
@@ -121,6 +124,9 @@ export class OverviewService {
       const previous = this.forced.has(crs)
         ? undefined
         : this.cache.current.get(crs);
+      const sibling = this.cache.current.get(
+        crs === "gcj02" ? "wgs84" : "gcj02",
+      );
       await this.cache.exclusive(async () => {
         await this.cache.room(budget);
         this.cache.reserved = budget;
@@ -140,6 +146,12 @@ export class OverviewService {
             fingerprint: fp,
             stamp,
             budget,
+            siblingVersion:
+              !this.forced.has(crs) &&
+              sibling &&
+              sibling.fingerprint === fingerprint(stamp, sibling.crs)
+                ? sibling.version
+                : undefined,
             previousVersion:
               previous?.archiveId === stamp.archiveId
                 ? previous.version

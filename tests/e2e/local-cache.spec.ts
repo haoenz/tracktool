@@ -1,6 +1,6 @@
 import { test, expect, type Page } from "@playwright/test";
 import sharp from "sharp";
-import { tool } from "./map-tools.js";
+import { pickBasemap, tool } from "./map-tools.js";
 import { resetDisplay } from "./display-reset.js";
 
 test.beforeEach(async ({ request }) => resetDisplay(request));
@@ -38,8 +38,7 @@ test("synchronizes full samples once and serves details and tiles locally", asyn
   await expect(page.getByText(/已缓存 [1-9]\d* \/ \d+ 份轨迹采样/)).toBeVisible(
     { timeout: 15000 },
   );
-  await page.getByRole("switch", { name: /本机生成/ }).click();
-  await page.getByRole("button", { name: "应用设置" }).click();
+  await expect(page.getByRole("switch", { name: /本机生成/ })).toBeChecked();
   await expect
     .poll(() => page.workers().some((w) => w.url().includes("overview.worker")))
     .toBe(true);
@@ -141,8 +140,87 @@ test("synchronizes full samples once and serves details and tiles locally", asyn
   await page.getByRole("button", { name: "重新同步轨迹" }).click();
   expect((await repair).postDataJSON().ids).toHaveLength(1);
   await expect.poll(() => keys(page, "tracks")).toEqual(originals);
+  // Keep the key and size intact but break the payload. A partial world
+  // tile would silently hide tracks, so the entire tile has to fall back.
+  const failed = await page.evaluate(
+    async ({ script, key }) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const open = indexedDB.open("tracktool-resources");
+        open.onsuccess = () => resolve(open.result);
+        open.onerror = () => reject(open.error);
+      });
+      const tx = db.transaction("tracks", "readwrite");
+      const table = tx.objectStore("tracks");
+      const get = table.get(key);
+      get.onsuccess = () => {
+        new Uint8Array(get.result.data)[0] = 0;
+        table.put(get.result);
+      };
+      const catalog = table.getAll(
+        IDBKeyRange.bound("catalog-", "catalog-\uffff"),
+      );
+      await new Promise<void>((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      });
+      db.close();
+      const worker = new Worker(script, { type: "module" });
+      try {
+        const result = new Promise<boolean>((resolve, reject) => {
+          worker.onmessage = ({ data }) => resolve(data.bytes === undefined);
+          worker.onerror = () => reject(new Error("损坏瓦片处理失败"));
+        });
+        worker.postMessage(
+          JSON.parse(new TextDecoder().decode(catalog.result[0].data)),
+        );
+        worker.postMessage({ id: 2, z: 0, x: 0, y: 0 });
+        return await result;
+      } finally {
+        worker.terminate();
+      }
+    },
+    { script, key: missing },
+  );
+  expect(failed).toBe(true);
+  expect(await keys(page, "tracks")).not.toContain(missing);
+  const replace = page.waitForRequest(
+    (r) => r.url().endsWith("/api/overview/samples") && !r.postDataJSON().index,
+  );
+  await page.getByRole("button", { name: "重新同步轨迹" }).click();
+  expect((await replace).postDataJSON().ids).toHaveLength(1);
+  await expect.poll(() => keys(page, "tracks")).toEqual(originals);
   await page.getByRole("button", { name: "清空轨迹缓存" }).click();
   await expect.poll(() => keys(page, "tracks")).toEqual([]);
+});
+
+test("switching projection reuses samples and only fetches new bounds", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  const original = page.waitForResponse("**/api/overview/catalog?*");
+  await page.goto("/map?panel=library");
+  const first = await (await original).json();
+  expect(first.crs).toBe("wgs84");
+  const worker = () =>
+    page.workers().some((w) => w.url().includes("overview.worker"));
+  await expect.poll(worker, { timeout: 15000 }).toBe(true);
+  const before = await keys(page, "tracks");
+  expect(before.some((k) => k.includes("/objects/"))).toBe(true);
+  const requests: string[] = [];
+  page.on("request", (r) => {
+    if (/\/(samples|packed)$/.test(r.url())) requests.push(r.url());
+  });
+  const updated = page.waitForResponse("**/api/overview/catalog?*");
+  await tool(page, "地图样式");
+  await pickBasemap(page, "amap-road");
+  const second = await (await updated).json();
+  expect(second.crs).toBe("gcj02");
+  expect(second.base).toBe(first.version);
+  expect(second).not.toHaveProperty("entries");
+  expect(Object.keys(second.fragments)).toEqual(Object.keys(first.fragments));
+  await expect.poll(worker, { timeout: 15000 }).toBe(true);
+  expect(await keys(page, "tracks")).toEqual(before);
+  expect(requests).toEqual([]);
 });
 
 test("direct raster requests omit session headers, reuse IDB and fall back on failure", async ({

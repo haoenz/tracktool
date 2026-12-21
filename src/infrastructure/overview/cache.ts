@@ -122,6 +122,24 @@ export class OverviewCache {
         path.join(this.root, `${manifest.crs}.json`),
         JSON.stringify({ version: manifest.version }),
       );
+      // An inactive projection must not displace the previous revision
+      // while the map is still drawing it during a source transition.
+      const previous = this.current.get(manifest.crs);
+      const other = this.current.get(
+        manifest.crs === "gcj02" ? "wgs84" : "gcj02",
+      );
+      if (
+        previous &&
+        other &&
+        previous.archiveId === manifest.archiveId &&
+        previous.revision !== manifest.revision &&
+        (other.archiveId !== manifest.archiveId ||
+          (other.revision !== manifest.revision &&
+            other.revision < previous.revision))
+      ) {
+        await rm(path.join(this.root, other.crs + ".json"), { force: true });
+        this.current.delete(other.crs);
+      }
       this.manifests.set(manifest.version, manifest);
       this.current.set(manifest.crs, manifest);
       await this.prune();

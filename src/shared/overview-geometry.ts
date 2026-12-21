@@ -1,3 +1,4 @@
+import { LruStore } from "./lru.js";
 import type { Feature, LineString, Point } from "geojson";
 import { AppError } from "./errors.js";
 import { roundEven } from "./round.js";
@@ -214,6 +215,33 @@ export function intersectTile<T extends TileFragment>(
       intersects(f.visible, left, right, top, bottom) ||
       intersects(f.tunnels, left, right, top, bottom),
   );
+}
+
+// A child tile including its buffer fits inside the buffered parent.
+// Keeping the original order also keeps encoded feature IDs deterministic.
+export function createTileLookup<T extends TileFragment>(fragments: T[]) {
+  const buckets = new LruStore<string, T[]>(
+    128,
+    100_000,
+    (rows) => rows.length,
+  );
+  function lookup(z: number, x: number, y: number): T[] {
+    if (!z) return fragments;
+    const key = z + "/" + x + "/" + y;
+    const hit = buckets.get(key);
+    if (hit) return hit;
+    const parentZoom = Math.floor((z - 1) / 4) * 4;
+    const scale = 2 ** (z - parentZoom);
+    const parent = lookup(
+      parentZoom,
+      Math.floor(x / scale),
+      Math.floor(y / scale),
+    );
+    const rows = intersectTile(parent, z, x, y);
+    buckets.set(key, rows);
+    return rows;
+  }
+  return lookup;
 }
 
 /** Cover actual line intervals, not just endpoints, and allow east > 180. */

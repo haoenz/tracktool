@@ -146,10 +146,13 @@ test("a warm catalog pages locally and rejects a mismatched snapshot on reload",
   });
   await page.route(catalog, async (route) => {
     const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
     const body = await response.json();
     const source = body.entries.find((row: { entry: string }) =>
       row.entry.endsWith("中文.kml"),
     );
+    for (let i = 0; i < 51; i++)
+      body.fragments["local-" + i] = body.fragments[source.id];
     body.entries.unshift(
       ...Array.from({ length: 51 }, (_, i) => ({
         ...source,

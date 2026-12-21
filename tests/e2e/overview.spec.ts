@@ -363,6 +363,18 @@ test("default overview requests viewport tiles, checks visible tracks, and resto
 test("new versions keep visible old tiles until the replacement is ready and retry failed tiles", async ({
   page,
 }) => {
+  // The simulated HTTP failure must reach the tile transport.
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "tracktool-local-cache",
+      JSON.stringify({
+        mode: "auto",
+        maps: 512,
+        tracks: 256,
+        experiment: false,
+      }),
+    ),
+  );
   await loaded(page);
   const old = await overviewSource(page);
   let release!: () => void;

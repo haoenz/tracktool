@@ -35,7 +35,8 @@ export async function syncSamples(
   catalogKey: string,
   budget: number,
   signal: AbortSignal,
-) {
+  retryAfterCleanup = true,
+): Promise<void> {
   const { version, archiveId, entries } = catalog;
   const keys = new Set(await localKeys("tracks"));
   const refs = await localReferences(refPrefix(archiveId));
@@ -171,6 +172,8 @@ export async function syncSamples(
   const obsolete = [...keys].filter((key) => !keep.has(key));
   if (obsolete.length) await localWrite("tracks", budget, [], obsolete, signal);
   signal.throwIfAborted();
+  if (pendingBytes && obsolete.length && retryAfterCleanup)
+    return syncSamples(catalog, catalogKey, budget, signal, false);
   if (pendingBytes) stats.sync += "，容量不足";
   if (
     skipped ||

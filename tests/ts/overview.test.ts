@@ -28,6 +28,9 @@ import { gunzipSync } from "node:zlib";
 import { afterEach, expect, it, vi } from "vitest";
 import * as geometry from "../../dist/node/domain/kml-edit.js";
 import {
+  createTileLookup,
+  intersectTile,
+  projected,
   OverviewExtent,
   OVERVIEW_TILING,
   overviewFeatures,
@@ -442,6 +445,22 @@ it("detects CLI-style writes, retains old snapshot tiles and entries, and separa
   expect(gcj.version).not.toBe(b.version);
   expect(gcj.revision).toBe(b.revision);
   expect((await s.manifest(gcj.version!)).crs).toBe("gcj02");
+  expect((await s.manifest(gcj.version!)).entries).toEqual(
+    (await s.manifest(b.version!)).entries,
+  );
+  let active = b;
+  for (const id of ["third", "fourth"]) {
+    const next = new Database(source);
+    insert(next, id, kml(["120,30 121,31"]));
+    next.close();
+    const previous = active;
+    active = await ready(s, "wgs84", previous.version);
+    expect((await s.manifest(previous.version!)).revision).toBe(
+      previous.revision,
+    );
+  }
+  expect(s.cache.current.has("gcj02")).toBe(false);
+  expect((await ready(s, "gcj02")).revision).toBe(active.revision);
 });
 it("restarts from a published manifest and ignores interrupted staging work", async () => {
   const { source, cache } = await fixture(),
@@ -1114,4 +1133,22 @@ it("rebuilds corrupt coordinate caches within budget and reuses valid results", 
   await buildOverview(request, () => {});
   expect(measure).not.toHaveBeenCalled();
   expect(await readFile(file)).toEqual(updated);
+});
+
+it("keeps buffered dateline and tunnel candidates in order through spatial buckets", () => {
+  const extent = (west: number, east: number) =>
+    projected({ north: 1, south: -1, intervals: [[west, east]] });
+  const fragments = [
+    { hash: "east", visible: extent(179.999, 180) },
+    { hash: "west", tunnels: extent(-180, -179.99) },
+    { hash: "center", visible: extent(-0.1, 0.1) },
+    { hash: "empty" },
+  ];
+  const lookup = createTileLookup(fragments);
+  for (const z of [1, 4, 5, 8, 10, 12, 18, 8, 4]) {
+    const n = 2 ** z;
+    for (const x of [0, n - 1, n / 2, n / 2 - 1])
+      for (const y of [0, n / 2 - 1, n / 2, n - 1])
+        expect(lookup(z, x, y)).toEqual(intersectTile(fragments, z, x, y));
+  }
 });

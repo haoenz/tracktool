@@ -57,6 +57,7 @@ export interface BuildRequest {
   stamp: SourceStamp;
   budget: number;
   previousVersion?: string;
+  siblingVersion?: string;
 }
 export type OverviewCommand =
   | { op: "build"; request: BuildRequest }

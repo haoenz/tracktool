@@ -23,7 +23,8 @@ import { startOverview, stopOverview } from "./local-overview.js";
 
 let current: GeometryCatalog | undefined;
 const budget = () => preferences.tracks * MiB;
-const catalogKey = (version: string) => "catalog-v2/" + version;
+const catalogKey = (status: OverviewStatus) =>
+  "catalog-v3/" + status.archiveId + "/" + (status.revision ?? status.version);
 const catalogSchema = z.object({
   version: OverviewVersion,
   archiveId: z.string(),
@@ -37,13 +38,13 @@ const catalogSchema = z.object({
     }),
   ),
 });
-function parseCatalog(data: ArrayBuffer, version: string): GeometryCatalog {
-  const catalog = catalogSchema.parse(
-    JSON.parse(new TextDecoder().decode(data)),
-  );
+function parseCatalog(data: unknown): GeometryCatalog {
+  const catalog = catalogSchema.parse(data);
   if (
-    catalog.version !== version ||
-    new Set(catalog.entries.map((e) => e.id)).size !== catalog.entries.length
+    new Set(catalog.entries.map((e) => e.id)).size !== catalog.entries.length ||
+    catalog.entries.some(
+      (e) => !e.error && !Object.hasOwn(catalog.fragments, e.id),
+    )
   )
     throw new Error("轨迹目录版本或条目不匹配");
   return catalog;
@@ -73,7 +74,7 @@ export function matchesCatalog(
 export function currentCatalog(status?: OverviewStatus) {
   return matchesCatalog(current, status) ? current : undefined;
 }
-let restoring: Promise<void> | undefined;
+let restoring: Promise<GeometryCatalog | undefined> | undefined;
 // A cold browser must not wait for the catalog download to show the first page.
 export async function waitForCachedCatalog() {
   if (!restoring || current) return;
@@ -83,43 +84,71 @@ export async function waitForCachedCatalog() {
   ]);
 }
 async function restoreCatalog(status: OverviewStatus, signal: AbortSignal) {
-  const version = status.version!;
-  const cached = await localRead("tracks", catalogKey(version));
+  const cached = await localRead("tracks", catalogKey(status));
   if (!cached || signal.aborted) return;
-  const data = parseCatalog(cached.data, version);
-  if (matchesCatalog(data, status)) current = data;
+  const data = parseCatalog(JSON.parse(new TextDecoder().decode(cached.data)));
+  if (matchesCatalog(data, status)) {
+    current = data;
+    startTiles(data);
+  }
+  return data;
 }
 async function getCatalog(status: OverviewStatus, signal: AbortSignal) {
-  await restoring;
+  const previous = await restoring;
   signal.throwIfAborted();
   if (matchesCatalog(current, status)) return current;
-  const version = status.version!;
-  const key = catalogKey(version);
-  const data = await (
-    await request("/api/overview/catalog?version=" + version, undefined, signal)
-  ).arrayBuffer();
-  const catalog = parseCatalog(data, version);
+  const base =
+    previous &&
+    previous.archiveId === status.archiveId &&
+    previous.crs !== status.crs &&
+    previous.entries.length === status.summary?.entries
+      ? previous
+      : undefined;
+  const url =
+    "/api/overview/catalog?version=" +
+    status.version +
+    (base ? "&base=" + base.version : "");
+  const response: unknown = await (
+    await request(url, undefined, signal)
+  ).json();
+  const catalog = parseCatalog(
+    base &&
+      response &&
+      typeof response === "object" &&
+      "base" in response &&
+      response.base === base.version
+      ? { ...response, entries: base.entries }
+      : response,
+  );
   if (!matchesCatalog(catalog, status))
     throw new Error("轨迹目录与当前版本不符");
-  await localWrite("tracks", budget(), [{ key, data }], [], signal);
+  const data = new TextEncoder().encode(JSON.stringify(catalog)).buffer;
+  await localWrite(
+    "tracks",
+    budget(),
+    [{ key: catalogKey(status), data }],
+    [],
+    signal,
+  );
   return catalog;
 }
 async function synchronize(status: OverviewStatus, signal: AbortSignal) {
-  const version = status.version!;
   stats.sync = "正在检查轨迹版本";
   const catalog = await getCatalog(status, signal);
   signal.throwIfAborted();
   current = catalog;
-  await syncSamples(catalog, catalogKey(version), budget(), signal);
+  await syncSamples(catalog, catalogKey(status), budget(), signal);
   signal.throwIfAborted();
   publish(catalog);
-  if (preferences.experiment) {
-    try {
-      startOverview(catalog);
-    } catch {
-      stopOverview();
-      stats.sync += "，本机概览不可用";
-    }
+  startTiles(catalog);
+}
+function startTiles(catalog: GeometryCatalog) {
+  if (!preferences.experiment) return;
+  try {
+    startOverview(catalog);
+  } catch {
+    stopOverview();
+    stats.sync += "，本机概览不可用";
   }
 }
 export function watchGeometry(status: OverviewStatus) {
@@ -146,6 +175,7 @@ export function watchGeometry(status: OverviewStatus) {
     const { signal } = controller;
     restoring = restoreCatalog(status, signal).catch(() => {
       /* Re-fetch missing or unreadable metadata. */
+      return undefined;
     });
     stats.sync = "等待后台同步";
     timer = setTimeout(() => {
@@ -177,6 +207,7 @@ export function cachedEntry(version: string, id: string) {
     : undefined;
 }
 export function sampleSource(entry: OverviewEntry) {
+  prioritizeSamples(entry.sha256);
   const row = current?.entries.find(
     (e) => e.id === entry.id && e.sha256 === entry.sha256,
   );
@@ -186,7 +217,6 @@ export function sampleSource(entry: OverviewEntry) {
     !row.error &&
     row.sampling.points <= pointLimit
   ) {
-    prioritizeSamples(row.sha256);
     return { archive: current.archiveId, entry: row };
   }
 }
