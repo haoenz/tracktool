@@ -1,3 +1,4 @@
+import { sampleBatch } from "./samples.js";
 import { gzipSync } from "node:zlib";
 import { packGeometry, pointLimit } from "../../shared/packed.js";
 import { parentPort } from "node:worker_threads";
@@ -74,6 +75,8 @@ async function run(command: OverviewCommand) {
       manifest: await readManifest(command.root, command.version),
     };
   const { manifest } = snapshot;
+  if (command.op === "samples")
+    return sampleBatch(command.source, manifest, command.ids, command.index);
   if (command.op === "packed") {
     const entries = new Map(manifest.entries.map((e) => [e.id, e]));
     let points = 0;

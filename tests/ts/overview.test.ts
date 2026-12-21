@@ -1,3 +1,5 @@
+import { decodeSamples } from "../../dist/node/shared/sample-codec.js";
+import { sampleGeometry } from "../../dist/node/shared/sample-geometry.js";
 import {
   packGeometry,
   unpackGeometry,
@@ -824,6 +826,29 @@ it("authenticates overview routes and binds data to backend configuration", asyn
       body: JSON.stringify({ version, ids }),
     });
   const ids = ["tiny", "normal"];
+  const samples = (ids: string[], index = false, version = status.version) =>
+    fetch(base + "/api/overview/samples", {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ version, ids, index }),
+    });
+  const descriptors = (await (await samples(ids, true)).json()) as {
+    hash: string;
+    bytes: number;
+  }[];
+  const fromSamples = splitBatch(
+    await (await samples(ids)).arrayBuffer(),
+    ids.length,
+  );
+  for (const [i, member] of fromSamples.entries()) {
+    expect(descriptors[i]).toEqual({
+      hash: createHash("sha256").update(Buffer.from(member)).digest("hex"),
+      bytes: member.byteLength,
+    });
+  }
+  for (const invalid of [[], ["absent"], ["tiny", "tiny"]])
+    expect((await samples(invalid)).status).toBe(400);
+  expect((await samples(ids, true, "0".repeat(32))).status).toBe(400);
   const response = await packed(ids);
   expect(response.status).toBe(200);
   expect(response.headers.get("content-encoding")).toBeNull();
@@ -834,6 +859,15 @@ it("authenticates overview routes and binds data to backend configuration", asyn
       gunzipSync(new Uint8Array(members[i]!)),
       entry,
     );
+    expect(
+      sampleGeometry(
+        decodeSamples(
+          gunzipSync(new Uint8Array(fromSamples[i]!)),
+          "coordinates",
+        ),
+        entry,
+      ),
+    ).toEqual(coordinates);
     const remote = await (
       await fetch(
         base + `/api/overview/entries/${id}/geometry?version=${status.version}`,

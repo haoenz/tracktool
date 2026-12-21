@@ -321,6 +321,27 @@ export class OverviewService {
       signal,
     );
   }
+  async samples(
+    version: string,
+    ids: string[],
+    index: boolean,
+    signal?: AbortSignal,
+  ) {
+    await this.manifest(version);
+    return this.packer.call<
+      Uint8Array | ({ hash: string; bytes: number } | null)[]
+    >(
+      {
+        op: "samples",
+        source: this.source,
+        root: this.cache.root,
+        version,
+        ids,
+        index,
+      },
+      signal,
+    );
+  }
   async packed(version: string, ids: string[], signal?: AbortSignal) {
     await this.manifest(version);
     return this.packer.call<Uint8Array>(

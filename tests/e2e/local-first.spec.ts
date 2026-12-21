@@ -9,7 +9,7 @@ async function synced(page: Page) {
   await tool(page, "设置");
   await page.getByRole("button", { name: "本机缓存" }).click();
   await expect(
-    page.getByText(/已缓存 ([1-9]\d*) \/ \1 份轨迹几何/),
+    page.getByText(/已缓存 ([1-9]\d*) \/ \1 份轨迹采样/),
   ).toBeVisible({ timeout: 15000 });
   const requests: string[] = [];
   page.on("request", (r) => {

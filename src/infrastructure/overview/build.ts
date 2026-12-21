@@ -20,7 +20,12 @@ import {
   readPresentation,
   resolveTrack,
 } from "../archive/presentation.js";
-import { coordinateData, readIndexedTrack, tunnelIndices } from "./detail.js";
+import {
+  sampleLayout,
+  coordinateData,
+  readIndexedTrack,
+  tunnelIndices,
+} from "./detail.js";
 import {
   atomic,
   digest,
@@ -151,6 +156,7 @@ export async function buildOverview(
         const ref = resolveTrack(db, { entry: row.path });
         const presentation = readPresentation(db, ref);
         entry.display_key = presentation.key;
+        entry.sampling = sampleLayout(presentation);
         let value: Coordinates;
         try {
           value = await readObject(root, row.sha256);

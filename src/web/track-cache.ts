@@ -1,9 +1,4 @@
-import {
-  batchLimit,
-  pointLimit,
-  splitBatch,
-  type GeometryCatalog,
-} from "../shared/packed.js";
+import { pointLimit, type GeometryCatalog } from "../shared/packed.js";
 import { detailGeometry } from "../shared/overview-geometry.js";
 import { z } from "zod";
 import {
@@ -21,13 +16,14 @@ import {
   stats,
   storageError,
 } from "./cache-options.js";
-import { localKeys, localRead, localWrite, localSize } from "./local-store.js";
-import { objectKey, readGeometry } from "./local-geometry.js";
+import { localRead, localWrite } from "./local-store.js";
+import { syncSamples, prioritizeSamples } from "./sample-sync.js";
+import { readGeometry } from "./local-geometry.js";
 import { startOverview, stopOverview } from "./local-overview.js";
 
 let current: GeometryCatalog | undefined;
 const budget = () => preferences.tracks * MiB;
-const catalogKey = (version: string) => "catalog-v1/" + version;
+const catalogKey = (version: string) => "catalog-v2/" + version;
 const catalogSchema = z.object({
   version: OverviewVersion,
   archiveId: z.string(),
@@ -114,72 +110,8 @@ async function synchronize(status: OverviewStatus, signal: AbortSignal) {
   const catalog = await getCatalog(status, signal);
   signal.throwIfAborted();
   current = catalog;
-  const rows = new Map<string, OverviewEntry>();
-  for (const row of catalog.entries) {
-    if (!row.error && row.points <= pointLimit)
-      rows.set(objectKey(catalog.archiveId, row), row);
-  }
-  const keys = await localKeys("tracks");
+  await syncSamples(catalog, catalogKey(version), budget(), signal);
   signal.throwIfAborted();
-  const present = new Set(keys);
-  const missing = [...rows].filter(([key]) => !present.has(key));
-  let completed = rows.size - missing.length;
-  const progress = () => {
-    stats.sync = `已缓存 ${completed} / ${rows.size} 份轨迹几何`;
-  };
-  progress();
-  const obsolete = keys.filter(
-    (key) => key !== catalogKey(version) && !rows.has(key),
-  );
-  if (obsolete.length)
-    await localWrite("tracks", budget(), [], obsolete, signal);
-  // Do not cycle through an entire archive on each reload when the user's
-  // limit fits only part of it. Keep the existing working set.
-  let free = budget() - (await localSize("tracks"));
-  let offset = 0;
-  while (offset < missing.length && free > 0) {
-    signal.throwIfAborted();
-    const start = offset;
-    let points = 0;
-    while (
-      offset < missing.length &&
-      offset - start < batchLimit &&
-      points + missing[offset]![1].points <= pointLimit
-    ) {
-      points += missing[offset++]![1].points;
-    }
-    const batch = missing.slice(start, offset);
-    const response = await request(
-      "/api/overview/packed",
-      { version, ids: batch.map(([, e]) => e.id) },
-      signal,
-    );
-    const data = await response.arrayBuffer();
-    stats.packedBytes += data.byteLength;
-    const items = splitBatch(data, batch.length).map((data, i) => ({
-      data,
-      key: batch[i]![0],
-    }));
-    const accepted = items.filter((item) => {
-      if (item.data.byteLength > free) return false;
-      free -= item.data.byteLength;
-      return true;
-    });
-    await localWrite("tracks", budget(), accepted, [], signal);
-    signal.throwIfAborted();
-    completed += accepted.length;
-    if (accepted.length < items.length) break;
-    progress();
-    if (offset < missing.length)
-      await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-  const after = new Set(await localKeys("tracks"));
-  signal.throwIfAborted();
-  completed = [...rows.keys()].filter((k) => after.has(k)).length;
-  progress();
-  if (completed < rows.size) stats.sync += "，容量不足";
-  if (catalog.entries.some((e) => !e.error && e.points > pointLimit))
-    stats.sync += "，超大轨迹仍使用服务端";
   publish(catalog);
   if (preferences.experiment) {
     try {
@@ -250,6 +182,7 @@ export async function localDetail(version: string, id: string) {
   const entry = cachedEntry(version, id);
   if (!catalog || !entry || entry.error || entry.points > pointLimit) return;
   try {
+    prioritizeSamples(entry.sha256);
     const data = await readGeometry(catalog.archiveId, entry);
     if (data && catalog === current) {
       const geometry = detailGeometry(id, data);
@@ -257,11 +190,7 @@ export async function localDetail(version: string, id: string) {
       return { version, crs: "wgs84" as const, entry, geometry };
     }
   } catch {
-    void localWrite(
-      "tracks",
-      budget(),
-      [],
-      [objectKey(catalog.archiveId, entry)],
-    ).catch(storageError);
+    if (current === catalog)
+      stats.sync = "采样读取失败，将使用服务端，可重新同步轨迹";
   }
 }

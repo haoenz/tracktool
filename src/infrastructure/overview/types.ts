@@ -8,7 +8,7 @@ import {
   OverviewSummary,
   OverviewVersion,
 } from "../../shared/overview.js";
-export const FORMAT = 7;
+export const FORMAT = 8;
 export const LIMITS = {
   diskBytes: 512 * 1024 ** 2,
   buildBytes: 128 * 1024 ** 2,
@@ -70,6 +70,14 @@ export type OverviewCommand =
       fragments: string[];
     }
   | { op: "current"; source: string; id: string }
+  | {
+      op: "samples";
+      source: string;
+      root: string;
+      version: string;
+      ids: string[];
+      index: boolean;
+    }
   | { op: "packed"; root: string; version: string; ids: string[] }
   | { op: "detail"; root: string; version: string; id: string }
   | {

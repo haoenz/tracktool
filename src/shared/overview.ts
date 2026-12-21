@@ -14,6 +14,14 @@ export const OverviewBounds = z.tuple([
   z.number(),
   z.number(),
 ]);
+export const SampleLayout = z.object({
+  points: z.number().int().positive(),
+  // Positions in the original segment array, independent of the rendering CRS.
+  visible: z.array(z.number().int().nonnegative()),
+  tunnels: z.array(
+    z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()]),
+  ),
+});
 export const OverviewEntry = z.object({
   id: z.string(),
   entry: z.string(),
@@ -27,6 +35,7 @@ export const OverviewEntry = z.object({
   tags: z.string().optional(),
   distance_m: z.number().nonnegative().optional(),
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  sampling: SampleLayout.optional(),
   display_key: z
     .string()
     .regex(/^[a-f0-9]{64}$/)

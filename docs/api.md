@@ -65,9 +65,11 @@ try {
 
 `POST /api/work/collection-sizes` 按当前轨迹库的同一快照比较网页普通聚合 KML 和轻量化 KML（不含海拔）。请求体示例为 `{"categories":["Default","Train"]}`，可附加 `entries` 指定非空的条目路径列表。可选字段 `omitEmptyCategories` 与聚合导出含义相同。返回两种导出的文件总字节数 `regularBytes` 和 `lightweightBytes`、匹配条目数 `matched`、各自跳过的条目数 `regularSkipped` 和 `lightweightSkipped`，以及是否包含相同条目 `sameEntries`。计算不会创建导出任务或生成下载文件。开启缓存时，两个接口与网页导出共用本机状态目录下的 `collection-cache`，每条轨迹最多保留一份完整 KML 和一份轻量化几何片段。断开请求会停止后续准备。缓存包含轨迹数据，不随轨迹库备份，停止服务后可删除，后续使用时会自动重建。
 
-`GET /api/overview/catalog?version=…` 返回固定概览版本的 `version`、`archiveId`、`crs`、条目列表 `entries` 和按条目 ID 索引的空间范围 `fragments`。显示几何可按轨迹库和 `display_key` 复用，缺少该字段时使用 `sha256`。
+`GET /api/overview/catalog?version=…` 返回固定概览版本的 `version`、`archiveId`、`crs`、条目列表 `entries` 和按条目 ID 索引的空间范围 `fragments`。条目的 `sampling` 提供原始点数、可见分段顺序和隧道端点段号，段号从 0 开始。
 
-`POST /api/overview/packed` 接受 `{version, ids}`。每批 1–64 个不同的有效条目，合计最多 20 万点。响应为 `application/octet-stream`，按请求顺序为每项返回 4 字节小端无符号长度和相应长度的 gzip 数据，内容为网页使用的无损 WGS84 显示几何。需要 GeoJSON 时使用 `GET /api/overview/entries/:id/geometry?version=…`。版本过期后应重新读取概览状态。
+`POST /api/overview/samples` 接受 `{version, ids, index}`。每批 1–64 个不同条目，原始采样总计最多 20 万点。设置 `index: true` 返回按请求顺序排列的 `{hash, bytes}`，分别为 gzip 内容的 SHA-256 与压缩字节数，无法编码的条目为 `null`。忽略 `index` 时按顺序返回 4 字节小端长度和相应长度的 gzip 成员。每个成员包含版本化的 WGS84 坐标、分段、微秒时间、海拔与逐点读数。原始采样与显示规则分别存储。归档版本变化后需重新获取目录。
+
+`POST /api/overview/packed` 接受 `{version, ids}`。每批 1–64 个不同的有效条目，合计最多 20 万点。响应为 `application/octet-stream`，按请求顺序为每项返回 4 字节小端无符号长度和相应长度的 gzip 数据，内容为无损 WGS84 显示几何。需要 GeoJSON 时使用 `GET /api/overview/entries/:id/geometry?version=…`。版本过期后应重新读取概览状态。
 
 `GET /api/overview/entries/:id/current` 读取当前有效轨迹，返回同一快照下的 `archiveId`、`revision`、`entry`、`crs`（WGS84）和 `geometry`（按显示设置生成的 GeoJSON）。显示点数超过 20 万时，`geometry` 为 `null`。可与 `GET /api/overview` 已发布的 `archiveId` 和 `revision` 对照，判断概览是否已包含本次保存。
 

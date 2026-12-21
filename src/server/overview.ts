@@ -117,6 +117,30 @@ export function overviewRoutes(
     } satisfies GeometryCatalog;
   });
   app.post(
+    "/api/overview/samples",
+    { compress: false },
+    async (request, reply) => {
+      const { version, ids, index } = z
+        .object({
+          version: OverviewVersion,
+          ids: z
+            .array(z.string().min(1).max(200))
+            .min(1)
+            .max(batchLimit)
+            .refine((ids) => new Set(ids).size === ids.length),
+          index: z.boolean().default(false),
+        })
+        .strict()
+        .parse(request.body);
+      const result = await (
+        await required()
+      ).samples(version, ids, index, signal(request, reply));
+      return result instanceof Uint8Array
+        ? reply.type("application/octet-stream").send(Buffer.from(result))
+        : result;
+    },
+  );
+  app.post(
     "/api/overview/packed",
     { compress: false },
     async (request, reply) => {

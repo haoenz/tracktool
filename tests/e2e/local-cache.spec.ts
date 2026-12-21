@@ -27,7 +27,7 @@ async function keys(page: Page, store: string) {
   );
 }
 
-test("synchronizes gzip geometry once and serves details and tiles locally", async ({
+test("synchronizes full samples once and serves details and tiles locally", async ({
   page,
 }) => {
   test.setTimeout(60_000);
@@ -35,7 +35,7 @@ test("synchronizes gzip geometry once and serves details and tiles locally", asy
   page.on("request", (r) => requests.push(r.url()));
   await page.goto("/map?panel=library");
   await settings(page);
-  await expect(page.getByText(/已缓存 [1-9]\d* \/ \d+ 份轨迹几何/)).toBeVisible(
+  await expect(page.getByText(/已缓存 [1-9]\d* \/ \d+ 份轨迹采样/)).toBeVisible(
     { timeout: 15000 },
   );
   await page.getByRole("switch", { name: /本机生成/ }).click();
@@ -49,7 +49,7 @@ test("synchronizes gzip geometry once and serves details and tiles locally", asy
   await expect(page.getByText(/概览瓦片本机 [1-9]/)).toBeVisible({
     timeout: 10000,
   });
-  expect(requests.some((url) => url.endsWith("/packed"))).toBe(true);
+  expect(requests.some((url) => url.endsWith("/samples"))).toBe(true);
   // Compare a populated world tile byte-for-byte, including the properties
   // used by picking and tunnel visibility, rather than just counting hits.
   const script = page
@@ -105,12 +105,12 @@ test("synchronizes gzip geometry once and serves details and tiles locally", asy
     .click();
   await expect(page.getByRole("button", { name: "定位轨迹" })).toBeEnabled();
   expect(
-    requests.filter((url) => /\/geometry\?|\/packed$|\/catalog\?/.test(url)),
+    requests.filter((url) => /\/geometry\?|\/samples$|\/catalog\?/.test(url)),
   ).toEqual([]);
   await settings(page);
   await expect(page.getByText(/轨迹详情命中 1 \/ 1/)).toBeVisible();
   const originals = await keys(page, "tracks");
-  const missing = originals.find((key) => key.startsWith("v1/"))!;
+  const missing = originals.find((key) => key.includes("/objects/"))!;
   // Simulate an outdated object while keeping the byte total unchanged.
   await page.evaluate(
     (key) =>
@@ -123,7 +123,7 @@ test("synchronizes gzip geometry once and serves details and tiles locally", asy
           const get = table.get(key);
           get.onsuccess = () => {
             table.delete(key);
-            table.put({ ...get.result, key: "v1/obsolete" });
+            table.put({ ...get.result, key: "samples-1/obsolete" });
           };
           tx.oncomplete = () => {
             db.close();
@@ -134,7 +134,10 @@ test("synchronizes gzip geometry once and serves details and tiles locally", asy
       }),
     missing,
   );
-  const repair = page.waitForRequest("**/api/overview/packed");
+  // Multiple XML objects may refer to the same sample payload.
+  const repair = page.waitForRequest(
+    (r) => r.url().endsWith("/api/overview/samples") && !r.postDataJSON().index,
+  );
   await page.getByRole("button", { name: "重新同步轨迹" }).click();
   expect((await repair).postDataJSON().ids).toHaveLength(1);
   await expect.poll(() => keys(page, "tracks")).toEqual(originals);

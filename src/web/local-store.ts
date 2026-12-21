@@ -157,3 +157,25 @@ export async function localWrite(
   };
   await completion;
 }
+
+// Only read the small reference records. Reading all payloads on startup
+// would materialize a potentially multi-gigabyte archive on the UI thread.
+export async function localReferences(prefix: string) {
+  const db = await database();
+  const rows = await result<Row[]>(
+    db
+      .transaction("tracks")
+      .objectStore("tracks")
+      .getAll(IDBKeyRange.bound(prefix, prefix + "\uffff")),
+  );
+  const decoder = new TextDecoder();
+  const refs = new Map<string, string>();
+  for (const row of rows) {
+    if (!(row.data instanceof ArrayBuffer) || row.data.byteLength !== 64)
+      continue;
+    const hash = decoder.decode(row.data);
+    if (/^[a-f0-9]{64}$/.test(hash))
+      refs.set(row.key.slice(prefix.length), hash);
+  }
+  return refs;
+}
