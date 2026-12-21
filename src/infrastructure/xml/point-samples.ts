@@ -1,3 +1,4 @@
+import { recordedKilometersPerHour } from "../../shared/recorded-speed.js";
 import { XmlElement, type XmlNode } from "libxml2-wasm";
 import { AppError } from "../../domain/errors.js";
 import { namespaces } from "./document.js";
@@ -71,14 +72,8 @@ export function recordedSpeeds(
       throw error;
     }
   }
-  if (!rows) return;
-  const speeds = Float64Array.from(
-    rows,
-    (row) => Number(row.slice(0, row.indexOf(","))) * 3.6,
-  );
-  return speeds.every(Number.isFinite) ? speeds : undefined;
+  return recordedKilometersPerHour(rows);
 }
-
 export type PointSamples = {
   count: number;
   columns: { field: string; rows: string[] }[];

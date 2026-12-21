@@ -17,7 +17,8 @@ export const OverviewBounds = z.tuple([
 export const SampleLayout = z.object({
   points: z.number().int().positive(),
   // Positions in the original segment array, independent of the rendering CRS.
-  visible: z.array(z.number().int().nonnegative()),
+  order: z.array(z.number().int().nonnegative()),
+  ignored: z.array(z.number().int().nonnegative()),
   tunnels: z.array(
     z.tuple([z.number().int().nonnegative(), z.number().int().nonnegative()]),
   ),

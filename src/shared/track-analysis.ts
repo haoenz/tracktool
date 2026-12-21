@@ -34,3 +34,6 @@ export type TrackAnalysis = {
   sampled: boolean;
   samples: AnalysisSample[];
 };
+
+// Bump for changes to algorithm semantics or persisted result format.
+export const ANALYSIS_VERSION = 11;

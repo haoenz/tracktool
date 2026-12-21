@@ -1,4 +1,3 @@
-import { resolvedEdges } from "../../domain/presentation.js";
 import type { OverviewEntry } from "../../shared/overview.js";
 import type Database from "better-sqlite3";
 import path from "node:path";
@@ -156,17 +155,15 @@ export function sampleLayout(
 ): OverviewEntry["sampling"] {
   const { segments, settings } = presentation;
   const ordinals = new Map(segments.map((s) => [s.segment_id, s.ordinal]));
-  const ignored = new Set(settings.ignored);
+
   const rawPoints = segments.reduce((sum, s) => sum + s.point_count, 0);
   if (rawPoints)
     return {
       points: rawPoints,
-      visible: settings.order
-        .filter((id) => !ignored.has(id))
-        .map((id) => ordinals.get(id)!),
-      tunnels: resolvedEdges(
-        settings,
-        segments.map((s) => s.segment_id),
-      ).map((edge) => [ordinals.get(edge.from)!, ordinals.get(edge.to)!]),
+      order: settings.order.map((id) => ordinals.get(id)!),
+      ignored: settings.ignored.map((id) => ordinals.get(id)!),
+      tunnels: settings.gaps
+        .filter((g) => g.reason === "tunnel")
+        .map((g) => [ordinals.get(g.from)!, ordinals.get(g.to)!]),
     };
 }

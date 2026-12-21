@@ -1,5 +1,5 @@
 import { pointLimit, type GeometryCatalog } from "../shared/packed.js";
-import { detailGeometry } from "../shared/overview-geometry.js";
+
 import { z } from "zod";
 import {
   OverviewCrs,
@@ -18,7 +18,7 @@ import {
 } from "./cache-options.js";
 import { localRead, localWrite } from "./local-store.js";
 import { syncSamples, prioritizeSamples } from "./sample-sync.js";
-import { readGeometry } from "./local-geometry.js";
+import { runSampleTask } from "./sample-tasks.js";
 import { startOverview, stopOverview } from "./local-overview.js";
 
 let current: GeometryCatalog | undefined;
@@ -176,20 +176,41 @@ export function cachedEntry(version: string, id: string) {
     ? current.entries.find((e) => e.id === id)
     : undefined;
 }
-export async function localDetail(version: string, id: string) {
+export function sampleSource(entry: OverviewEntry) {
+  const row = current?.entries.find(
+    (e) => e.id === entry.id && e.sha256 === entry.sha256,
+  );
+  if (
+    current &&
+    row?.sampling &&
+    !row.error &&
+    row.sampling.points <= pointLimit
+  ) {
+    prioritizeSamples(row.sha256);
+    return { archive: current.archiveId, entry: row };
+  }
+}
+export async function localDetail(
+  version: string,
+  id: string,
+  signal?: AbortSignal,
+) {
   stats.trackReads++;
   const catalog = current;
   const entry = cachedEntry(version, id);
   if (!catalog || !entry || entry.error || entry.points > pointLimit) return;
   try {
     prioritizeSamples(entry.sha256);
-    const data = await readGeometry(catalog.archiveId, entry);
-    if (data && catalog === current) {
-      const geometry = detailGeometry(id, data);
+    const geometry = await runSampleTask(
+      { op: "geometry", archive: catalog.archiveId, entry },
+      signal,
+    );
+    if (geometry && catalog === current) {
       stats.trackHits++;
       return { version, crs: "wgs84" as const, entry, geometry };
     }
   } catch {
+    signal?.throwIfAborted();
     if (current === catalog)
       stats.sync = "采样读取失败，将使用服务端，可重新同步轨迹";
   }

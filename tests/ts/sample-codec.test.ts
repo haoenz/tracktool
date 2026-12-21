@@ -1,3 +1,8 @@
+import { analyzeSamples } from "../../dist/node/shared/analyze-samples.js";
+import { sampleGeometry } from "../../dist/node/shared/sample-geometry.js";
+import { analyzeTrack } from "../../dist/node/domain/track-analysis.js";
+import { withDocument } from "../../dist/node/infrastructure/xml/document.js";
+import { readTrackData } from "../../dist/node/infrastructure/xml/trackdata.js";
 import { it, expect } from "vitest";
 import {
   encodeSamples,
@@ -51,4 +56,47 @@ it("does not retransmit identical samples after changing names, IDs or tags", ()
   expect(encodeTrackSamples(source("a", 4))).not.toEqual(
     encodeTrackSamples(source("a", 5)),
   );
+});
+
+it("agrees with server analysis for recorded and derived speeds, M4 and missing values", () => {
+  const raw =
+    Buffer.from(`<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2"><Document><Placemark><gx:Track>
+ <when>2026-01-01T00:00:00.123456Z</when><when>2026-01-01T00:00:01.123455Z</when><when>2026-01-01T00:00:04.123457Z</when>
+ <gx:coord>179.999 10 0</gx:coord><gx:coord>180 10 4</gx:coord><gx:coord>-179.999 10 22</gx:coord>
+ <ExtendedData><Data name="GxTrackExtendedData"><value>2.1,44;1,3;3.20,2;</value></Data></ExtendedData>
+ </gx:Track><LineString><coordinates>0,0 0,1,1</coordinates></LineString></Placemark></Document></kml>`);
+  const samples = decodeSamples(encodeTrackSamples(raw));
+  for (const mode of ["auto", "derived"] as const) {
+    const source = withDocument(raw, (d) =>
+      readTrackData(d, "", { includeSpeeds: mode === "auto" }),
+    );
+    for (const viewport of [
+      undefined,
+      { axis: "distance" as const, pixels: 2 },
+    ]) {
+      expect(analyzeSamples(samples, mode, viewport)).toEqual(
+        analyzeTrack(source, undefined, viewport),
+      );
+    }
+  }
+  const display = sampleGeometry(samples, {
+    id: "track",
+    entry: "test",
+    kind: "Default",
+    date: "",
+    name: "",
+    sha256: "a".repeat(64),
+    segments: 1,
+    points: 2,
+    sampling: { points: 5, order: [1, 0], ignored: [0], tunnels: [[1, 0]] },
+  });
+  expect(display).toEqual({
+    segments: [
+      [
+        [0, 0],
+        [0, 1],
+      ],
+    ],
+    tunnel_segments: [],
+  });
 });

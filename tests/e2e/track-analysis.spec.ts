@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { filterTracks, tool } from "./map-tools.js";
+import { disableTrackCache, filterTracks, tool } from "./map-tools.js";
 import type {} from "../../src/drawing/globals.js";
 import type { GeoJSONSource } from "maplibre-gl";
 
@@ -226,6 +226,7 @@ for (const complete of [true, false])
   test(`pending analysis never reports missing data (${complete ? "timed" : "untimed"})`, async ({
     page,
   }) => {
+    await disableTrackCache(page);
     await page.goto("/map");
     const fixture = await call<{ id: string; path: string }>(
       page,
@@ -278,6 +279,7 @@ for (const complete of [true, false])
 test("analysis failure is distinct from missing data and retry computes successfully", async ({
   page,
 }) => {
+  await disableTrackCache(page);
   await page.goto("/map");
   const fixture = await call<{ id: string; path: string }>(
     page,
@@ -353,6 +355,7 @@ test("long recorded speed profiles retain short peaks and share the selected ran
 }, info) => {
   test.setTimeout(60000);
   await page.setViewportSize({ width: 390, height: 900 });
+  await disableTrackCache(page);
   await page.goto("/map");
   const fixture = await call<{ id: string; path: string }>(
     page,

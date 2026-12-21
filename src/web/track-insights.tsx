@@ -1,3 +1,5 @@
+import { loadAnalysis } from "./local-analysis.js";
+import { ANALYSIS_VERSION } from "../shared/track-analysis.js";
 import {
   metricRange,
   MAX_PROFILE_PIXELS,
@@ -97,12 +99,11 @@ export function TrackInsights({
   );
   const [hover, setHover] = useState<AnalysisSample>();
   const [selection, setSelection] = useState<SpeedMode>("auto");
-  const analysisUrl = `/api/tracks/${encodeURIComponent(entry.id)}/analysis?sha256=${entry.sha256}`;
   const queryOptions = { staleTime: Infinity, gcTime: 60_000, retry: 1 };
   const query = useQuery({
     ...queryOptions,
-    queryKey: ["track-analysis", scope, entry.id, entry.sha256],
-    queryFn: ({ signal }) => api<TrackAnalysis>(analysisUrl, undefined, signal),
+    queryKey: ["track-analysis", ANALYSIS_VERSION, scope, entry.sha256],
+    queryFn: ({ signal }) => loadAnalysis(entry, signal),
     enabled: active,
   });
   // Availability belongs to the original analysis, even while showing calculated speeds.
@@ -112,9 +113,14 @@ export function TrackInsights({
   const requested = canSwitch && selection === "derived";
   const derived = useQuery({
     ...queryOptions,
-    queryKey: ["track-analysis", scope, entry.id, entry.sha256, "derived"],
-    queryFn: ({ signal }) =>
-      api<TrackAnalysis>(analysisUrl + "&source=derived", undefined, signal),
+    queryKey: [
+      "track-analysis",
+      ANALYSIS_VERSION,
+      scope,
+      entry.sha256,
+      "derived",
+    ],
+    queryFn: ({ signal }) => loadAnalysis(entry, signal, "derived"),
     enabled: active && requested,
   });
   const speedMode: SpeedMode = requested && derived.data ? "derived" : "auto";
@@ -595,19 +601,15 @@ function SpeedChart({
   const query = useQuery({
     queryKey: [
       "speed-profile",
+      ANALYSIS_VERSION,
       scope,
-      entry.id,
       entry.sha256,
       speedMode,
       axis,
       pixels,
     ],
     queryFn: ({ signal }) =>
-      api<TrackAnalysis>(
-        `/api/tracks/${encodeURIComponent(entry.id)}/analysis?sha256=${entry.sha256}&source=${speedMode}&axis=${axis}&pixels=${pixels}`,
-        undefined,
-        signal,
-      ),
+      loadAnalysis(entry, signal, speedMode, { axis, pixels }),
     enabled: active && data.sampled && pixels > 0,
     staleTime: Infinity,
     gcTime: 60000,

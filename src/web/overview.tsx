@@ -341,7 +341,7 @@ export function useOverview(
         const { crs, entry, geometry } = current.data;
         return { version: listVersion!, crs, entry, geometry };
       }
-      const cached = await localDetail(listVersion!, id);
+      const cached = await localDetail(listVersion!, id, signal);
       if (cached) return cached;
       return api<OverviewDetail>(
         `/api/overview/entries/${encodeURIComponent(id)}/geometry?version=${listVersion}`,

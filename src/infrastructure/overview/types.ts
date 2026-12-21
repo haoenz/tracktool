@@ -8,7 +8,7 @@ import {
   OverviewSummary,
   OverviewVersion,
 } from "../../shared/overview.js";
-export const FORMAT = 8;
+export const FORMAT = 9;
 export const LIMITS = {
   diskBytes: 512 * 1024 ** 2,
   buildBytes: 128 * 1024 ** 2,

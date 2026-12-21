@@ -1,3 +1,5 @@
+import { displayPlan } from "./display-plan.js";
+import { distance } from "./distance.js";
 import { AppError } from "./errors.js";
 import type { SampleSegment } from "./sample-codec.js";
 import type { OverviewEntry } from "./overview.js";
@@ -15,11 +17,18 @@ export function sampleGeometry(
   if (
     !plan ||
     raw.reduce((n, s) => n + s.longitude.length, 0) !== plan.points ||
-    new Set(plan.visible).size !== plan.visible.length
+    plan.order.length !== raw.length ||
+    new Set(plan.order).size !== raw.length ||
+    plan.order.some((i) => !raw[i])
   )
     return fail();
   const visible = new Map<number, Position[]>();
-  const segments = plan.visible.map((i) => {
+  const resolved = displayPlan(
+    plan.order,
+    plan.ignored,
+    plan.tunnels.map(([from, to]) => ({ from, to })),
+  );
+  const segments = resolved.visible.map((i) => {
     const s = raw[i] ?? fail();
     const line = Array.from(s.longitude, (x, j): Position => [
       x,
@@ -29,11 +38,10 @@ export function sampleGeometry(
     return line;
   });
   const tunnel_segments: number[] = [];
-  for (const [from, to] of plan.tunnels) {
+  for (const { from, to } of resolved.edges) {
     const a = visible.get(from)?.at(-1) ?? fail(),
       b = visible.get(to)?.[0] ?? fail();
-    if (a[1] === b[1] && (Math.abs(a[1]) === 90 || (a[0] - b[0]) % 360 === 0))
-      continue;
+    if (!distance(a, b)) continue;
     tunnel_segments.push(segments.length);
     segments.push([a, b]);
   }

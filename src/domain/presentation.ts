@@ -1,3 +1,4 @@
+import { displayPlan } from "../shared/display-plan.js";
 import { motionDrift } from "./motion-drift.js";
 import { seqScan } from "./seqscan.js";
 import {
@@ -54,13 +55,16 @@ export function resolvedEdges(
   ids: string[],
 ): { from: string; to: string }[] {
   const value = validatePresentation(settings, ids);
-  const ignored = new Set(value.ignored);
-  return value.gaps
-    .filter(
-      (e) =>
-        e.reason === "tunnel" && !ignored.has(e.from) && !ignored.has(e.to),
-    )
-    .map(({ from, to }) => ({ from, to }));
+  return plan(value).edges;
+}
+function plan(value: Presentation) {
+  return displayPlan(
+    value.order,
+    value.ignored,
+    value.gaps
+      .filter((g) => g.reason === "tunnel")
+      .map(({ from, to }) => ({ from, to })),
+  );
 }
 function point(s: TrackSegment, i: number): [number, number] {
   return [s.longitude[i]!, s.latitude[i]!];
@@ -70,16 +74,15 @@ export function evaluatePresentation(
   settings: Presentation,
   showTunnels = true,
 ) {
-  const resolved = resolvedEdges(
-    settings,
-    segments.map((s) => s.segment_id),
+  const resolved = plan(
+    validatePresentation(
+      settings,
+      segments.map((s) => s.segment_id),
+    ),
   );
-  const edges = showTunnels ? resolved : [],
-    byId = new Map(segments.map((s) => [s.segment_id, s])),
-    ignored = new Set(settings.ignored);
-  const visible = settings.order
-    .filter((id) => !ignored.has(id))
-    .map((id) => byId.get(id)!);
+  const edges = showTunnels ? resolved.edges : [],
+    byId = new Map(segments.map((s) => [s.segment_id, s]));
+  const visible = resolved.visible.map((id) => byId.get(id)!);
   const connections: DisplayConnection[] = [];
   for (const { from, to } of edges) {
     const a = byId.get(from)!,

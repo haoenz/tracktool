@@ -187,3 +187,57 @@ test("a warm catalog pages locally and rejects a mismatched snapshot on reload",
   await expect(page.locator(".overview-row")).toHaveCount(1);
   expect(requests).toContain("/api/overview/entries");
 });
+
+test("analyzes full speed profiles in the browser across source, axis and width changes", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60000);
+  const headers = { "X-Tracktool-Token": "e2e" };
+  const fixture = await (
+    await request.post("/api/test/analysis-fixture", {
+      headers,
+      data: { longSpeed: true },
+    })
+  ).json();
+  try {
+    await page.setViewportSize({ width: 390, height: 900 });
+    await synced(page);
+    const requests: string[] = [];
+    page.on("request", (r) => {
+      if (r.url().includes("/analysis?") || r.url().includes("/geometry?"))
+        requests.push(r.url());
+    });
+    await filterTracks(page, fixture.path);
+    await page
+      .getByRole("button", { name: "查看 " + fixture.path, exact: true })
+      .click();
+    const panel = page.getByRole("region", { name: "轨迹分析" });
+    await panel
+      .getByRole("group", { name: "图表指标" })
+      .getByRole("button", { name: "速度" })
+      .click();
+    const chart = panel.getByRole("img", { name: /速度变化图/ });
+    const spike = chart.locator('path[fill="#b45309"]');
+    await expect(spike).toHaveCount(1);
+    await panel
+      .getByRole("group", { name: "图表横轴" })
+      .getByRole("button", { name: "时间" })
+      .click();
+    await expect(chart).toHaveAttribute("aria-label", /经过时间/);
+    const derived = panel.getByRole("button", { name: "坐标计算" });
+    await derived.click();
+    await expect(derived).toHaveAttribute("aria-pressed", "true");
+    await expect(chart).toBeVisible();
+    await expect(spike).toHaveCount(0);
+    await page.setViewportSize({ width: 350, height: 900 });
+    await panel.getByRole("button", { name: "轨迹自带" }).click();
+    await expect(spike).toHaveCount(1);
+    expect(requests).toEqual([]);
+  } finally {
+    await request.post("/api/test/edit-cleanup", {
+      headers,
+      data: { id: fixture.id },
+    });
+  }
+});
