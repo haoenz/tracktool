@@ -24,6 +24,12 @@ coverage/
 /dist-pack/
 /tracktool-*.tgz
 
+# Private deployment settings and credentials
+/deploy/local/
+/deploy/linux/service.env
+/deploy/linux/config.json
+/deploy/linux/tunnel-token
+
 # Local environment, running services and database state
 .env
 .env.*

@@ -18,7 +18,13 @@
     "docs/*.md",
     "docs/validation",
     "docs/*.json",
-    "deploy/linux"
+    "deploy/linux/backup.sh",
+    "deploy/linux/start.sh",
+    "deploy/linux/service.env.example",
+    "deploy/linux/cloudflared.service",
+    "deploy/linux/tracktool.service",
+    "deploy/linux/tracktool-backup.service",
+    "deploy/linux/tracktool-backup.timer"
   ],
   "scripts": {
     "build": "node scripts/build.ts",
@@ -33,6 +39,7 @@
     "start": "node dist/node/server/main.js",
     "dev": "node scripts/dev.ts",
     "dev:ssl": "node scripts/dev.ts --ssl",
+    "deploy:vps": "bash scripts/release/deploy-vps.sh",
     "cli": "node dist/node/cli/main.js",
     "verify:package": "node scripts/release/verify-package.mjs",
     "test:terminal": "node scripts/release/terminal.mjs"
