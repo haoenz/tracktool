@@ -182,6 +182,13 @@ test("list visibility covers all matching pages and stays independent of batch s
 test("details preserve list scroll; hover and focus do not repaint map highlights; mobile sheet stays usable", async ({
   page,
 }, info) => {
+  // Exercise the HTTP detail fallback independently of preload timing.
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "tracktool-local-cache",
+      JSON.stringify({ mode: "auto", maps: 512, tracks: 0, experiment: false }),
+    ),
+  );
   await page.goto("/map?panel=library");
   await expect(
     page.getByRole("complementary", { name: "地图控制面板" }),

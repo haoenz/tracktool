@@ -1,3 +1,4 @@
+import { batchLimit, type GeometryCatalog } from "../shared/packed.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import path from "node:path";
 import os from "node:os";
@@ -106,6 +107,48 @@ export function overviewRoutes(
     const { crs } = crsQuery.parse(request.query);
     return (await required()).retry(crs);
   });
+  app.get("/api/overview/catalog", async (request) => {
+    const { version } = z
+      .object({ version: OverviewVersion })
+      .strict()
+      .parse(request.query);
+    const { archiveId, crs, entries, fragments } = await (
+      await required()
+    ).manifest(version);
+    return {
+      version,
+      archiveId,
+      crs,
+      entries,
+      fragments: Object.fromEntries(
+        Object.entries(fragments).map(([id, { visible, tunnels }]) => [
+          id,
+          { visible, tunnels },
+        ]),
+      ),
+    } satisfies GeometryCatalog;
+  });
+  app.post(
+    "/api/overview/packed",
+    { compress: false },
+    async (request, reply) => {
+      const { version, ids } = z
+        .object({
+          version: OverviewVersion,
+          ids: z
+            .array(z.string().min(1).max(200))
+            .min(1)
+            .max(batchLimit)
+            .refine((ids) => new Set(ids).size === ids.length),
+        })
+        .strict()
+        .parse(request.body);
+      const bytes = await (
+        await required()
+      ).packed(version, ids, signal(request, reply));
+      return reply.type("application/octet-stream").send(Buffer.from(bytes));
+    },
+  );
   app.get("/api/overview/entries", async (request) => {
     const query = z
       .object({

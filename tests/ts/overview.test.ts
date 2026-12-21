@@ -1,3 +1,10 @@
+import {
+  packGeometry,
+  unpackGeometry,
+  splitBatch,
+  type GeometryCatalog,
+} from "../../dist/node/shared/packed.js";
+import { detailGeometry } from "../../dist/node/shared/overview-geometry.js";
 import Database from "better-sqlite3";
 import geojsonvt from "geojson-vt";
 import { createHash } from "node:crypto";
@@ -736,6 +743,42 @@ it("handles an empty archive and refuses insufficient disk reservation", async (
     ).error,
   ).toContain("空间");
 });
+it("preserves doubles, seams, repeated points and tunnel indices in packed geometry", () => {
+  const source: Parameters<typeof packGeometry>[0] = {
+    segments: [
+      [
+        [179.999999998, 0],
+        [-179.977771, 0.000000019],
+        [-179.977771, 0.000000019],
+      ],
+      [[-0, Number.MIN_VALUE]],
+      [
+        [116.39123456789123, 39.9],
+        [-0.000000001, -85.05112878],
+      ],
+    ],
+    tunnel_segments: [2],
+  };
+  const packed = packGeometry(source);
+  const entry = { points: 6, segments: 3 };
+  const decoded = unpackGeometry(packed, entry);
+  expect(decoded).toStrictEqual(source);
+  expect(detailGeometry("track", decoded)).toEqual(
+    detailGeometry("track", source),
+  );
+  for (const broken of [
+    packed.slice(0, -1),
+    Uint8Array.from([...packed, 0]),
+    new Uint8Array([1, ...Array(20).fill(255)]),
+  ]) {
+    expect(() => unpackGeometry(broken, entry)).toThrow();
+  }
+  expect(() => unpackGeometry(packed, { ...entry, points: 7 })).toThrow();
+  expect(() => splitBatch(new ArrayBuffer(1), 1)).toThrow();
+  expect(() => splitBatch(Uint8Array.of(3, 0, 0, 0, 1).buffer, 1)).toThrow();
+  expect(() => splitBatch(Uint8Array.of(1, 0, 0, 0, 1, 2).buffer, 1)).toThrow();
+});
+
 it("authenticates overview routes and binds data to backend configuration", async () => {
   const { source, dir } = await fixture({ date: "2026-13-01" }),
     config = path.join(dir, "config.json");
@@ -767,11 +810,59 @@ it("authenticates overview routes and binds data to backend configuration", asyn
       ).json()) as OverviewStatus,
     (s) => s.state === "ready" && !s.updating,
   );
+  const catalogUrl = base + "/api/overview/catalog?version=" + status.version;
+  expect((await fetch(catalogUrl)).status).toBe(403);
+  const catalog = (await (
+    await fetch(catalogUrl, { headers })
+  ).json()) as GeometryCatalog;
+  expect(catalog.version).toBe(status.version);
+  expect(catalog.entries).toHaveLength(5);
+  const packed = (ids: string[], version = status.version) =>
+    fetch(base + "/api/overview/packed", {
+      method: "POST",
+      headers: { ...headers, "Content-Type": "application/json" },
+      body: JSON.stringify({ version, ids }),
+    });
+  const ids = ["tiny", "normal"];
+  const response = await packed(ids);
+  expect(response.status).toBe(200);
+  expect(response.headers.get("content-encoding")).toBeNull();
+  const members = splitBatch(await response.arrayBuffer(), ids.length);
+  for (const [i, id] of ids.entries()) {
+    const entry = catalog.entries.find((row) => row.id === id)!;
+    const coordinates = unpackGeometry(
+      gunzipSync(new Uint8Array(members[i]!)),
+      entry,
+    );
+    const remote = await (
+      await fetch(
+        base + `/api/overview/entries/${id}/geometry?version=${status.version}`,
+        { headers },
+      )
+    ).json();
+    expect(remote).toEqual({
+      crs: "wgs84",
+      version: status.version,
+      entry,
+      geometry: detailGeometry(id, coordinates),
+    });
+  }
+  for (const invalid of [
+    [],
+    ["absent"],
+    ["tiny", "tiny"],
+    Array.from({ length: 65 }, (_, i) => String(i)),
+  ])
+    expect((await packed(invalid)).status).toBe(400);
+  expect((await packed(ids, "0".repeat(32))).status).toBe(400);
   const tileUrl =
     base +
     status.tiles!.replace("{z}", "0").replace("{x}", "0").replace("{y}", "0");
   expect((await fetch(tileUrl)).status).toBe(403);
-  const tile = await fetch(tileUrl, { headers });
+  const tile = await fetch(tileUrl, {
+    headers: { ...headers, "Accept-Encoding": "br, gzip" },
+  });
+  expect(tile.headers.get("content-encoding")).toBe("gzip");
   expect(tile.status).toBe(200);
   expect(tile.headers.get("cache-control")).toBe(
     "private, max-age=31536000, immutable",

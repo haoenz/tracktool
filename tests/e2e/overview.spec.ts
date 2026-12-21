@@ -298,6 +298,13 @@ test.beforeEach(async ({ request }) => {
 test("default overview requests viewport tiles, checks visible tracks, and restores camera", async ({
   page,
 }) => {
+  // Exercise the HTTP detail fallback independently of preload timing.
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "tracktool-local-cache",
+      JSON.stringify({ mode: "auto", maps: 512, tracks: 0, experiment: false }),
+    ),
+  );
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   const requests: string[] = [];

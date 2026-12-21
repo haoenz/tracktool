@@ -1,3 +1,4 @@
+import { pointLimit } from "../../shared/packed.js";
 import { z } from "zod";
 import {
   OverviewBounds,
@@ -17,7 +18,7 @@ export const LIMITS = {
   tileBytes: 4 * 1024 ** 2,
   points: 3_000_000,
   entries: 50_000,
-  detailPoints: 200_000,
+  detailPoints: pointLimit,
 };
 const Extent = z.object({
   south: z.number(),
@@ -73,6 +74,7 @@ export type OverviewCommand =
       fragments: string[];
     }
   | { op: "current"; source: string; id: string }
+  | { op: "packed"; root: string; version: string; ids: string[] }
   | { op: "detail"; root: string; version: string; id: string }
   | {
       op: "bounds";

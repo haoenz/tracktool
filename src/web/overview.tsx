@@ -1,3 +1,4 @@
+import { cachedEntry, localDetail, watchGeometry } from "./track-cache.js";
 import { compareOverviewEntries } from "../shared/overview.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
@@ -140,6 +141,9 @@ export function useOverview(
   // Rows and detail can switch as soon as the manifest is published. Tiles
   // finish separately and may be delayed by a slow or failed tile request.
   const listVersion = query.data?.version;
+  useEffect(() => {
+    if (active && listVersion) return watchGeometry(listVersion);
+  }, [active, listVersion]);
   // Candidate selections are paged and "select all" walks every page; fetch
   // the whole candidate set once and slice locally instead of per page.
   const candidateCache = useRef<
@@ -260,12 +264,15 @@ export function useOverview(
   const matching = useQuery({
     queryKey: ["overview-candidates", listVersion, id],
     enabled: active && !!listVersion && !!id && !waitForManifest,
-    queryFn: ({ signal }) =>
-      api<OverviewEntries>(
+    queryFn: ({ signal }) => {
+      const match = cachedEntry(listVersion!, id);
+      if (match) return { version: listVersion!, total: 1, entries: [match] };
+      return api<OverviewEntries>(
         `/api/overview/entries?${new URLSearchParams({ version: listVersion!, ids: id })}`,
         undefined,
         signal,
-      ),
+      );
+    },
     retry: (count, error) => count < 2 && !error.message.includes("版本已过期"),
     retryDelay: (attempt) => Math.min(500 * 2 ** attempt, 2000),
   });
@@ -282,6 +289,8 @@ export function useOverview(
         const { crs, entry, geometry } = current.data;
         return { version: listVersion!, crs, entry, geometry };
       }
+      const cached = await localDetail(listVersion!, id);
+      if (cached) return cached;
       return api<OverviewDetail>(
         `/api/overview/entries/${encodeURIComponent(id)}/geometry?version=${listVersion}`,
         undefined,

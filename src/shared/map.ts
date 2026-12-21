@@ -36,6 +36,7 @@ export interface CatalogSummary {
   kinds: string[];
 }
 export interface MapPreset {
+  direct?: { url: string; invalid?: string[] };
   id: string;
   name: string;
   group: string;

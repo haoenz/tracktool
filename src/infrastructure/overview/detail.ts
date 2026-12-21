@@ -2,9 +2,10 @@ import type Database from "better-sqlite3";
 import path from "node:path";
 import { AppError } from "../../domain/errors.js";
 import { distance } from "../../domain/kml-edit.js";
-import { splitOverviewLine } from "../../domain/overview.js";
+import { detailGeometry } from "../../shared/overview-geometry.js";
+export { detailGeometry };
 import { pointCount, type TrackData } from "../../domain/trackdata.js";
-import type { TrackGeoJSON } from "../../shared/map.js";
+
 import {
   overviewDate,
   type CurrentOverviewDetail,
@@ -87,29 +88,6 @@ export function coordinateData(data: TrackData): Coordinates {
 
 export function tunnelIndices({ view }: ReturnType<typeof displayed>) {
   return view.connections.map((_, i) => view.segments.length + i);
-}
-
-export function detailGeometry(
-  id: string,
-  object: Pick<Coordinates, "segments" | "tunnel_segments">,
-): TrackGeoJSON {
-  return {
-    type: "FeatureCollection",
-    features: object.segments.map((segment, i) => ({
-      type: "Feature",
-      properties: {
-        trackId: id,
-        ...(object.tunnel_segments?.includes(i) ? { gapReason: "tunnel" } : {}),
-      },
-      geometry:
-        segment.length === 1
-          ? { type: "MultiPoint", coordinates: segment }
-          : {
-              type: "MultiLineString",
-              coordinates: splitOverviewLine(segment),
-            },
-    })),
-  };
 }
 
 // Read the same immutable content and presentation as the builder, without waiting

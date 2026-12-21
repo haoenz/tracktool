@@ -1,0 +1,284 @@
+import { test, expect, type Page } from "@playwright/test";
+import sharp from "sharp";
+import { tool } from "./map-tools.js";
+import { resetDisplay } from "./display-reset.js";
+
+test.beforeEach(async ({ request }) => resetDisplay(request));
+async function settings(page: Page) {
+  await tool(page, "设置");
+  await page.getByRole("button", { name: "本机缓存" }).click();
+}
+async function keys(page: Page, store: string) {
+  return page.evaluate(
+    (store) =>
+      new Promise<string[]>((resolve, reject) => {
+        const open = indexedDB.open("tracktool-resources");
+        open.onsuccess = () => {
+          const db = open.result;
+          const read = db.transaction(store).objectStore(store).getAllKeys();
+          read.onsuccess = () => {
+            db.close();
+            resolve(read.result as string[]);
+          };
+          read.onerror = () => reject(read.error);
+        };
+      }),
+    store,
+  );
+}
+
+test("synchronizes gzip geometry once and serves details and tiles locally", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const requests: string[] = [];
+  page.on("request", (r) => requests.push(r.url()));
+  await page.goto("/map?panel=library");
+  await settings(page);
+  await expect(page.getByText(/已缓存 [1-9]\d* \/ \d+ 份轨迹几何/)).toBeVisible(
+    { timeout: 15000 },
+  );
+  await page.getByRole("switch", { name: /本机生成/ }).click();
+  await page.getByRole("button", { name: "应用设置" }).click();
+  await expect
+    .poll(() => page.workers().some((w) => w.url().includes("overview.worker")))
+    .toBe(true);
+  await page.evaluate(() =>
+    window.renderer!.map.jumpTo({ center: [116, 40], zoom: 10 }),
+  );
+  await expect(page.getByText(/概览瓦片本机 [1-9]/)).toBeVisible({
+    timeout: 10000,
+  });
+  expect(requests.some((url) => url.endsWith("/packed"))).toBe(true);
+  // Compare a populated world tile byte-for-byte, including the properties
+  // used by picking and tunnel visibility, rather than just counting hits.
+  const script = page
+    .workers()
+    .find((w) => w.url().includes("overview.worker"))!
+    .url();
+  const same = await page.evaluate(async (script) => {
+    const headers = {
+      "X-Tracktool-Token": document.querySelector<HTMLMetaElement>(
+        'meta[name="tracktool-token"]',
+      )!.content,
+    };
+    const { version } = await (
+      await fetch("/api/overview", { headers })
+    ).json();
+    const catalog = await (
+      await fetch("/api/overview/catalog?version=" + version, { headers })
+    ).json();
+    const worker = new Worker(script, { type: "module" });
+    const output = new Promise<ArrayBuffer>((resolve, reject) => {
+      worker.onerror = () => reject(new Error("概览生成失败"));
+      worker.onmessage = ({ data }) => resolve(data.bytes);
+    });
+    worker.postMessage(catalog);
+    worker.postMessage({ id: 1, z: 0, x: 0, y: 0 });
+    const server = new Uint8Array(
+      await (
+        await fetch("/api/overview/tiles/" + version + "/0/0/0.pbf", {
+          headers,
+        })
+      ).arrayBuffer(),
+    );
+    const client = new Uint8Array(await output);
+    worker.terminate();
+    return (
+      client.length > 10 &&
+      client.length === server.length &&
+      client.every((b, i) => b === server[i])
+    );
+  }, script);
+  expect(same).toBe(true);
+  requests.length = 0;
+  await page.goto("/map?panel=library");
+  await expect
+    .poll(() => page.workers().some((w) => w.url().includes("overview.worker")))
+    .toBe(true);
+  await tool(page, "轨迹库");
+  await page
+    .getByRole("button", {
+      name: "查看 Default/2026-10-01 中文.kml",
+      exact: true,
+    })
+    .click();
+  await expect(page.getByRole("button", { name: "定位轨迹" })).toBeEnabled();
+  expect(
+    requests.filter((url) => /\/geometry\?|\/packed$|\/catalog\?/.test(url)),
+  ).toEqual([]);
+  await settings(page);
+  await expect(page.getByText(/轨迹详情命中 1 \/ 1/)).toBeVisible();
+  const originals = await keys(page, "tracks");
+  const missing = originals.find((key) => key.startsWith("v1/"))!;
+  // Simulate an outdated object while keeping the byte total unchanged.
+  await page.evaluate(
+    (key) =>
+      new Promise<void>((resolve, reject) => {
+        const open = indexedDB.open("tracktool-resources");
+        open.onsuccess = () => {
+          const db = open.result;
+          const tx = db.transaction("tracks", "readwrite");
+          const table = tx.objectStore("tracks");
+          const get = table.get(key);
+          get.onsuccess = () => {
+            table.delete(key);
+            table.put({ ...get.result, key: "v1/obsolete" });
+          };
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onabort = () => reject(tx.error);
+        };
+      }),
+    missing,
+  );
+  const repair = page.waitForRequest("**/api/overview/packed");
+  await page.getByRole("button", { name: "重新同步轨迹" }).click();
+  expect((await repair).postDataJSON().ids).toHaveLength(1);
+  await expect.poll(() => keys(page, "tracks")).toEqual(originals);
+  await page.getByRole("button", { name: "清空轨迹缓存" }).click();
+  await expect.poll(() => keys(page, "tracks")).toEqual([]);
+});
+
+test("direct raster requests omit session headers, reuse IDB and fall back on failure", async ({
+  page,
+}) => {
+  const png = await sharp({
+    create: { width: 256, height: 256, channels: 3, background: "#336699" },
+  })
+    .png()
+    .toBuffer();
+  let direct = 0,
+    server = 0,
+    fail = false;
+  const leaks: string[] = [];
+  await page.route("**/api/bootstrap", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.state.style.basemap = "osm-standard";
+    body.config.basemaps.find(
+      (p: { id: string }) => p.id === "osm-standard",
+    ).direct = { url: "https://tile.openstreetmap.org/{z}/{x}/{y}.png" };
+    await route.fulfill({ response, json: body });
+  });
+  await page.route("https://tile.openstreetmap.org/**", async (route) => {
+    direct++;
+    if (route.request().headers()["x-tracktool-token"]) leaks.push("token");
+    if (fail) return route.abort();
+    await route.fulfill({
+      body: png,
+      contentType: "image/png",
+      headers: {
+        "access-control-allow-origin": "*",
+        "cache-control": "max-age=3600",
+      },
+    });
+  });
+  await page.route("**/tiles/osm-standard/**", (route) => {
+    server++;
+    return route.continue();
+  });
+  await page.goto("/map");
+  await page.waitForFunction(() => window.renderer?.map.loaded());
+  expect(direct).toBeGreaterThan(0);
+  expect(server).toBe(0);
+  await expect
+    .poll(async () =>
+      (await keys(page, "maps")).some((k) => k.includes("osm-standard")),
+    )
+    .toBe(true);
+  const initial = direct;
+  await page.reload();
+  await page.waitForFunction(() => window.renderer?.map.loaded());
+  await settings(page);
+  await expect(page.getByText(/地图命中 [1-9]/)).toBeVisible();
+  expect(direct).toBe(initial);
+  fail = true;
+  await page.evaluate(() =>
+    window.renderer!.map.jumpTo({ center: [10, 20], zoom: 12 }),
+  );
+  await expect.poll(() => server).toBeGreaterThan(0);
+  expect(direct).toBeGreaterThan(initial);
+  expect(leaks).toEqual([]);
+  await page.waitForFunction(() => window.renderer?.map.loaded());
+  await page.getByRole("button", { name: "清空地图缓存" }).click();
+  await expect.poll(() => keys(page, "maps")).toEqual([]);
+});
+
+test("denied IndexedDB leaves server detail and map reads available", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    Object.defineProperty(window, "indexedDB", {
+      get() {
+        throw new DOMException("存储不可用", "SecurityError");
+      },
+    }),
+  );
+  await page.goto("/map?panel=library");
+  await page.waitForFunction(() => window.renderer?.map.loaded());
+  await tool(page, "轨迹库");
+  const response = page.waitForResponse((r) => r.url().includes("/geometry?"));
+  await page
+    .getByRole("button", {
+      name: "查看 Default/2026-10-01 中文.kml",
+      exact: true,
+    })
+    .click();
+  expect((await response).status()).toBe(200);
+  await expect(page.getByRole("button", { name: "定位轨迹" })).toBeEnabled();
+});
+
+test("respects no-store and keeps GCJ02 overlays on the WGS84 server path", async ({
+  page,
+}) => {
+  const png = await sharp({
+    create: { width: 256, height: 256, channels: 3, background: "#228833" },
+  })
+    .png()
+    .toBuffer();
+  let direct = 0,
+    warped = 0,
+    raw = 0;
+  await page.route("**/api/bootstrap", async (route) => {
+    const response = await route.fetch();
+    const body = await response.json();
+    body.state.style.basemap = "esri-satellite";
+    body.state.style.overlays = [
+      { id: "amap-labels", enabled: true, opacity: 1 },
+    ];
+    for (const row of [...body.config.basemaps, ...body.config.overlays]) {
+      if (["esri-satellite", "amap-labels"].includes(row.id))
+        row.direct = {
+          url: "https://tile.openstreetmap.org/" + row.id + "/{z}/{x}/{y}.png",
+        };
+    }
+    await route.fulfill({ response, json: body });
+  });
+  await page.route("https://tile.openstreetmap.org/**", async (route) => {
+    if (route.request().url().includes("amap-labels")) raw++;
+    else direct++;
+    await route.fulfill({
+      body: png,
+      contentType: "image/png",
+      headers: {
+        "access-control-allow-origin": "*",
+        "cache-control": "no-store",
+      },
+    });
+  });
+  await page.route("**/tiles/amap-labels/**", (route) => {
+    warped++;
+    return route.continue();
+  });
+  await page.goto("/map");
+  await page.waitForFunction(() => window.renderer?.map.loaded());
+  expect(direct).toBeGreaterThan(0);
+  expect(warped).toBeGreaterThan(0);
+  expect(raw).toBe(0);
+  const saved = await keys(page, "maps");
+  expect(saved.some((key) => key.includes("amap-labels"))).toBe(true);
+  expect(saved.some((key) => key.includes("esri-satellite"))).toBe(false);
+});

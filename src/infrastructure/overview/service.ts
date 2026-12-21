@@ -25,6 +25,7 @@ const message = (e: unknown) =>
 export class OverviewService {
   readonly cache: OverviewCache;
   private renderer = new OverviewWorker();
+  private packer = new OverviewWorker();
   private details = new OverviewWorker();
   private builder?: OverviewWorker;
   private initialized: Promise<void>;
@@ -320,6 +321,13 @@ export class OverviewService {
       signal,
     );
   }
+  async packed(version: string, ids: string[], signal?: AbortSignal) {
+    await this.manifest(version);
+    return this.packer.call<Uint8Array>(
+      { op: "packed", root: this.cache.root, version, ids },
+      signal,
+    );
+  }
   async detail(version: string, id: string, signal?: AbortSignal) {
     await this.manifest(version);
     return this.details.call(
@@ -364,6 +372,7 @@ export class OverviewService {
     this.building?.abort.abort();
     await this.building?.done;
     await this.renderer.close();
+    await this.packer.close();
     await this.details.close();
     await this.builder?.close();
     await Promise.allSettled(this.pending.values());

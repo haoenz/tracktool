@@ -51,23 +51,27 @@ export class OverviewLayer {
     private onLoading: (loading: boolean) => void,
     private onVersion: (version: string) => void,
     private resourceErrors: (source: string) => boolean = () => false,
+    transform?: Parameters<LibreMap["setTransformRequest"]>[0],
   ) {
-    map.setTransformRequest((url) => {
-      const parsed = new URL(url, location.href);
-      return parsed.origin === location.origin &&
-        parsed.pathname.startsWith("/api/overview/")
-        ? {
-            url,
-            headers: {
-              "X-Requested-With": "XMLHttpRequest",
-              "X-Tracktool-Token":
-                document.querySelector<HTMLMetaElement>(
-                  'meta[name="tracktool-token"]',
-                )?.content ?? "",
-            },
-          }
-        : { url };
-    });
+    map.setTransformRequest(
+      transform ??
+        ((url) => {
+          const parsed = new URL(url, location.href);
+          return parsed.origin === location.origin &&
+            parsed.pathname.startsWith("/api/overview/")
+            ? {
+                url,
+                headers: {
+                  "X-Requested-With": "XMLHttpRequest",
+                  "X-Tracktool-Token":
+                    document.querySelector<HTMLMetaElement>(
+                      'meta[name="tracktool-token"]',
+                    )?.content ?? "",
+                },
+              }
+            : { url };
+        }),
+    );
     map.on("style.load", this.restore);
     map.on("idle", this.idle);
     map.on("sourcedata", this.loaded);

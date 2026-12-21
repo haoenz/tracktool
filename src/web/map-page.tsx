@@ -1,3 +1,4 @@
+import { preferences } from "./cache-options.js";
 import { PrepareExport } from "./prepare-export.js";
 import { TrackStyleSettings } from "./track-style-settings.js";
 import type { ArchiveAction as ArchiveActionKind } from "./work-page.js";
@@ -672,7 +673,9 @@ function Editor({ initial }: { initial: Bootstrap }) {
     next.style.basemap = id;
     reconcileOverlays(next, config);
     try {
-      if (config.basemaps.some((b) => b.id === id))
+      // A server probe must not gate sources that the browser can reach itself.
+      const preset = config.basemaps.find((b) => b.id === id);
+      if (preset && (!preset.direct || preferences.mode === "server"))
         await api("/api/basemap-check", { id });
       if (sequence !== sourceSequence.current) return;
       const targetCrs = canvasCrs(next, config);

@@ -1,3 +1,5 @@
+import { gzipSync } from "node:zlib";
+import { packGeometry, pointLimit } from "../../shared/packed.js";
 import { parentPort } from "node:worker_threads";
 import geojsonvt from "geojson-vt";
 import { AppError, errorInfo } from "../../domain/errors.js";
@@ -72,6 +74,31 @@ async function run(command: OverviewCommand) {
       manifest: await readManifest(command.root, command.version),
     };
   const { manifest } = snapshot;
+  if (command.op === "packed") {
+    const entries = new Map(manifest.entries.map((e) => [e.id, e]));
+    let points = 0;
+    const rows = command.ids.map((id) => {
+      const entry = entries.get(id);
+      if (!entry || entry.error)
+        throw new AppError("USER_INPUT", "概览中没有该有效轨迹");
+      points += entry.points;
+      if (points > pointLimit)
+        throw new AppError("USER_INPUT", "本批轨迹超过点数上限");
+      return entry;
+    });
+    const parts: Buffer[] = [];
+    for (const entry of rows) {
+      const object = await readObject(
+        command.root,
+        entry.display_key ?? entry.sha256,
+      );
+      const data = gzipSync(packGeometry(object));
+      const header = Buffer.alloc(4);
+      header.writeUInt32LE(data.length);
+      parts.push(header, data);
+    }
+    return Buffer.concat(parts);
+  }
   if (command.op === "bounds") {
     const selected = new OverviewExtent();
     for (const id of command.ids) {

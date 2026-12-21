@@ -8,8 +8,9 @@ import { AppError } from "../../domain/errors.js";
 import { LruStore } from "../../domain/lru.js";
 import {
   OVERVIEW_TILING,
-  project,
-  type ExtentSnapshot,
+  projected,
+  intersectTile,
+  type TileFragment,
 } from "../../domain/overview.js";
 import type { OverviewCrs } from "../../shared/overview.js";
 import { SCHEMA_VERSION } from "../archive/schema.js";
@@ -109,22 +110,6 @@ export function objectPath(root: string, sha: string) {
 export function fragmentPath(root: string, key: string) {
   return path.join(root, "objects", `${key}.json`);
 }
-type FragmentBounds = {
-  top: number;
-  bottom: number;
-  intervals: ExtentSnapshot["intervals"];
-};
-const projected = (extent?: ExtentSnapshot): FragmentBounds | undefined =>
-  extent && {
-    top: Math.max(0, project([0, extent.north])[1]),
-    bottom: Math.min(1, project([0, extent.south])[1]),
-    intervals: extent.intervals,
-  };
-type TileFragment = {
-  hash: string;
-  visible?: FragmentBounds;
-  tunnels?: FragmentBounds;
-};
 const fragmentIndex = new WeakMap<
   Manifest,
   {
@@ -134,39 +119,6 @@ const fragmentIndex = new WeakMap<
 >();
 const fragmentBucketZoom = 4;
 
-function intersects(
-  bounds: FragmentBounds | undefined,
-  left: number,
-  right: number,
-  top: number,
-  bottom: number,
-) {
-  if (!bounds || bounds.top > bottom || bounds.bottom < top) return false;
-  return bounds.intervals.some(
-    ([west, east]) =>
-      (east >= left && west <= right) ||
-      (left < -180 && east - 360 >= left && west - 360 <= right) ||
-      (right > 180 && east + 360 >= left && west + 360 <= right),
-  );
-}
-function intersectTile(
-  fragments: TileFragment[],
-  z: number,
-  x: number,
-  y: number,
-) {
-  const n = 2 ** z,
-    margin = OVERVIEW_TILING.buffer / OVERVIEW_TILING.extent + 1e-9;
-  const left = ((x - margin) / n) * 360 - 180,
-    right = ((x + 1 + margin) / n) * 360 - 180;
-  const top = (y - margin) / n,
-    bottom = (y + 1 + margin) / n;
-  return fragments.filter(
-    (f) =>
-      intersects(f.visible, left, right, top, bottom) ||
-      intersects(f.tunnels, left, right, top, bottom),
-  );
-}
 export function tileFragments(
   manifest: Manifest,
   z: number,

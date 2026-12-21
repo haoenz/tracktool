@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import opentype from "opentype.js";
 import sharp from "sharp";
 import { AppError, checkCancelled } from "../../domain/errors.js";
+import { tileUrl, directOrigins } from "../../shared/tile-url.js";
 import { MAP_LABEL_FONTS } from "../../shared/map-label.js";
 import type { MapConfig, MapPreset } from "../../shared/map.js";
 import { Downloads } from "./downloads.js";
@@ -32,30 +33,7 @@ type Assets = {
 const hash = (value: Uint8Array | string) =>
   createHash("sha256").update(value).digest("hex");
 const credit = "OpenFreeMap © OpenMapTiles © OpenStreetMap contributors";
-export function tileUrl(
-  source: { url: string },
-  z: number,
-  x: number,
-  y: number,
-): string {
-  let quadkey = "";
-  for (let i = z - 1; i >= 0; i--)
-    quadkey += String(((x >> i) & 1) + 2 * ((y >> i) & 1));
-  const inverted = 2 ** z - 1 - y;
-  const values: Record<string, string | number> = {
-    x,
-    y,
-    z,
-    quadkey,
-    galileo: "Galileo".slice(0, (3 * x + y) % 8),
-    y_tms: inverted,
-    x16: Math.floor(x / 16),
-    y_tms16: Math.floor(inverted / 16),
-  };
-  return source.url.replace(/\{([a-z0-9_]+)\}/g, (_, name: string) =>
-    String(values[name]),
-  );
-}
+export { tileUrl };
 export class MapResources {
   readonly root: string;
   readonly presets: Record<string, Preset>;
@@ -72,6 +50,7 @@ export class MapResources {
   }
   private preparing?: Promise<void>;
   private font?: opentype.Font;
+  private readonly direct: boolean;
   private env: Record<string, string | undefined>;
   private fetcher: (url: string) => Promise<Buffer>;
   constructor(
@@ -83,6 +62,7 @@ export class MapResources {
       fetch?: (url: string) => Promise<Buffer>;
     } = {},
   ) {
+    this.direct = !options.root && !options.fetch;
     this.root =
       options.root ?? fileURLToPath(new URL("../../../maps/", import.meta.url));
     this.env = options.env ?? process.env;
@@ -298,6 +278,11 @@ export class MapResources {
       ] as const;
       return {
         ...Object.fromEntries(keys.map((k) => [k, s[k]])),
+        ...(this.direct &&
+        s.format !== "vector" &&
+        directOrigins.includes(new URL(s.url).origin)
+          ? { direct: { url: s.url, invalid: s.invalid_tile_sha256 } }
+          : {}),
         available: true,
         category: s.category ?? "base",
       } as MapPreset;

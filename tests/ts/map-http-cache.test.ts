@@ -1,6 +1,7 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { brotliCompressSync, constants, gunzipSync } from "node:zlib";
 import { expect, it } from "vitest";
 import { FileConfigStore } from "../../dist/node/infrastructure/config-store.js";
 import { MapResources } from "../../dist/node/infrastructure/maps/resources.js";
@@ -34,6 +35,25 @@ it("caches versioned map resources, revalidates bytes and rejects stale versions
   });
   try {
     const base = await app.listen({ host: "127.0.0.1", port: 0 });
+    const builtIn = new MapResources(path.join(dir, "built-in"), { env: {} });
+    try {
+      const config = builtIn.publicConfig();
+      const csp = (await fetch(base + "/map")).headers.get(
+        "content-security-policy",
+      );
+      for (const preset of [...config.basemaps, ...config.overlays]) {
+        if (preset.format === "vector") expect(preset.direct).toBeUndefined();
+        else expect(csp).toContain(new URL(preset.direct!.url).origin);
+      }
+      expect(
+        (await fetch(base + "/render")).headers.get("content-security-policy"),
+      ).toContain("connect-src 'self';");
+      expect(
+        resources.publicConfig().basemaps.every((source) => !source.direct),
+      ).toBe(true);
+    } finally {
+      await builtIn.close();
+    }
     await resources.prepare();
     const version = resources.resourceVersion;
     expect(version).toMatch(/^[a-f0-9]{64}$/);
@@ -94,6 +114,100 @@ it("caches versioned map resources, revalidates bytes and rejects stale versions
     resources.presets[Object.keys(resources.presets)[0]!]!.url += "?changed=1";
     await resources.prepare(true);
     expect(resources.resourceVersion).not.toBe(next);
+  } finally {
+    await app.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it("negotiates Brotli 6 for map protobufs and web assets without changing raster bytes or validators", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "tracktool-br-"));
+  const webRoot = path.join(dir, "web");
+  await mkdir(path.join(webRoot, "assets"), { recursive: true });
+  const bytes = Buffer.from(
+    Array.from({ length: 1000 }, (_, i) => "label-" + (i % 157) + "-" + i).join(
+      " ",
+    ),
+  );
+  for (const ext of ["js", "css"])
+    await writeFile(path.join(webRoot, "assets", "example." + ext), bytes);
+  const resources = new MapResources(path.join(dir, "cache"), {
+    env: {},
+    fetch: async () =>
+      Buffer.from(
+        JSON.stringify({
+          tiles: ["https://fixture.test/{z}/{x}/{y}.pbf"],
+          vector_layers: ["water", "transportation", "landcover"].map((id) => ({
+            id,
+          })),
+        }),
+      ),
+  });
+  resources.glyph = async () => bytes;
+  resources.displayTile = async (source) => ({
+    data: bytes,
+    mime: source === "vector" ? "application/x-protobuf" : "image/png",
+  });
+  const app = await createApp({
+    webRoot,
+    access: { publicOrigin: "https://fixture.test" },
+    configStore: new FileConfigStore({ path: path.join(dir, "config.json") }),
+    maps: { resources: () => resources },
+  });
+  const request = (url: string, encoding: string, etag?: string) =>
+    app.inject({
+      url,
+      headers: {
+        host: "fixture.test",
+        "accept-encoding": encoding,
+        ...(etag ? { "if-none-match": etag } : {}),
+      },
+    });
+  try {
+    await resources.prepare();
+    const version = "?v=" + resources.resourceVersion;
+    const expected = brotliCompressSync(bytes, {
+      params: { [constants.BROTLI_PARAM_QUALITY]: 6 },
+    });
+    for (const url of [
+      "/tiles/vector/0/0/0.pbf" + version,
+      "/glyphs/Noto%20Sans%20Regular/0-255.pbf" + version,
+      "/assets/example.js",
+      "/assets/example.css",
+    ]) {
+      const res = await request(url, "gzip, deflate, br, zstd");
+      expect(res.statusCode).toBe(200);
+      expect(res.headers["content-encoding"]).toBe("br");
+      expect(res.rawPayload.equals(expected)).toBe(true);
+      expect(String(res.headers.vary).toLowerCase()).toContain(
+        "accept-encoding",
+      );
+      const plain = await request(url, "identity");
+      expect(plain.headers["content-encoding"]).toBeUndefined();
+      expect(plain.rawPayload.equals(bytes)).toBe(true);
+      expect(String(plain.headers.vary).toLowerCase()).toContain(
+        "accept-encoding",
+      );
+      const fallback = await request(url, "br;q=0, gzip");
+      expect(fallback.headers["content-encoding"]).toBe("gzip");
+      expect(gunzipSync(fallback.rawPayload).equals(bytes)).toBe(true);
+      if (!url.startsWith("/assets/")) {
+        expect(plain.headers.etag).toBe(res.headers.etag);
+        const unchanged = await request(url, "br", String(res.headers.etag));
+        expect(unchanged.statusCode).toBe(304);
+        expect(unchanged.rawPayload.length).toBe(0);
+        expect(String(unchanged.headers.vary).toLowerCase()).toContain(
+          "accept-encoding",
+        );
+        expect(unchanged.headers.vary).toContain("X-Tracktool-Token");
+      }
+    }
+    const raster = await request(
+      "/tiles/osm-standard/0/0/0.png" + version,
+      "br",
+    );
+    expect(raster.headers["content-encoding"]).toBeUndefined();
+    expect(raster.rawPayload.equals(bytes)).toBe(true);
   } finally {
     await app.close();
     await rm(dir, { recursive: true, force: true });

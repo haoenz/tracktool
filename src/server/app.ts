@@ -1,3 +1,4 @@
+import { directOrigins } from "../shared/tile-url.js";
 import compress from "@fastify/compress";
 import staticFiles from "@fastify/static";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -6,6 +7,7 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path, { sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { constants } from "node:zlib";
 import { ZodError } from "zod";
 import { AppError, errorInfo } from "../domain/errors.js";
 import { EditError } from "../infrastructure/archive/edit-previews.js";
@@ -34,6 +36,22 @@ export async function createApp(options: {
     bodyLimit: 2 * 1024 * 1024,
     trustProxy: false,
   });
+  // Select the expensive profile before the compression plugin builds each route.
+  // Dynamic JSON keeps its defaults and overview tiles are already gzip encoded.
+  app.addHook("onRoute", (route) => {
+    if (
+      route.url.startsWith("/tiles/") ||
+      route.url.startsWith("/glyphs/") ||
+      /^\/assets\/.*\.(js|css)$/.test(route.url)
+    ) {
+      route.compress = {
+        customTypes: /^application\/x-protobuf(?:;|$)/i,
+        brotliOptions: { params: { [constants.BROTLI_PARAM_QUALITY]: 6 } },
+        encodings: ["br", "zstd", "gzip", "deflate", "identity"],
+        syncThreshold: 0,
+      };
+    }
+  });
   await app.register(compress, { global: true, threshold: 1024 });
   const token = options.token ?? randomBytes(32).toString("hex");
   const webRoot =
@@ -43,7 +61,7 @@ export async function createApp(options: {
     reply.header("Cache-Control", "no-store");
     reply.header(
       "Content-Security-Policy",
-      "default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+      `default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'${["/", "/map"].includes(request.routeOptions.url ?? "") ? " " + directOrigins.join(" ") : ""}; frame-ancestors 'none'`,
     );
     const address = request.raw.socket.localAddress;
     const port = request.raw.socket.localPort;
@@ -132,6 +150,7 @@ export async function createApp(options: {
     wildcard: false,
     index: false,
     setHeaders(reply, filePath) {
+      if (/\.(js|css)$/.test(filePath)) reply.header("Vary", "Accept-Encoding");
       if (filePath.includes(`${sep}assets${sep}`))
         reply.header("Cache-Control", "public, max-age=31536000, immutable");
       else if (filePath.endsWith(`${sep}NotoSansCJKsc-Regular.otf`))

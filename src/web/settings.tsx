@@ -1,5 +1,13 @@
+import { LocalCacheSettings } from "./local-cache-settings.js";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ChevronRight, LogOut, Map, Route, Server } from "lucide-react";
+import {
+  ChevronRight,
+  HardDrive,
+  LogOut,
+  Map,
+  Route,
+  Server,
+} from "lucide-react";
 import { Button, Select } from "./components/controls.js";
 import { PanelHeader } from "./components/panel-header.js";
 import { ExportCacheControl } from "./export-cache-settings.js";
@@ -9,6 +17,7 @@ import { useTheme } from "./theme.js";
 const sections = [
   { id: "map", title: "地图设置", icon: Map },
   { id: "tracks", title: "轨迹样式", icon: Route },
+  { id: "local", title: "本机缓存", icon: HardDrive },
   { id: "server", title: "服务端配置", icon: Server },
 ] as const;
 
@@ -52,6 +61,8 @@ export default function Settings({
         <>{children ?? <p>地图资源就绪后可调整地图设置。</p>}</>
       ) : section?.id === "tracks" ? (
         <>{tracks ?? <p>地图资源就绪后可调整轨迹样式。</p>}</>
+      ) : section?.id === "local" ? (
+        <LocalCacheSettings />
       ) : section?.id === "server" ? (
         <>
           <p className="mt-4 text-sm text-muted-foreground">

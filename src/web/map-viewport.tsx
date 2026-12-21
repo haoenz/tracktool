@@ -1,3 +1,4 @@
+import { mapTransport } from "./map-transport.js";
 import { AnalysisLayer } from "./analysis-layer.js";
 import type { AnalysisOverlay } from "./track-insights.js";
 import { LngLat, type PaddingOptions } from "maplibre-gl";
@@ -325,6 +326,7 @@ export const MapViewport = memo(
             latest.current.onOverviewVersion?.(version);
         },
         (id) => map.resources.errors(id).length > 0,
+        mapTransport(latest.current.config),
       );
       layers.current.set(map, layer.current);
       const analysis = new AnalysisLayer(map.map, map.crs);

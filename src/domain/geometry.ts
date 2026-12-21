@@ -2,14 +2,8 @@ import { AppError } from "./errors.js";
 import type { TrackData } from "./trackdata.js";
 import type { Position, TrackGeoJSON } from "../shared/map.js";
 // Rounding uses ties-to-even; preserve the exact antimeridian tie behavior.
-export function roundEven(n: number): number {
-  const floor = Math.floor(n);
-  return n - floor === 0.5
-    ? floor % 2 === 0
-      ? floor
-      : floor + 1
-    : Math.round(n);
-}
+import { roundEven } from "../shared/round.js";
+export { roundEven };
 export function geojson(data: TrackData): TrackGeoJSON {
   const lines: Position[][] = [],
     points: Position[] = [];

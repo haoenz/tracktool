@@ -1,17 +1,6 @@
 import type { ErrorInfo } from "../shared/contracts.js";
-
-export class AppError extends Error {
-  readonly code: ErrorInfo["code"];
-  constructor(
-    code: ErrorInfo["code"],
-    message: string,
-    options?: ErrorOptions,
-  ) {
-    super(message, options);
-    this.name = "AppError";
-    this.code = code;
-  }
-}
+import { AppError } from "../shared/errors.js";
+export { AppError };
 export function errorInfo(error: unknown): ErrorInfo {
   if (!(error instanceof AppError))
     return {

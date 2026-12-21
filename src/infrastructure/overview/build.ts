@@ -3,10 +3,9 @@ import { randomBytes } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { gzipSync } from "node:zlib";
-import vtpbf from "vt-pbf";
+import { overviewTile } from "../../shared/overview-tile.js";
 import { AppError } from "../../domain/errors.js";
 import {
-  OVERVIEW_TILING,
   OverviewExtent,
   overviewFeatures,
   type DisplayFeature,
@@ -50,16 +49,7 @@ export function encodedTile(
   x: number,
   y: number,
 ) {
-  const raw = index.getTile(z, x, y);
-  const features = (raw?.features ?? []).filter((f) =>
-    f.tags?.role === "point"
-      ? z < Number(f.tags.minLineZoom)
-      : z >= Number(f.tags?.minLineZoom),
-  );
-  const bytes = vtpbf.fromGeojsonVt(
-    { tracks: { features } },
-    { extent: OVERVIEW_TILING.extent, version: 2 },
-  );
+  const bytes = overviewTile(index, z, x, y);
   if (bytes.byteLength > LIMITS.tileBytes)
     throw new AppError("TOOL", "当前区域轨迹瓦片过大，请放大地图");
   return gzipSync(bytes);
