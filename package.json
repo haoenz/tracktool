@@ -28,6 +28,7 @@
   ],
   "scripts": {
     "build": "node scripts/build.ts",
+    "bench:samples": "node scripts/benchmark-samples.ts",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.web.json --noEmit && tsc -p tsconfig.tests.json --noEmit",
     "test": "node scripts/build.ts && vitest run",
     "test:unit": "vitest run",
