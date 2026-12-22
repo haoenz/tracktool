@@ -6,12 +6,13 @@ export async function readGeometry(
   archive: string,
   entry: OverviewEntry,
   touch = true,
+  keepAltitude = false,
 ) {
   const samples = await readSamples(
     archive,
     entry.sha256,
-    "coordinates",
+    keepAltitude ? "altitude" : "coordinates",
     touch,
   );
-  if (samples) return sampleGeometry(samples, entry);
+  if (samples) return sampleGeometry(samples, entry, keepAltitude);
 }

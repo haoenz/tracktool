@@ -210,7 +210,7 @@ export function ExportOptions({
                       })
                     }
                   />
-                ) : (
+                ) : collection.keepAltitude ? null : (
                   <LightweightHelp
                     busy={busy}
                     lightweight={!!collection.lightweight}
@@ -231,12 +231,35 @@ export function ExportOptions({
                       ...collection,
                       singlePlacemark: lightweight,
                       lightweight,
+                      keepAltitude: undefined,
                       rdpToleranceMeters: undefined,
                     },
                   })
                 }
               />
             </div>
+            {collection.lightweight && (
+              <div className="export-field">
+                <label
+                  className="settings-field-label cursor-pointer"
+                  htmlFor="collection-altitude"
+                >
+                  保留海拔
+                </label>
+                <Checkbox
+                  id="collection-altitude"
+                  checked={!!collection.keepAltitude}
+                  onCheckedChange={(value) =>
+                    onOptionsChange({
+                      collection: {
+                        ...collection,
+                        keepAltitude: value || undefined,
+                      },
+                    })
+                  }
+                />
+              </div>
+            )}
             {collection.lightweight && !!collection.categories.length && (
               <Simplification
                 local={local}

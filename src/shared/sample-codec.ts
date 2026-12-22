@@ -156,7 +156,7 @@ export function encodeSamples(tracks: SampleSegment[][]) {
 
 export function decodeSamples(
   bytes: Uint8Array,
-  columns: "coordinates" | "analysis" | "all" = "all",
+  columns: "coordinates" | "altitude" | "analysis" | "all" = "all",
 ): SampleSegment[][] {
   const start = magic.length + 4 * 7;
   if (
@@ -213,7 +213,8 @@ export function decodeSamples(
     segments: numSegments,
   });
   if (geometry.tunnel_segments?.length) invalid();
-  const all = columns !== "coordinates";
+  const withAltitude = columns !== "coordinates";
+  const withTime = withAltitude && columns !== "altitude";
   const extra = columns === "all" ? json(fields) : undefined;
   if (
     columns === "all" &&
@@ -230,13 +231,13 @@ export function decodeSamples(
         line.some(([x, y]) => Math.abs(x) > 180 || Math.abs(y) > 90)
       )
         invalid();
-      const time = all && flags & 1 ? new BigInt64Array(n) : null;
-      const altitude = all && flags & 2 ? new Float64Array(n) : null;
+      const time = withTime && flags & 1 ? new BigInt64Array(n) : null;
+      const altitude = withAltitude && flags & 2 ? new Float64Array(n) : null;
       let t = 0n,
         h = 0n;
       const f = new Float64Array(1),
         bits = new BigInt64Array(f.buffer);
-      if (all)
+      if (withAltitude)
         for (let j = 0; j < n; j++) {
           if (time) {
             t += clock.next();
@@ -270,8 +271,8 @@ export function decodeSamples(
       };
     }),
   );
-  if (all) {
-    clock.done();
+  if (withTime) clock.done();
+  if (withAltitude) {
     alt.done();
     tail.done();
   }

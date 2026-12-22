@@ -30,6 +30,11 @@ it("round trips nested samples, sparse heights, signed zero and int64 extremes",
     altitude: null,
     fields: [],
   });
+  expect(decodeSamples(buffer, "altitude")[0]![0]).toEqual({
+    ...segment,
+    time: null,
+    fields: [],
+  });
   expect(decodeSamples(buffer, "analysis")[0]![0]).toEqual({
     ...segment,
     fields: [],
@@ -99,4 +104,39 @@ it("agrees with server analysis for recorded and derived speeds, M4 and missing 
     ],
     tunnel_segments: [],
   });
+});
+
+it("keeps heights attached to reordered visible segments and leaves tunnels unmeasured", () => {
+  const second = {
+    ...segment,
+    longitude: Float64Array.of(120, 121, 122),
+    altitude: Float64Array.of(0, -25, NaN),
+  };
+  const tracks = decodeSamples(
+    encodeSamples([[segment, second, segment]]),
+    "altitude",
+  );
+  const result = sampleGeometry(
+    tracks,
+    {
+      id: "test",
+      entry: "test",
+      kind: "Default",
+      date: "",
+      name: "",
+      sha256: "a".repeat(64),
+      points: 8,
+      segments: 3,
+      sampling: {
+        points: 9,
+        order: [1, 2, 0],
+        ignored: [2],
+        tunnels: [[1, 0]],
+      },
+    },
+    true,
+  );
+  expect(result.altitudes).toEqual([second.altitude, segment.altitude]);
+  expect(result.tunnel_segments).toEqual([2]);
+  expect(result.altitudes?.[2]).toBeUndefined();
 });

@@ -102,7 +102,9 @@ app.post("/api/test/edit-fixture", async (request) => {
   const count =
     (request.body as { segmentCount?: 1 | 2 | 3 })?.segmentCount ?? 2;
   const segments = [
-    "120,30 120.01,30 120.02,30 120.03,30",
+    (request.body as { withAltitude?: boolean })?.withAltitude
+      ? "120,30,0 120.01,30 120.02,30,9 120.03,30,-13.75"
+      : "120,30 120.01,30 120.02,30 120.03,30",
     "120.04,30 120.05,30",
     "120.06,30 120.07,30",
   ].slice(0, count);

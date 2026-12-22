@@ -8,6 +8,7 @@ import type { Position } from "./map.js";
 export function sampleGeometry(
   tracks: SampleSegment[][],
   entry: OverviewEntry,
+  keepAltitude = false,
 ) {
   const raw = tracks.flat(),
     plan = entry.sampling;
@@ -50,5 +51,9 @@ export function sampleGeometry(
     segments.reduce((n, s) => n + s.length, 0) !== entry.points
   )
     return fail();
-  return { segments, tunnel_segments };
+  // Connections have no recorded samples and follow the visible lines.
+  const altitudes = keepAltitude
+    ? resolved.visible.map((i) => raw[i]!.altitude)
+    : undefined;
+  return { segments, tunnel_segments, ...(altitudes && { altitudes }) };
 }

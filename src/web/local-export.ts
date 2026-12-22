@@ -44,7 +44,6 @@ export function useLocalExport(
   const catalog = useSyncExternalStore(subscribeCatalog, readyCatalog);
   const eligible =
     !!options?.lightweight &&
-    !options.keepAltitude &&
     !!options.categories.length &&
     status?.state === "ready" &&
     !status.updating &&

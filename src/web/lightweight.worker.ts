@@ -58,7 +58,12 @@ async function render({
     const { opening, end } = collectionMarkup(category);
     const parts: BlobPart[] = [opening];
     for (const row of selected) {
-      const geometry = await readGeometry(archiveId, row, false);
+      const geometry = await readGeometry(
+        archiveId,
+        row,
+        false,
+        options.keepAltitude,
+      );
       if (!geometry) return null;
       const segments: Position[][] = [],
         tunnels: number[] = [];
@@ -71,6 +76,7 @@ async function render({
           Float64Array.from(line, (p) => p[0]),
           Float64Array.from(line, (p) => p[1]),
           tunnel ? 0 : tolerance,
+          geometry.altitudes?.[i],
         );
         xml.push(result.xml);
         original += line.length;

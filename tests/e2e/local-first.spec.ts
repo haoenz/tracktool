@@ -60,7 +60,7 @@ test("local KML preview and download match the server after geometry eviction", 
   const fixture = await (
     await request.post("/api/test/edit-fixture", {
       headers,
-      data: { segmentCount: 1 },
+      data: { segmentCount: 1, withAltitude: true },
     })
   ).json();
   try {
@@ -81,6 +81,16 @@ test("local KML preview and download match the server after geometry eviction", 
     expect(await download(page)).toContain(
       "120,30 120.01,30 120.02,30 120.03,30",
     );
+    const altitude = page.getByRole("checkbox", { name: "保留海拔" });
+    await expect(altitude).not.toBeChecked();
+    await altitude.check();
+    await expect(
+      page.getByRole("button", { name: "查看节省空间" }),
+    ).toHaveCount(0);
+    await expect(page.getByText(/本机生成 · 4 → 4 点/)).toBeVisible();
+    expect(await download(page)).toContain(
+      "120,30,0 120.01,30 120.02,30,9 120.03,30,-13.75",
+    );
     const slider = page.getByLabel("轨迹简化容差（米）");
     await slider.fill("5");
     await expect(page.getByText(/本机生成 · 4 → 2 点/)).toBeVisible();
@@ -95,7 +105,7 @@ test("local KML preview and download match the server after geometry eviction", 
       .toBeGreaterThan(0);
     await page.getByRole("button", { name: "结束预览" }).click();
     const xml = await download(page);
-    expect(xml).toContain("120,30 120.03,30");
+    expect(xml).toContain("120,30,0 120.03,30,-13.75");
     expect(requests).toEqual([]);
     await page.evaluate(
       () =>
@@ -119,9 +129,12 @@ test("local KML preview and download match the server after geometry eviction", 
     await expect(page.getByText(/将由服务端导出/)).toBeVisible();
     const req = page.waitForRequest("**/api/work/preview");
     expect(await download(page)).toBe(xml);
-    expect(
-      (await req).postDataJSON().options.collection.rdpToleranceMeters,
-    ).toBe(5);
+    expect((await req).postDataJSON().options.collection).toMatchObject({
+      rdpToleranceMeters: 5,
+      keepAltitude: true,
+    });
+    await page.getByRole("checkbox", { name: "轻量化", exact: true }).uncheck();
+    await expect(altitude).toHaveCount(0);
   } finally {
     await request.post("/api/test/edit-cleanup", {
       headers,
