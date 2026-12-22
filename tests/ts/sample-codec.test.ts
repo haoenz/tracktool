@@ -140,3 +140,44 @@ it("keeps heights attached to reordered visible segments and leaves tunnels unme
   expect(result.tunnel_segments).toEqual([2]);
   expect(result.altitudes?.[2]).toBeUndefined();
 });
+
+it("preserves decimal spellings and resets predictors at each segment in both formats", () => {
+  const rows = ["0.0,2.0000001", "11.00,0.000", "999999.999999999,101.14000"];
+  const pair = { ...segment, fields: [{ field: "GxTrackExtendedData", rows }] };
+  const tracks = [
+    [
+      pair,
+      { ...pair, altitude: Float64Array.of(0, 1.1234567, Number.MIN_VALUE) },
+    ],
+    [pair],
+  ];
+  for (const codec of [1, 2] as const) {
+    const raw = encodeSamples(tracks, codec);
+    expect(raw[2]).toBe(codec);
+    expect(decodeSamples(raw)).toStrictEqual(tracks);
+    const offset = raw.length - new DataView(raw.buffer).getUint32(27, true);
+    if (codec === 2) {
+      expect(raw[offset]).toBe(0);
+      for (const bad of [offset + 1, offset + 2]) {
+        const broken = raw.slice();
+        broken[bad] = 10;
+        expect(() => decodeSamples(broken)).toThrow();
+      }
+    }
+  }
+  const fallback = [
+    [
+      pair,
+      {
+        ...pair,
+        fields: [
+          {
+            field: "GxTrackExtendedData",
+            rows: ["1e+2,03", "-0,空", "-1.230,0.00"],
+          },
+        ],
+      },
+    ],
+  ];
+  expect(decodeSamples(encodeSamples(fallback))).toStrictEqual(fallback);
+});

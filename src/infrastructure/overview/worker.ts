@@ -1,3 +1,4 @@
+import { LruStore } from "../../shared/lru.js";
 import { sampleBatch } from "./samples.js";
 import { gzipSync } from "node:zlib";
 import { packGeometry, pointLimit } from "../../shared/packed.js";
@@ -23,6 +24,31 @@ import { LIMITS, type OverviewCommand, type Manifest } from "./types.js";
 let active: { key: string; index: ReturnType<typeof geojsonvt> } | undefined;
 let snapshot: { key: string; manifest: Manifest } | undefined;
 
+// Adjacent tile indexes often overlap. Bound retained rows by source bytes
+// and feature count, and drop them alongside the index under heap pressure.
+const parsed = new LruStore<string, { rows: DisplayFeature[]; bytes: number }>(
+  2048,
+  8 * 1024 ** 2,
+  (r) => r.bytes + 128 * r.rows.length,
+);
+async function readFragment(root: string, hash: string) {
+  const hit = parsed.get(hash);
+  if (hit) return hit;
+  const chunk = await boundedRead(
+    fragmentPath(root, hash),
+    LIMITS.buildBytes,
+  ).catch(() => {
+    throw new AppError("TOOL", "概览几何缓存损坏，请重建");
+  });
+  if (digest(chunk) !== hash)
+    throw new AppError("TOOL", "概览几何缓存损坏，请重建");
+  const item = {
+    rows: JSON.parse(chunk.toString()) as DisplayFeature[],
+    bytes: chunk.length,
+  };
+  parsed.set(hash, item);
+  return item;
+}
 async function renderTile(command: Extract<OverviewCommand, { op: "tile" }>) {
   const { fragments } = command;
   const indexKey = command.root + "/" + digest(JSON.stringify(fragments));
@@ -31,17 +57,11 @@ async function renderTile(command: Extract<OverviewCommand, { op: "tile" }>) {
     const features: DisplayFeature[] = [];
     let bytes = 0;
     for (const hash of fragments) {
-      const chunk = await boundedRead(
-        fragmentPath(command.root, hash),
-        LIMITS.buildBytes,
-      ).catch(() => {
+      const item = await readFragment(command.root, hash);
+      bytes += item.bytes;
+      if (bytes > LIMITS.buildBytes)
         throw new AppError("TOOL", "概览几何缓存损坏，请重建");
-      });
-      bytes += chunk.length;
-      if (bytes > LIMITS.buildBytes || digest(chunk) !== hash)
-        throw new AppError("TOOL", "概览几何缓存损坏，请重建");
-      const row = JSON.parse(chunk.toString()) as DisplayFeature[];
-      for (const feature of row) features.push(feature);
+      for (const feature of item.rows) features.push(feature);
     }
     active = {
       key: indexKey,
@@ -55,8 +75,10 @@ async function renderTile(command: Extract<OverviewCommand, { op: "tile" }>) {
   if (
     active.index.tileCoords.length >= command.indexTiles ||
     process.memoryUsage().heapUsed >= LIMITS.indexHeapBytes
-  )
+  ) {
     active = undefined;
+    if (process.memoryUsage().heapUsed >= LIMITS.indexHeapBytes) parsed.clear();
+  }
   return bytes;
 }
 
@@ -75,8 +97,7 @@ async function run(command: OverviewCommand) {
       manifest: await readManifest(command.root, command.version),
     };
   const { manifest } = snapshot;
-  if (command.op === "samples")
-    return sampleBatch(command.source, manifest, command.ids, command.index);
+  if (command.op === "samples") return sampleBatch(command, manifest);
   if (command.op === "packed") {
     const entries = new Map(manifest.entries.map((e) => [e.id, e]));
     let points = 0;
@@ -129,7 +150,20 @@ parentPort!.on(
   "message",
   (message: { id: number; command: OverviewCommand }) => {
     void run(message.command).then(
-      (result) => parentPort!.postMessage({ id: message.id, result }),
+      (result) => {
+        // Transfer only independent buffers. Pooled or cached members stay owned here.
+        const payload =
+          result && typeof result === "object" && "payload" in result
+            ? result.payload
+            : result;
+        const transfers =
+          payload instanceof Uint8Array &&
+          payload.buffer instanceof ArrayBuffer &&
+          payload.buffer.byteLength === payload.byteLength
+            ? [payload.buffer]
+            : [];
+        parentPort!.postMessage({ id: message.id, result }, transfers);
+      },
       (error) =>
         parentPort!.postMessage({
           id: message.id,

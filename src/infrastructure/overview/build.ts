@@ -1,3 +1,4 @@
+import { snapshotInput } from "../../shared/packed.js";
 import geojsonvt from "geojson-vt";
 import { randomBytes } from "node:crypto";
 import { mkdir, rename, rm, writeFile } from "node:fs/promises";
@@ -15,11 +16,7 @@ import {
   type OverviewEntry,
   type OverviewProgress,
 } from "../../shared/overview.js";
-import {
-  displayed,
-  readPresentation,
-  resolveTrack,
-} from "../archive/presentation.js";
+import { displayed, presentationReader } from "../archive/presentation.js";
 import {
   sampleLayout,
   coordinateData,
@@ -37,7 +34,7 @@ import {
   openSource,
   readManifest,
   readObject,
-  stampIn,
+  sourceState,
   type Coordinates,
 } from "./files.js";
 import {
@@ -82,7 +79,7 @@ export async function buildOverview(
   };
   try {
     db.exec("BEGIN");
-    const stamp = stampIn(db);
+    const { stamp, rows } = sourceState(db);
     if (fingerprint(stamp, crs) !== request.fingerprint)
       throw new AppError("CANCELLED", "轨迹库已更新，准备构建最新版本");
     const prior = request.previousVersion
@@ -103,26 +100,13 @@ export async function buildOverview(
         ? prior.entries.map((entry) => [entry.id, entry])
         : [],
     );
-    const rows = db
-      .prepare(
-        `SELECT id,path,sha256,category,filename_date,version_id,presentation_id
-          FROM active_archive_entries ORDER BY id`,
-      )
-      .all() as {
-      id: string;
-      path: string;
-      sha256: string;
-      category: string | null;
-      filename_date: string | null;
-      version_id: string;
-      presentation_id: string;
-    }[];
     if (rows.length > LIMITS.entries)
       throw new AppError(
         "TOOL",
         "轨迹条目超过当前概览容量，请调整后台容量方案",
       );
     const readTrack = readIndexedTrack(db);
+    const readPresentation = presentationReader(db);
     for (const [i, row] of rows.entries()) {
       const key = digest(
         JSON.stringify([
@@ -132,6 +116,7 @@ export async function buildOverview(
           row.id,
           row.version_id,
           row.presentation_id,
+          row.settings_sha256,
           row.path,
           row.sha256,
           row.category,
@@ -172,8 +157,14 @@ export async function buildOverview(
           Object.assign(entry, other);
           value = cached;
         } else {
-          const ref = resolveTrack(db, { entry: row.path });
-          const presentation = readPresentation(db, ref);
+          const presentation = readPresentation({
+            archive_id: stamp.archiveId,
+            entry_id: row.id,
+            entry: row.path,
+            sha256: row.sha256,
+            version_id: row.version_id,
+            presentation_id: row.presentation_id,
+          });
           entry.display_key = presentation.key;
           entry.sampling = sampleLayout(presentation);
           try {
@@ -226,11 +217,8 @@ export async function buildOverview(
                 presentation.settings,
               );
               value = {
-                ...coordinateData(display.data),
+                ...coordinateData(display.data, value),
                 tunnel_segments: tunnelIndices(display),
-                tags: value.tags,
-                date: value.date,
-                start_time_us: value.start_time_us,
               };
               const bytes = encodeObject(presentation.key, value);
               account(bytes.length);
@@ -289,6 +277,7 @@ export async function buildOverview(
     });
     const manifest: Manifest = {
       format: FORMAT,
+      snapshot: digest(snapshotInput(stamp.archiveId, entries)),
       version,
       fingerprint: request.fingerprint,
       ...stamp,

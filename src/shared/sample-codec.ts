@@ -11,9 +11,12 @@ export interface SampleSegment {
   altitude: Float64Array | null;
   fields: { field: string; rows: string[] }[];
 }
-export const sampleVersion = 1;
+export const sampleVersion = 2;
+export const sampleBatchLimit = 512;
+export const sampleIndexPoints = 800_000;
+export const sampleChunkBytes = 2 * 1024 ** 2;
 export const maxSampleBytes = 32 * 1024 * 1024;
-const magic = [84, 83, sampleVersion];
+const header = 3;
 function invalid(): never {
   throw new AppError("TOOL", "轨迹采样格式无效或超过容量限制");
 }
@@ -28,6 +31,9 @@ function put(out: number[], n: bigint) {
 function reader(bytes: Uint8Array) {
   let offset = 0;
   return {
+    byte() {
+      return bytes[offset++] ?? invalid();
+    },
     next() {
       let value = 0n;
       for (let shift = 0n; shift <= 63n; shift += 7n) {
@@ -70,6 +76,7 @@ function heights(
   residual: number[],
   missing: Uint8Array,
   base: number,
+  scale: number,
 ) {
   const f = new Float64Array(1),
     bits = new BigInt64Array(f.buffer);
@@ -82,17 +89,20 @@ function heights(
       continue;
     }
     if (!Number.isFinite(x)) invalid();
-    const predicted = Math.round(x * 1000);
+    const predicted = Math.round(x * scale);
     const n = Number.isSafeInteger(predicted) ? BigInt(predicted) : 0n;
     put(deltas, n - prev);
     prev = n;
-    f[0] = Number(n) / 1000;
+    f[0] = Number(n) / scale;
     const start = bits[0]!;
     f[0] = x;
     put(residual, bits[0]! - start);
   }
 }
-export function encodeSamples(tracks: SampleSegment[][]) {
+export function encodeSamples(
+  tracks: SampleSegment[][],
+  version: 1 | 2 = sampleVersion,
+) {
   const segments = tracks.flat();
   const count = segments.reduce((sum, s) => sum + s.longitude.length, 0);
   if (!count || count > pointLimit || tracks.some((t) => !t.length)) invalid();
@@ -120,16 +130,30 @@ export function encodeSamples(tracks: SampleSegment[][]) {
           prev = t;
         }
       }
-      if (s.altitude) heights(s.altitude, alt, tail, missing, base);
+      const decimals =
+        version === 2 && s.altitude ? heightPrecision(s.altitude) : 3;
+      if (s.altitude)
+        heights(s.altitude, alt, tail, missing, base, 10 ** decimals);
       base += n;
-      return [s.type, n, Number(!!s.time) + 2 * Number(!!s.altitude)];
+      return [
+        s.type,
+        n,
+        Number(!!s.time) + 2 * Number(!!s.altitude),
+        ...(version === 2 ? [decimals] : []),
+      ];
     }),
   );
-  const coords = packGeometry({
-    segments: segments.map((s) =>
-      Array.from(s.longitude, (x, i): [number, number] => [x, s.latitude[i]!]),
-    ),
-  });
+  const coords = packGeometry(
+    {
+      segments: segments.map((s) =>
+        Array.from(s.longitude, (x, i): [number, number] => [
+          x,
+          s.latitude[i]!,
+        ]),
+      ),
+    },
+    version,
+  );
   const columns = [
     asBytes(JSON.stringify(shape)),
     coords,
@@ -137,17 +161,19 @@ export function encodeSamples(tracks: SampleSegment[][]) {
     missing,
     Uint8Array.from(alt),
     Uint8Array.from(tail),
-    asBytes(JSON.stringify(segments.map((s) => s.fields))),
+    version === 1
+      ? asBytes(JSON.stringify(segments.map((s) => s.fields)))
+      : encodeFields(segments),
   ];
-  const start = magic.length + 4 * columns.length;
+  const start = header + 4 * columns.length;
   const length = columns.reduce((n, col) => n + col.length, start);
   if (length > maxSampleBytes) invalid();
   const bytes = new Uint8Array(length),
     view = new DataView(bytes.buffer);
-  bytes.set(magic);
+  bytes.set([84, 83, version]);
   let pos = start;
   columns.forEach((col, i) => {
-    view.setUint32(magic.length + 4 * i, col.length, true);
+    view.setUint32(header + 4 * i, col.length, true);
     bytes.set(col, pos);
     pos += col.length;
   });
@@ -158,17 +184,20 @@ export function decodeSamples(
   bytes: Uint8Array,
   columns: "coordinates" | "altitude" | "analysis" | "all" = "all",
 ): SampleSegment[][] {
-  const start = magic.length + 4 * 7;
+  const version = bytes[2];
+  const start = header + 4 * 7;
   if (
     bytes.length < start ||
     bytes.length > maxSampleBytes ||
-    magic.some((v, i) => bytes[i] !== v)
+    bytes[0] !== 84 ||
+    bytes[1] !== 83 ||
+    (version !== 1 && version !== 2)
   )
     invalid();
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let pos = start;
   function column(i: number) {
-    const end = pos + view.getUint32(magic.length + 4 * i, true);
+    const end = pos + view.getUint32(header + 4 * i, true);
     if (end > bytes.length) invalid();
     const field = bytes.subarray(pos, end);
     pos = end;
@@ -195,7 +224,8 @@ export function decodeSamples(
     for (const row of track) {
       if (
         !Array.isArray(row) ||
-        row.length !== 3 ||
+        row.length !== (version === 2 ? 4 : 3) ||
+        (version === 2 && (row[3] < 0 || row[3] > 9)) ||
         !row.every(Number.isSafeInteger) ||
         row[1] < 1 ||
         row[2] < 0 ||
@@ -208,14 +238,26 @@ export function decodeSamples(
     }
   }
   if (missing.length !== Math.ceil(count / 8)) invalid();
-  const geometry = unpackGeometry(coords, {
-    points: count,
-    segments: numSegments,
-  });
+  const geometry = unpackGeometry(
+    coords,
+    {
+      points: count,
+      segments: numSegments,
+    },
+    version,
+  );
   if (geometry.tunnel_segments?.length) invalid();
   const withAltitude = columns !== "coordinates";
   const withTime = withAltitude && columns !== "altitude";
-  const extra = columns === "all" ? json(fields) : undefined;
+  const extra =
+    columns === "all"
+      ? version === 1
+        ? json(fields)
+        : decodeFields(
+            fields,
+            shape.flat().map((r) => r[1]),
+          )
+      : undefined;
   if (
     columns === "all" &&
     (!Array.isArray(extra) || extra.length !== numSegments)
@@ -223,8 +265,9 @@ export function decodeSamples(
     invalid();
   let index = 0,
     base = 0;
-  const result = (shape as [number, number, number][][]).map((track) =>
-    track.map(([type, n, flags]) => {
+  const result = (shape as [number, number, number, number?][][]).map((track) =>
+    track.map(([type, n, flags, decimals = 3]) => {
+      const scale = 10 ** decimals;
       const line = geometry.segments[index]!;
       if (
         line.length !== n ||
@@ -250,7 +293,7 @@ export function decodeSamples(
               continue;
             }
             h += alt.next();
-            f[0] = Number(h) / 1000;
+            f[0] = Number(h) / scale;
             const v = bits[0]! + tail.next();
             bits[0] = v;
             if (bits[0] !== v || !Number.isFinite(f[0])) invalid();
@@ -276,5 +319,103 @@ export function decodeSamples(
     alt.done();
     tail.done();
   }
+  return result;
+}
+
+// Estimate delta cost and the cost of binary exceptions from a bounded sample.
+// The chosen scale affects size only. Exact residuals are always retained.
+function heightPrecision(values: Float64Array) {
+  let best = 3,
+    cost = Infinity;
+  for (let digits = 0; digits <= 9; digits++) {
+    const scale = 10 ** digits;
+    let bytes = 0;
+    for (
+      let i = 0;
+      i < values.length;
+      i += Math.max(1, Math.floor(values.length / 64))
+    ) {
+      const x = values[i]!;
+      if (!Number.isFinite(x)) continue;
+      const n = Math.round(x * scale);
+      const prev = values[i - 1] ?? 0;
+      const d = Math.abs(
+        n - (Number.isFinite(prev) ? Math.round(prev * scale) : 0),
+      );
+      bytes += Math.max(1, Math.ceil(Math.log2(2 * d + 2) / 7));
+      if (!Number.isSafeInteger(n) || n / scale !== x) bytes += 5;
+    }
+    if (bytes < cost) {
+      cost = bytes;
+      best = digits;
+    }
+  }
+  return best;
+}
+
+// Preserve decimal spelling, including trailing zeros. Other device formats
+// are stored verbatim. Each segment has either two decimal columns or JSON.
+function decimalPair(fields: SampleSegment["fields"]) {
+  if (fields.length !== 1 || fields[0]!.field !== "GxTrackExtendedData") return;
+  const a: string[] = [],
+    b: string[] = [];
+  for (const row of fields[0]!.rows) {
+    if (!/^(?:0|[1-9]\d{0,5})\.\d{1,9},(?:0|[1-9]\d{0,5})\.\d{1,9}$/.test(row))
+      return;
+    const split = row.indexOf(",");
+    a.push(row.slice(0, split));
+    b.push(row.slice(split + 1));
+  }
+  return [a, b];
+}
+function encodeFields(segments: SampleSegment[]) {
+  const pairs = segments.map((s) => decimalPair(s.fields));
+  if (pairs.some((p) => !p))
+    return asBytes(JSON.stringify(segments.map((s) => s.fields)));
+  const bytes = [0];
+  for (const pair of pairs) {
+    const cols = pair!;
+    for (const values of cols) {
+      const precision = values.map((x) => x.length - 1 - x.indexOf("."));
+      const scale = precision.reduce((a, b) => Math.max(a, b));
+      bytes.push(scale);
+      for (const p of precision) bytes.push(p);
+      let prev = 0n;
+      for (const [i, x] of values.entries()) {
+        const n =
+          BigInt(x.replace(".", "")) * 10n ** BigInt(scale - precision[i]!);
+        put(bytes, n - prev);
+        prev = n;
+      }
+    }
+  }
+  return Uint8Array.from(bytes);
+}
+function decodeFields(bytes: Uint8Array, lengths: number[]): unknown {
+  if (bytes[0] !== 0) return json(bytes);
+  const stream = reader(bytes.subarray(1));
+  function column(n: number) {
+    const scale = stream.byte();
+    if (scale < 1 || scale > 9) invalid();
+    const precision = Array.from({ length: n }, () => stream.byte());
+    let value = 0n;
+    return precision.map((p) => {
+      if (p < 1 || p > scale) invalid();
+      value += stream.next();
+      if (value < 0n || value >= 1000000000000000n) invalid();
+      const digits = String(value).padStart(scale + 1, "0");
+      const dot = digits.length - scale;
+      if (!/^0*$/.test(digits.slice(dot + p))) invalid();
+      return digits.slice(0, dot) + "." + digits.slice(dot, dot + p);
+    });
+  }
+  const result = lengths.map((n) => {
+    const a = column(n),
+      b = column(n);
+    return [
+      { field: "GxTrackExtendedData", rows: a.map((x, i) => x + "," + b[i]) },
+    ];
+  });
+  stream.done();
   return result;
 }

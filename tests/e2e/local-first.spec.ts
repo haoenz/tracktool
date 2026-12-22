@@ -158,7 +158,11 @@ test("a warm catalog pages locally and rejects a mismatched snapshot on reload",
     await route.fulfill({ response, json: body });
   });
   await page.route(catalog, async (route) => {
-    const response = await route.fetch();
+    // The fixture expands a full server snapshot into a synthetic library.
+    const url = new URL(route.request().url());
+    url.searchParams.delete("base");
+    url.searchParams.delete("since");
+    const response = await route.fetch({ url: url.href });
     if (!response.ok()) return route.fulfill({ response });
     const body = await response.json();
     const source = body.entries.find((row: { entry: string }) =>

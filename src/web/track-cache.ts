@@ -1,4 +1,8 @@
-import { pointLimit, type GeometryCatalog } from "../shared/packed.js";
+import {
+  snapshotInput,
+  pointLimit,
+  type GeometryCatalog,
+} from "../shared/packed.js";
 
 import { z } from "zod";
 import {
@@ -17,17 +21,20 @@ import {
   storageError,
 } from "./cache-options.js";
 import { localRead, localWrite } from "./local-store.js";
-import { onSampleDamage } from "./sample-store.js";
+import { contentHash, onSampleDamage } from "./sample-store.js";
 import { syncSamples, prioritizeSamples } from "./sample-sync.js";
 import { runSampleTask } from "./sample-tasks.js";
 import { startOverview, stopOverview } from "./local-overview.js";
 
 let current: GeometryCatalog | undefined;
 const budget = () => preferences.tracks * MiB;
-const catalogKey = (status: OverviewStatus) =>
-  "catalog-v3/" + status.archiveId + "/" + (status.revision ?? status.version);
+const catalogKey = (status: OverviewStatus) => "catalog-v4/" + status.archiveId;
 const catalogSchema = z.object({
   version: OverviewVersion,
+  snapshot: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
   archiveId: z.string(),
   crs: OverviewCrs,
   entries: z.array(OverviewEntry),
@@ -67,6 +74,7 @@ export function matchesCatalog(
   return (
     !!catalog &&
     catalog.version === status?.version &&
+    catalog.snapshot === status.snapshot &&
     catalog.archiveId === status.archiveId &&
     catalog.crs === status.crs &&
     catalog.entries.length === status.summary?.entries
@@ -87,6 +95,9 @@ export async function waitForCachedCatalog() {
 async function restoreCatalog(status: OverviewStatus, signal: AbortSignal) {
   const cached = await localRead("tracks", catalogKey(status));
   if (!cached || signal.aborted) return;
+  if (cached.checksum && (await contentHash(cached.data)) !== cached.checksum)
+    return;
+  signal.throwIfAborted();
   const data = parseCatalog(JSON.parse(new TextDecoder().decode(cached.data)));
   if (matchesCatalog(data, status)) {
     current = data;
@@ -100,34 +111,93 @@ async function getCatalog(status: OverviewStatus, signal: AbortSignal) {
   if (matchesCatalog(current, status)) return current;
   const base =
     previous &&
-    previous.archiveId === status.archiveId &&
-    previous.crs !== status.crs &&
-    previous.entries.length === status.summary?.entries
+    previous.version !== status.version &&
+    previous.archiveId === status.archiveId
       ? previous
       : undefined;
-  const url =
-    "/api/overview/catalog?version=" +
-    status.version +
-    (base ? "&base=" + base.version : "");
-  const response: unknown = await (
-    await request(url, undefined, signal)
-  ).json();
-  const catalog = parseCatalog(
-    base &&
-      response &&
-      typeof response === "object" &&
-      "base" in response &&
-      response.base === base.version
-      ? { ...response, entries: base.entries }
-      : response,
-  );
+  const url = "/api/overview/catalog?version=" + status.version;
+  async function fetchCatalog(base?: GeometryCatalog) {
+    const query = base?.snapshot
+      ? "&base=" + base.version + "&since=" + base.snapshot
+      : "";
+    const response: unknown = await (
+      await request(url + query, undefined, signal)
+    ).json();
+    if (
+      !base ||
+      !response ||
+      typeof response !== "object" ||
+      !("base" in response)
+    )
+      return parseCatalog(response);
+    if (response.base !== base.version)
+      throw new Error("轨迹目录基准版本不匹配");
+    if (!("upserts" in response)) {
+      if (base.snapshot !== status.snapshot || base.crs === status.crs)
+        throw new Error("轨迹目录基准内容不匹配");
+      return parseCatalog({ ...response, entries: base.entries });
+    }
+    const patch = catalogSchema
+      .omit({ entries: true })
+      .extend({
+        since: z.literal(base.snapshot!),
+        removed: z.array(z.string()),
+        upserts: z.array(
+          z.object({
+            at: z.number().int().nonnegative(),
+            entry: OverviewEntry,
+          }),
+        ),
+      })
+      .parse(response);
+    const changed = new Set([
+      ...patch.removed,
+      ...patch.upserts.map((u) => u.entry.id),
+    ]);
+    const entries = base.entries.filter((e) => !changed.has(e.id));
+    const fragments = { ...base.fragments };
+    for (const id of changed) delete fragments[id];
+    // Updated positions are relative to the final, ordered snapshot.
+    const result: OverviewEntry[] = [];
+    let offset = 0;
+    for (const { at, entry } of patch.upserts) {
+      if (at < result.length || at - result.length > entries.length - offset)
+        throw new Error("轨迹目录增量位置无效");
+      while (result.length < at) result.push(entries[offset++]!);
+      result.push(entry);
+    }
+    const merged = parseCatalog({
+      ...patch,
+      entries: result.concat(entries.slice(offset)),
+      fragments: { ...fragments, ...patch.fragments },
+    });
+    if (
+      globalThis.crypto?.subtle &&
+      (await contentHash(
+        new TextEncoder().encode(
+          snapshotInput(merged.archiveId, merged.entries),
+        ).buffer,
+      )) !== merged.snapshot
+    )
+      throw new Error("轨迹目录增量校验失败");
+    return merged;
+  }
+  let catalog: GeometryCatalog;
+  try {
+    catalog = await fetchCatalog(base);
+    if (!matchesCatalog(catalog, status))
+      throw new Error("轨迹目录增量版本不符");
+  } catch (error) {
+    if (!base || signal.aborted) throw error;
+    catalog = await fetchCatalog();
+  }
   if (!matchesCatalog(catalog, status))
     throw new Error("轨迹目录与当前版本不符");
   const data = new TextEncoder().encode(JSON.stringify(catalog)).buffer;
   await localWrite(
     "tracks",
     budget(),
-    [{ key: catalogKey(status), data }],
+    [{ key: catalogKey(status), data, checksum: await contentHash(data) }],
     [],
     signal,
   );

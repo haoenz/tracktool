@@ -465,3 +465,100 @@ test("analysis survives reload and recomputes a corrupt result from the same sam
   await page.getByRole("button", { name: "清空轨迹缓存" }).click();
   await expect.poll(() => keys(page, "tracks")).toEqual([]);
 });
+
+test("merges catalog additions and removals without refetching unchanged samples", async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(60000);
+  const headers = { "X-Tracktool-Token": "e2e" };
+  const catalogs: string[] = [];
+  const downloads: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/overview/catalog?")) catalogs.push(r.url());
+    if (r.url().endsWith("/overview/samples") && !r.postDataJSON().index)
+      downloads.push(...r.postDataJSON().ids);
+  });
+  async function synchronize() {
+    await page.goto("/map?panel=library");
+    await settings(page);
+    await expect(
+      page.getByText(/已缓存 ([1-9]\d*) \/ \1 份轨迹采样/),
+    ).toBeVisible({ timeout: 15000 });
+    return page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const open = indexedDB.open("tracktool-resources");
+        open.onsuccess = () => resolve(open.result);
+        open.onerror = () => reject(open.error);
+      });
+      const read = db
+        .transaction("tracks")
+        .objectStore("tracks")
+        .getAll(IDBKeyRange.bound("catalog-", "catalog-\uffff"));
+      const rows = await new Promise<{ data: ArrayBuffer }[]>(
+        (resolve, reject) => {
+          read.onsuccess = () => resolve(read.result);
+          read.onerror = () => reject(read.error);
+        },
+      );
+      db.close();
+      return JSON.parse(new TextDecoder().decode(rows[0]!.data)) as {
+        version: string;
+        snapshot: string;
+        entries: { id: string }[];
+      };
+    });
+  }
+  async function waitForVersion(old: string) {
+    await expect
+      .poll(
+        async () => {
+          const status = await (
+            await request.get("/api/overview", { headers })
+          ).json();
+          return (
+            status.state === "ready" &&
+            !status.updating &&
+            status.version !== old
+          );
+        },
+        { timeout: 15000 },
+      )
+      .toBeTruthy();
+  }
+  await waitForVersion("");
+  const original = await synchronize();
+  await page.goto("about:blank");
+  catalogs.length = downloads.length = 0;
+  const fixture = await (
+    await request.post("/api/test/edit-fixture", {
+      headers,
+      data: { segmentCount: 1 },
+    })
+  ).json();
+  let next = original;
+  try {
+    await waitForVersion(original.version);
+    next = await synchronize();
+    expect(next.entries.map((e) => e.id)).toContain(fixture.id);
+    expect(catalogs).toHaveLength(1);
+    expect(new URL(catalogs[0]!).searchParams.get("since")).toBe(
+      original.snapshot,
+    );
+    expect(downloads.every((id) => id === fixture.id)).toBe(true);
+  } finally {
+    await page.goto("about:blank");
+    await request.post("/api/test/edit-cleanup", {
+      headers,
+      data: { id: fixture.id },
+    });
+  }
+  catalogs.length = downloads.length = 0;
+  await waitForVersion(next.version);
+  const final = await synchronize();
+  expect(final.entries).toEqual(original.entries);
+  expect(final.snapshot).toBe(original.snapshot);
+  expect(catalogs).toHaveLength(1);
+  expect(new URL(catalogs[0]!).searchParams.get("since")).toBe(next.snapshot);
+  expect(downloads).toEqual([]);
+});

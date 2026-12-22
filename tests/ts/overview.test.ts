@@ -61,6 +61,7 @@ import {
   readStamp,
   tileFragments,
 } from "../../dist/node/infrastructure/overview/files.js";
+import { OverviewCache } from "../../dist/node/infrastructure/overview/cache.js";
 import { OverviewService } from "../../dist/node/infrastructure/overview/service.js";
 import { LIMITS } from "../../dist/node/infrastructure/overview/types.js";
 import { readManifest as segmentManifest } from "../../dist/node/infrastructure/xml/manifest.js";
@@ -235,9 +236,10 @@ it("reads current display geometry before publication and agrees with the immuta
   await expect(s.currentDetail("missing")).rejects.toThrow(/找不到轨迹/);
   await expect(s.currentDetail("broken")).rejects.toThrow();
   const next = await ready(s, "wgs84", original.version);
-  expect(next).toMatchObject(stamp);
+  const identity = { archiveId: stamp.archiveId, revision: stamp.revision };
+  expect(next).toMatchObject(identity);
   for (const current of results) {
-    expect(current).toMatchObject(stamp);
+    expect(current).toMatchObject(identity);
     const { entry, geometry, crs } = current;
     expect(await s.detail(next.version!, entry.id)).toEqual({
       version: next.version,
@@ -833,9 +835,16 @@ it("authenticates overview routes and binds data to backend configuration", asyn
   );
   const catalogUrl = base + "/api/overview/catalog?version=" + status.version;
   expect((await fetch(catalogUrl)).status).toBe(403);
-  const catalog = (await (
-    await fetch(catalogUrl, { headers })
-  ).json()) as GeometryCatalog;
+  const full = await fetch(catalogUrl, { headers });
+  const catalog = (await full.json()) as GeometryCatalog;
+  expect(catalog.snapshot).toBe(status.snapshot);
+  expect(
+    (
+      await fetch(catalogUrl, {
+        headers: { ...headers, "If-None-Match": full.headers.get("etag")! },
+      })
+    ).status,
+  ).toBe(304);
   expect(catalog.version).toBe(status.version);
   expect(catalog.entries).toHaveLength(5);
   const packed = (ids: string[], version = status.version) =>
@@ -845,11 +854,16 @@ it("authenticates overview routes and binds data to backend configuration", asyn
       body: JSON.stringify({ version, ids }),
     });
   const ids = ["tiny", "normal"];
-  const samples = (ids: string[], index = false, version = status.version) =>
+  const samples = (
+    ids: string[],
+    index = false,
+    version = status.version,
+    codec?: number,
+  ) =>
     fetch(base + "/api/overview/samples", {
       method: "POST",
       headers: { ...headers, "Content-Type": "application/json" },
-      body: JSON.stringify({ version, ids, index }),
+      body: JSON.stringify({ version, ids, index, codec }),
     });
   const descriptors = (await (await samples(ids, true)).json()) as {
     hash: string;
@@ -865,6 +879,27 @@ it("authenticates overview routes and binds data to backend configuration", asyn
       bytes: member.byteLength,
     });
   }
+  const v2 = (await (
+    await samples(ids, true, status.version, 2)
+  ).json()) as unknown[];
+  const binary = await samples(ids, false, status.version, 2);
+  expect(binary.headers.get("content-encoding")).toBeNull();
+  for (const [i, member] of splitBatch(
+    await binary.arrayBuffer(),
+    ids.length,
+  ).entries()) {
+    const raw = gunzipSync(Buffer.from(member));
+    expect(raw[2]).toBe(2);
+    expect(decodeSamples(raw)).toEqual(
+      decodeSamples(gunzipSync(Buffer.from(fromSamples[i]!))),
+    );
+    expect(v2[i]).toEqual({
+      hash: createHash("sha256").update(raw).digest("hex"),
+      checksum: createHash("sha256").update(Buffer.from(member)).digest("hex"),
+      bytes: member.byteLength,
+    });
+  }
+  expect((await samples(ids, true, status.version, 3)).status).toBe(400);
   for (const invalid of [[], ["absent"], ["tiny", "tiny"]])
     expect((await samples(invalid)).status).toBe(400);
   expect((await samples(ids, true, "0".repeat(32))).status).toBe(400);
@@ -1037,6 +1072,41 @@ it("authenticates overview routes and binds data to backend configuration", asyn
       })
     ).status,
   ).toBe(400);
+  const changed = new Database(source);
+  insert(changed, "added", kml(["0,0 3,3"]));
+  changed.exec(
+    "UPDATE archive_entries SET state='withdrawn',generation=generation+1 WHERE id='tiny'",
+  );
+  changed.close();
+  const target = await until(
+    async () =>
+      (await (
+        await fetch(base + "/api/overview", { headers })
+      ).json()) as OverviewStatus,
+    (s) => !!s.version && !s.updating && s.version !== status.version,
+  );
+  const patchUrl =
+    base +
+    "/api/overview/catalog?version=" +
+    target.version +
+    "&base=" +
+    status.version +
+    "&since=";
+  const delta = await (
+    await fetch(patchUrl + status.snapshot, { headers })
+  ).json();
+  expect(delta).toMatchObject({
+    base: status.version,
+    snapshot: target.snapshot,
+    removed: ["tiny"],
+    upserts: [{ at: 0, entry: { id: "added" } }],
+  });
+  expect(Object.keys(delta.fragments)).toEqual(["added"]);
+  expect(delta).not.toHaveProperty("entries");
+  const fallback = await (
+    await fetch(patchUrl + "0".repeat(64), { headers })
+  ).json();
+  expect(fallback.entries).toHaveLength(5);
 });
 
 it("overview dates use measured time before filename metadata and never invent missing time", async () => {
@@ -1151,4 +1221,68 @@ it("keeps buffered dateline and tunnel candidates in order through spatial bucke
       for (const y of [0, n / 2 - 1, n / 2, n - 1])
         expect(lookup(z, x, y)).toEqual(intersectTile(fragments, z, x, y));
   }
+});
+
+it("keeps content identity across projections and rebuilds, and detects a restored branch at the same revision", async () => {
+  const { source, cache } = await fixture();
+  const s = service(source, cache);
+  const original = await ready(s);
+  expect(original.snapshot).toMatch(/^[0-9a-f]{64}$/);
+  expect((await ready(s, "gcj02")).snapshot).toBe(original.snapshot);
+  await s.retry("wgs84");
+  const rebuilt = await ready(s, "wgs84", original.version);
+  expect(rebuilt.snapshot).toBe(original.snapshot);
+  const db = new Database(source);
+  insert(db, "new", kml(["1,1 2,2"]));
+  db.prepare("UPDATE archive_meta SET revision=?").run(original.revision);
+  db.close();
+  const next = await ready(s, "wgs84", rebuilt.version);
+  expect(next.revision).toBe(original.revision);
+  expect(next.snapshot).not.toEqual(original.snapshot);
+  expect(next.summary?.entries).toBe(6);
+});
+
+it("reuses persisted members across restarts and repairs damage under the same cache budget", async () => {
+  const { source, cache } = await fixture();
+  const first = service(source, cache);
+  const version = (await ready(first)).version!;
+  const index = await first.samples(version, ["normal"], true, undefined, 2);
+  await first.close();
+  const dir = path.join(cache, "samples");
+  const members = await readdir(dir);
+  expect(members).toHaveLength(1);
+  const file = path.join(dir, members[0]!);
+  const before = await readFile(file);
+  const time = (await stat(file)).mtimeMs;
+  const warm = service(source, cache);
+  expect(await warm.samples(version, ["normal"], true, undefined, 2)).toEqual(
+    index,
+  );
+  await warm.close();
+  expect((await stat(file)).mtimeMs).toBe(time);
+  await writeFile(file, before.subarray(1));
+  const repaired = service(source, cache);
+  expect(
+    await repaired.samples(version, ["normal"], true, undefined, 2),
+  ).toEqual(index);
+  expect(await readFile(file)).toEqual(before);
+});
+
+it("evicts only disposable members for new samples and respects the builder reservation", async () => {
+  const { cache } = await fixture({ empty: true });
+  const index = new OverviewCache(cache, 1024);
+  await index.prepare();
+  cleanup.push(() => index.close());
+  const write = (key: string) =>
+    index.saveSamples([{ key, bytes: new Uint8Array(600) }]);
+  const list = () => readdir(path.join(cache, "samples"));
+  await write("a");
+  index.reserved = 512;
+  await write("b");
+  expect(await list()).toEqual(["a.sample"]);
+  index.reserved = 0;
+  await write("c");
+  expect(await list()).toEqual(["c.sample"]);
+  await index.room(800);
+  expect(await list()).toEqual([]);
 });

@@ -18,15 +18,15 @@ export const samplesKey = (archive: string, hash: string) =>
 export async function verifySamples(data: ArrayBuffer, hash: string) {
   if (!/^[0-9a-f]{64}$/.test(hash) || data.byteLength > maxSampleBytes)
     throw new Error("采样数据无效");
-  if (globalThis.crypto?.subtle) {
-    const actual = await crypto.subtle.digest("SHA-256", data);
-    if (
-      Array.from(new Uint8Array(actual), (v) =>
-        v.toString(16).padStart(2, "0"),
-      ).join("") !== hash
-    )
-      throw new Error("采样内容校验失败");
-  }
+  if (globalThis.crypto?.subtle && (await contentHash(data)) !== hash)
+    throw new Error("采样内容校验失败");
+}
+export async function contentHash(data: ArrayBuffer) {
+  if (!globalThis.crypto?.subtle) return;
+  const actual = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(actual), (v) =>
+    v.toString(16).padStart(2, "0"),
+  ).join("");
 }
 export async function sampleHash(archive: string, sha: string, touch: boolean) {
   const ref = await localRead("tracks", refKey(archive, sha), touch);
@@ -65,8 +65,9 @@ export async function readSamples(
     return;
   }
   try {
-    await verifySamples(item.data, hash);
-    return decodeSamples(await gunzip(item.data, maxSampleBytes), columns);
+    const raw = await gunzip(item.data, maxSampleBytes);
+    await verifySamples(raw.buffer, hash);
+    return decodeSamples(raw, columns);
   } catch (error) {
     // Evict the bytes as well as the reference so the next sync downloads
     // a fresh object instead of re-linking the corrupt one by hash.

@@ -8,7 +8,7 @@ import {
   OverviewSummary,
   OverviewVersion,
 } from "../../shared/overview.js";
-export const FORMAT = 9;
+export const FORMAT = 10;
 export const LIMITS = {
   diskBytes: 512 * 1024 ** 2,
   buildBytes: 128 * 1024 ** 2,
@@ -33,7 +33,9 @@ export type Fragment = z.infer<typeof Fragment>;
 export const Manifest = z.object({
   format: z.literal(FORMAT),
   version: OverviewVersion,
-  fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  fingerprint: hash,
+  snapshot: hash,
+  sourceHash: hash,
   archiveId: z.string(),
   revision: z.number().int(),
   crs: OverviewCrs,
@@ -46,6 +48,7 @@ export const Manifest = z.object({
 });
 export type Manifest = z.infer<typeof Manifest>;
 export interface SourceStamp {
+  sourceHash: string;
   archiveId: string;
   revision: number;
 }
@@ -78,6 +81,7 @@ export type OverviewCommand =
       version: string;
       ids: string[];
       index: boolean;
+      codec: 1 | 2;
     }
   | { op: "packed"; root: string; version: string; ids: string[] }
   | { op: "detail"; root: string; version: string; id: string }

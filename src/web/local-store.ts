@@ -3,6 +3,7 @@ export interface CacheItem {
   key: string;
   data: ArrayBuffer;
   expires?: number;
+  checksum?: string;
 }
 interface Row extends CacheItem {
   used: number;

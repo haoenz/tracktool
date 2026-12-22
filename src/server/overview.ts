@@ -1,3 +1,4 @@
+import { sampleBatchLimit } from "../shared/sample-codec.js";
 import { batchLimit, type GeometryCatalog } from "../shared/packed.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import path from "node:path";
@@ -15,7 +16,7 @@ import { sendCachedMapResource } from "./map-cache.js";
 import {
   OverviewCrs,
   OverviewVersion,
-  type OverviewEntry,
+  OverviewEntry,
   type OverviewStatus,
 } from "../shared/overview.js";
 import { filterOverview } from "../shared/overview-query.js";
@@ -95,66 +96,116 @@ export function overviewRoutes(
     const { crs } = crsQuery.parse(request.query);
     return (await required()).retry(crs);
   });
-  app.get("/api/overview/catalog", async (request) => {
-    const { version, base } = z
-      .object({ version: OverviewVersion, base: OverviewVersion.optional() })
+  app.get("/api/overview/catalog", async (request, reply) => {
+    const { version, base, since } = z
+      .object({
+        version: OverviewVersion,
+        base: OverviewVersion.optional(),
+        since: z
+          .string()
+          .regex(/^[a-f0-9]{64}$/)
+          .optional(),
+      })
       .strict()
       .parse(request.query);
     const service = await required();
-    const { archiveId, revision, crs, entries, fragments } =
+    const { archiveId, snapshot, crs, entries, fragments } =
       await service.manifest(version);
-    const cached = base && service.cache.manifests.get(base);
+    const cached = base ? service.cache.manifests.get(base) : undefined;
+    const previous =
+      cached?.archiveId === archiveId && (!since || since === cached.snapshot)
+        ? cached
+        : undefined;
+    const delta = previous && since && previous.crs === crs;
     const reuse =
-      cached &&
-      cached.archiveId === archiveId &&
-      cached.revision === revision &&
-      cached.crs !== crs &&
-      cached.entries.length === entries.length &&
-      cached.entries.every((row, i) => {
-        const entry = entries[i]!;
-        return (
-          entry.id === row.id &&
-          entry.sha256 === row.sha256 &&
-          entry.display_key === row.display_key &&
-          row.error === entry.error
-        );
+      previous &&
+      previous.crs !== crs &&
+      previous.snapshot === snapshot &&
+      previous.entries.length === entries.length &&
+      previous.entries.every(
+        (row, i) => row.display_key === entries[i]!.display_key,
+      );
+    const etag = 'W/"' + version + (delta || reuse ? "-" + base : "") + '"';
+    reply
+      .header("Vary", "X-Tracktool-Token, Accept-Encoding")
+      .header("ETag", etag)
+      .header("Cache-Control", "private, no-cache");
+    if (
+      request.headers["if-none-match"]
+        ?.split(",")
+        .some(
+          (t) =>
+            t.trim() === "*" || t.trim().replace(/^W\//, "") === etag.slice(2),
+        )
+    )
+      return reply.code(304).send();
+    const header = { version, archiveId, crs, snapshot };
+    const bounds = (ids: string[]) =>
+      Object.fromEntries(
+        ids.flatMap((id) => {
+          const f = fragments[id];
+          return f ? [[id, { visible: f.visible, tunnels: f.tunnels }]] : [];
+        }),
+      );
+    if (delta) {
+      const old = new Map(previous.entries.map((e) => [e.id, e]));
+      const upserts: { at: number; entry: OverviewEntry }[] = [];
+      entries.forEach((entry, at) => {
+        const prior = old.get(entry.id);
+        old.delete(entry.id);
+        if (
+          !prior ||
+          (entry.error || prior.error
+            ? JSON.stringify(OverviewEntry.parse(entry)) !==
+              JSON.stringify(OverviewEntry.parse(prior))
+            : false) ||
+          previous.fragments[entry.id]?.key !== fragments[entry.id]?.key ||
+          previous.fragments[entry.id]?.hash !== fragments[entry.id]?.hash
+        )
+          upserts.push({ at, entry });
       });
-    const catalog = {
-      version,
-      archiveId,
-      crs,
-      fragments: Object.fromEntries(
-        Object.entries(fragments).map(([id, { visible, tunnels }]) => [
-          id,
-          { visible, tunnels },
-        ]),
-      ),
-    };
+      return {
+        ...header,
+        base,
+        since,
+        upserts,
+        removed: [...old.keys()],
+        fragments: bounds(upserts.map((r) => r.entry.id)),
+      };
+    }
+    const catalog = { ...header, fragments: bounds(Object.keys(fragments)) };
     return reuse
       ? { ...catalog, base }
       : ({ ...catalog, entries } satisfies GeometryCatalog);
   });
   app.post(
     "/api/overview/samples",
-    { compress: false },
+    { compress: { customTypes: /^application\/json\b/i } },
     async (request, reply) => {
-      const { version, ids, index } = z
+      const { version, ids, index, codec } = z
         .object({
           version: OverviewVersion,
           ids: z
             .array(z.string().min(1).max(200))
             .min(1)
-            .max(batchLimit)
+            .max(sampleBatchLimit)
             .refine((ids) => new Set(ids).size === ids.length),
           index: z.boolean().default(false),
+          codec: z.union([z.literal(1), z.literal(2)]).default(1),
         })
         .strict()
         .parse(request.body);
+      if (codec === 1 && ids.length > batchLimit)
+        throw new AppError("USER_INPUT", "采样批次过大");
       const result = await (
         await required()
-      ).samples(version, ids, index, signal(request, reply));
+      ).samples(version, ids, index, signal(request, reply), codec);
       return result instanceof Uint8Array
-        ? reply.type("application/octet-stream").send(Buffer.from(result))
+        ? reply
+            .type("application/octet-stream")
+            .send(
+              Buffer.from(result.buffer, result.byteOffset, result.byteLength),
+            )
         : result;
     },
   );

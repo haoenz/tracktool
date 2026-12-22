@@ -70,6 +70,7 @@ export interface CurrentOverviewDetail {
   geometry: TrackGeoJSON | null;
 }
 export interface OverviewStatus {
+  snapshot?: string;
   archiveId?: string;
   state: "unconfigured" | "building" | "ready" | "error";
   crs: OverviewCrs;

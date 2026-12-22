@@ -50,56 +50,67 @@ export function resolveTrack(
   return { entry: track.entry, archive_id: archive, ...row, sha256 };
 }
 export function readPresentation(db: Database.Database, ref: TrackReference) {
-  const row = db
-    .prepare(
-      "SELECT v.manifest_status,v.manifest_error,p.settings_json,p.settings_sha256 FROM track_versions v JOIN track_presentations p ON p.version_id=v.id WHERE v.id=? AND v.entry_id=? AND v.sha256=? AND p.id=?",
-    )
-    .get(ref.version_id, ref.entry_id, ref.sha256, ref.presentation_id) as
-    | {
-        manifest_status: string;
-        manifest_error: string | null;
-        settings_json: string;
-        settings_sha256: string;
-      }
-    | undefined;
-  if (!row || row.manifest_status !== "ready")
-    throw new AppError("USER_INPUT", row?.manifest_error ?? "段清单不可用");
-  const segments = (
-    db
-      .prepare(
-        "SELECT segment_id,ordinal,locator_json,geometry_kind,source_kind,point_count,time_status FROM track_segments WHERE version_id=? ORDER BY ordinal",
-      )
-      .all(ref.version_id) as (Omit<SegmentManifest, "locator"> & {
-      locator_json: string;
-    })[]
-  ).map(({ locator_json, ...s }) => ({
-    ...s,
-    locator: JSON.parse(locator_json) as number[],
-  }));
-  const settings = validatePresentation(
-    annotatedSettings(db, ref.presentation_id, row.settings_json),
-    segments.map((s) => s.segment_id),
+  return presentationReader(db)(ref);
+}
+export function presentationReader(db: Database.Database) {
+  const presentation = db.prepare(
+    "SELECT v.manifest_status,v.manifest_error,p.settings_json,p.settings_sha256 FROM track_versions v JOIN track_presentations p ON p.version_id=v.id WHERE v.id=? AND v.entry_id=? AND v.sha256=? AND p.id=?",
   );
-  const sha = row.settings_sha256;
-  if (presentationDigest(settings) !== sha)
-    throw new AppError("USER_INPUT", "展示设置校验失败");
-  const current = !!db
-    .prepare(
-      "SELECT 1 FROM archive_entries WHERE id=? AND current_version_id=? AND current_presentation_id=? AND state='active'",
-    )
-    .get(ref.entry_id, ref.version_id, ref.presentation_id);
-  return {
-    segments,
-    settings,
-    current,
-    key: hashJson([
-      ref.archive_id,
+  const manifest = db.prepare(
+    "SELECT segment_id,ordinal,locator_json,geometry_kind,source_kind,point_count,time_status FROM track_segments WHERE version_id=? ORDER BY ordinal",
+  );
+  const active = db.prepare(
+    "SELECT 1 FROM archive_entries WHERE id=? AND current_version_id=? AND current_presentation_id=? AND state='active'",
+  );
+  return (ref: TrackReference) => {
+    const row = presentation.get(
+      ref.version_id,
+      ref.entry_id,
+      ref.sha256,
+      ref.presentation_id,
+    ) as
+      | {
+          manifest_status: string;
+          manifest_error: string | null;
+          settings_json: string;
+          settings_sha256: string;
+        }
+      | undefined;
+    if (!row || row.manifest_status !== "ready")
+      throw new AppError("USER_INPUT", row?.manifest_error ?? "段清单不可用");
+    const segments = (
+      manifest.all(ref.version_id) as (Omit<SegmentManifest, "locator"> & {
+        locator_json: string;
+      })[]
+    ).map(({ locator_json, ...s }) => ({
+      ...s,
+      locator: JSON.parse(locator_json) as number[],
+    }));
+    const settings = validatePresentation(
+      annotatedSettings(db, ref.presentation_id, row.settings_json),
+      segments.map((s) => s.segment_id),
+    );
+    const sha = row.settings_sha256;
+    if (presentationDigest(settings) !== sha)
+      throw new AppError("USER_INPUT", "展示设置校验失败");
+    const current = !!active.get(
+      ref.entry_id,
       ref.version_id,
       ref.presentation_id,
-      ref.sha256,
-      sha,
-      DISPLAY_VERSION,
-    ]),
+    );
+    return {
+      segments,
+      settings,
+      current,
+      key: hashJson([
+        ref.archive_id,
+        ref.version_id,
+        ref.presentation_id,
+        ref.sha256,
+        sha,
+        DISPLAY_VERSION,
+      ]),
+    };
   };
 }
 export function displayed(

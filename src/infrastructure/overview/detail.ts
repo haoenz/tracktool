@@ -79,9 +79,13 @@ function metadata(data: TrackData) {
   };
 }
 
-export function coordinateData(data: TrackData): Coordinates {
+// Display paths may include synthetic tunnels. Keep statistics from the source.
+export function coordinateData(
+  data: TrackData,
+  original?: Coordinates,
+): Coordinates {
   return {
-    ...metadata(data),
+    ...(original ?? metadata(data)),
     points: pointCount(data),
     segments: segmentsOf(data),
   };

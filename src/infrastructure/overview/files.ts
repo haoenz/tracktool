@@ -1,6 +1,6 @@
 import Database from "better-sqlite3";
 import { createHash, randomBytes } from "node:crypto";
-import { readFile, rename, stat, writeFile } from "node:fs/promises";
+import { readFile, rename, stat, writeFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { z } from "zod";
@@ -35,12 +35,35 @@ export function openSource(source: string): Database.Database {
 export function readStamp(source: string): SourceStamp {
   const db = openSource(source);
   try {
-    return stampIn(db);
+    db.exec("BEGIN");
+    return sourceState(db).stamp;
   } finally {
     db.close();
   }
 }
-export function stampIn(db: Database.Database): SourceStamp {
+export function sourceState(db: Database.Database) {
+  const identity = stampIn(db);
+  const rows = db
+    .prepare(
+      `SELECT id,path,sha256,category,filename_date,version_id,presentation_id,settings_sha256
+          FROM active_archive_entries ORDER BY id`,
+    )
+    .all() as {
+    id: string;
+    path: string;
+    sha256: string;
+    category: string | null;
+    filename_date: string | null;
+    version_id: string;
+    presentation_id: string;
+    settings_sha256: string;
+  }[];
+
+  // A restored archive can have identical counters but different active rows.
+  const stamp = { ...identity, sourceHash: digest(JSON.stringify(rows)) };
+  return { stamp, rows };
+}
+export function stampIn(db: Database.Database) {
   const row = db
     .prepare("SELECT archive_id,revision FROM archive_meta WHERE singleton=1")
     .get() as { archive_id: string; revision: number } | undefined;
@@ -52,6 +75,7 @@ export function fingerprint(stamp: SourceStamp, crs: OverviewCrs) {
     JSON.stringify({
       archiveId: stamp.archiveId,
       revision: stamp.revision,
+      sourceHash: stamp.sourceHash,
       crs,
       format: FORMAT,
       parser: PARSER_VERSION,
@@ -62,8 +86,13 @@ export function fingerprint(stamp: SourceStamp, crs: OverviewCrs) {
 }
 export async function atomic(file: string, bytes: string | Uint8Array) {
   const tmp = `${file}.${randomBytes(8).toString("hex")}.tmp`;
-  await writeFile(tmp, bytes, { mode: 0o600 });
-  await rename(tmp, file);
+  try {
+    await writeFile(tmp, bytes, { mode: 0o600 });
+    await rename(tmp, file);
+  } catch (error) {
+    await rm(tmp, { force: true }).catch(() => {});
+    throw error;
+  }
 }
 export async function boundedRead(file: string, limit: number) {
   if ((await stat(file)).size > limit)
@@ -105,6 +134,9 @@ const Coordinates = z.object({
 export type Coordinates = z.infer<typeof Coordinates>;
 export function objectPath(root: string, sha: string) {
   return path.join(root, "objects", `${sha}.gz`);
+}
+export function samplePath(root: string, key: string) {
+  return path.join(root, "samples", key + ".sample");
 }
 export function fragmentPath(root: string, key: string) {
   return path.join(root, "objects", `${key}.json`);

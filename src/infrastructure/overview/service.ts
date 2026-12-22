@@ -1,3 +1,4 @@
+import { statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { AppError, checkCancelled } from "../../domain/errors.js";
 import { OVERVIEW_TILING } from "../../domain/overview.js";
@@ -7,6 +8,7 @@ import type {
   OverviewStatus,
   CurrentOverviewDetail,
 } from "../../shared/overview.js";
+import type { SampleBatch } from "./samples.js";
 import { OverviewCache } from "./cache.js";
 import { OverviewWorker } from "./rpc.js";
 import {
@@ -62,16 +64,31 @@ export class OverviewService {
     this.initialized = this.cache.prepare();
     void this.initialized.catch(() => {});
     this.timer = setInterval(() => {
-      void this.sync().catch(() => {});
+      if (this.wanted.size || this.building) void this.sync().catch(() => {});
     }, options.pollMs ?? 2000);
     this.timer.unref();
+  }
+  private signature?: string;
+  private refreshStamp() {
+    // Use inode and nanosecond metadata as a cheap invalidation hint only.
+    const signature = [this.source, this.source + "-wal"]
+      .map((file) => {
+        const s = statSync(file, { bigint: true, throwIfNoEntry: false });
+        return s && [s.dev, s.ino, s.size, s.ctimeNs].join("/");
+      })
+      .join("|");
+    if (!this.stamp || signature !== this.signature) {
+      this.stamp = readStamp(this.source);
+      this.signature = signature;
+    }
+    this.stampAt = Date.now();
+    return this.stamp;
   }
   private async sync() {
     await this.initialized;
     if (this.closed) return;
     try {
-      this.stamp = readStamp(this.source);
-      this.stampAt = Date.now();
+      this.stamp = this.refreshStamp();
       this.sourceError = undefined;
     } catch (e) {
       this.sourceError = message(e);
@@ -243,6 +260,7 @@ export class OverviewService {
           !error),
       version: usable?.version ?? null,
       archiveId: usable?.archiveId,
+      snapshot: usable?.snapshot,
       revision: usable?.revision,
       bounds: usable?.bounds,
       summary: usable?.summary,
@@ -266,8 +284,7 @@ export class OverviewService {
     // Tile URLs can be requested immediately after restart, before status polling.
     // Re-open the archive at most once per second instead of per tile request.
     if (!this.stamp || Date.now() - this.stampAt > 1000) {
-      this.stamp = readStamp(this.source);
-      this.stampAt = Date.now();
+      this.refreshStamp();
     }
     const m = this.cache.manifests.get(version);
     if (!m || (this.stamp && m.archiveId !== this.stamp.archiveId))
@@ -338,11 +355,10 @@ export class OverviewService {
     ids: string[],
     index: boolean,
     signal?: AbortSignal,
+    codec: 1 | 2 = 1,
   ) {
     await this.manifest(version);
-    return this.packer.call<
-      Uint8Array | ({ hash: string; bytes: number } | null)[]
-    >(
+    const { payload, writes } = await this.packer.call<SampleBatch>(
       {
         op: "samples",
         source: this.source,
@@ -350,9 +366,14 @@ export class OverviewService {
         version,
         ids,
         index,
+        codec,
       },
       signal,
     );
+    await this.cache.saveSamples(writes).catch(() => {
+      /* Memory and source remain usable on a full disk. */
+    });
+    return payload;
   }
   async packed(version: string, ids: string[], signal?: AbortSignal) {
     await this.manifest(version);
