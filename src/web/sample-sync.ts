@@ -12,6 +12,7 @@ import {
   type CacheItem,
 } from "./local-store.js";
 import {
+  analysisPrefix,
   samplesKey,
   refPrefix,
   refKey,
@@ -42,6 +43,7 @@ export async function syncSamples(
   const refs = await localReferences(refPrefix(archiveId));
   signal.throwIfAborted();
   const keep = new Set([catalogKey]);
+  const derived = analysisPrefix(archiveId);
   const rows = new Map(
     entries
       .filter((e) => !e.error && e.sampling && e.sampling.points <= pointLimit)
@@ -58,6 +60,7 @@ export async function syncSamples(
   }
   let completed = rows.size - missing.size;
   const progress = () => {
+    stats.progress = { completed, total: rows.size };
     stats.sync = `已缓存 ${completed} / ${rows.size} 份轨迹采样`;
   };
   progress();
@@ -65,7 +68,7 @@ export async function syncSamples(
   // tags changes the XML hash, but should not trigger a sample download.
   const retired = [...keys].filter(
     (k) =>
-      k !== catalogKey &&
+      !k.startsWith(derived) &&
       !k.startsWith(samplesKey(archiveId, "")) &&
       !keep.has(k),
   );
@@ -167,6 +170,15 @@ export async function syncSamples(
       for (const item of items) keys.add(item.key);
       completed += items.length - downloads.size;
       progress();
+    }
+  }
+  // Keep computations across metadata edits. Reclaim them first if the
+  // archive grows past the device budget, then retry missing samples once.
+  if (!pendingBytes) {
+    for (const key of keys) {
+      if (!key.startsWith(derived)) continue;
+      const hash = key.slice(derived.length).split("/")[0]!;
+      if (keep.has(samplesKey(archiveId, hash))) keep.add(key);
     }
   }
   const obsolete = [...keys].filter((key) => !keep.has(key));

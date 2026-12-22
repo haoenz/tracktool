@@ -1,8 +1,13 @@
-import { MAX_SPEED_SAMPLES } from "../../domain/speed-profile.js";
+import {
+  summarySchema,
+  profileSchema,
+  resultSchema,
+  speedProfileSchema,
+} from "../../shared/analysis-schema.js";
 import type { SpeedViewport, SpeedMode } from "../../shared/speed-chart.js";
 import Database from "better-sqlite3";
 import { deflateSync, inflateSync } from "node:zlib";
-import { z } from "zod";
+
 import { AppError, checkCancelled } from "../../domain/errors.js";
 import {
   ANALYSIS_PARAMS,
@@ -17,67 +22,6 @@ import { downloadBytes, downloadReference } from "./download.js";
 import { canonical, hashJson } from "./identity.js";
 
 const MAX_PROFILE_BYTES = 8 * 1024 * 1024;
-const finite = z.number().finite();
-const nonnegative = finite.nonnegative();
-const count = nonnegative.int().max(2_000_000);
-const ratio = finite.min(0).max(1);
-const sampleSchema = z
-  .object({
-    segment: count,
-    longitude: finite.min(-180).max(180),
-    latitude: finite.min(-90).max(90),
-    distance_m: nonnegative,
-    time_ms: finite.nullable(),
-    altitude: finite.nullable(),
-    speed: nonnegative.nullable(),
-    speed_spike: z.boolean().optional(),
-  })
-  .strict();
-const summarySchema = z
-  .object({
-    distance_m: nonnegative,
-    points: count,
-    segments: count,
-    start_ms: finite.nullable(),
-    end_ms: finite.nullable(),
-    elapsed_s: nonnegative.nullable(),
-    moving_s: nonnegative.nullable(),
-    average_kmh: nonnegative.nullable(),
-    moving_average_kmh: nonnegative.nullable(),
-    max_kmh: nonnegative.nullable(),
-    min_altitude: finite.nullable(),
-    max_altitude: finite.nullable(),
-    ascent_m: nonnegative.nullable(),
-    descent_m: nonnegative.nullable(),
-    terrain: z
-      .object({ ascent: ratio, descent: ratio, flat: ratio })
-      .strict()
-      .nullable(),
-    elevation_coverage: ratio,
-    time_complete: z.boolean(),
-    time_issues: z
-      .object({
-        missing: z.boolean(),
-        duplicate: z.boolean(),
-        reversed: z.boolean(),
-      })
-      .strict(),
-    excluded_speed_intervals: count,
-    speed_range: z
-      .object({ min: nonnegative, max: nonnegative, full_max: nonnegative })
-      .strict()
-      .refine((r) => r.min <= r.max && r.max <= r.full_max)
-      .nullable(),
-    speed_source: z.enum(["recorded", "derived", "mixed"]).nullable(),
-    sampled: z.boolean(),
-  })
-  .strict();
-const profileSchema = z.array(sampleSchema).max(10001);
-const resultSchema = summarySchema.extend({ samples: profileSchema });
-const speedProfileSchema = summarySchema.extend({
-  samples: z.array(sampleSchema).max(MAX_SPEED_SAMPLES),
-});
-
 export type AnalysisCacheKey = {
   parser_version: number;
   analysis_version: number;

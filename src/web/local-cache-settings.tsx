@@ -1,3 +1,4 @@
+import { Progress } from "./components/ui/progress.js";
 import { useState, useEffect } from "react";
 import { Button, Input, Select, Switch } from "./components/controls.js";
 import { localSize, type Store } from "./local-store.js";
@@ -16,7 +17,49 @@ const size = (bytes: number) =>
   bytes < MiB
     ? `${(bytes / 1024).toFixed(1)} KiB`
     : `${(bytes / MiB).toFixed(2)} MiB`;
+function Persistence() {
+  const [state, setState] = useState<
+    "checking" | "unavailable" | "yes" | "no" | "denied" | "pending"
+  >("checking");
+  useEffect(() => {
+    if (!navigator.storage?.persisted || !navigator.storage.persist) {
+      setState("unavailable");
+      return;
+    }
+    void navigator.storage
+      .persisted()
+      .then((yes) => setState(yes ? "yes" : "no"))
+      .catch(() => setState("unavailable"));
+  }, []);
+  const request = async () => {
+    setState("pending");
+    try {
+      setState((await navigator.storage.persist()) ? "yes" : "denied");
+    } catch {
+      setState("denied");
+    }
+  };
+  return (
+    <div className="space-y-1">
+      <p role="status" className="text-xs text-muted-foreground">
+        {state === "yes"
+          ? "已启用持久存储，仍可手动清空本机缓存。"
+          : state === "unavailable"
+            ? "此浏览器不支持申请持久存储。"
+            : state === "denied"
+              ? "浏览器未批准持久存储，现有缓存仍可使用。"
+              : "持久存储可降低空间不足时浏览器自动清理本站缓存的概率。"}
+      </p>
+      {["no", "denied", "pending"].includes(state) && (
+        <Button loading={state === "pending"} onClick={() => void request()}>
+          申请持久存储
+        </Button>
+      )}
+    </div>
+  );
+}
 export function LocalCacheSettings() {
+  const progress = stats.progress;
   const [draft, setDraft] = useState({
     ...preferences,
     maps: String(preferences.maps),
@@ -134,6 +177,13 @@ export function LocalCacheSettings() {
       </form>
       <div className="space-y-2 border-t pt-3 tabular-nums">
         <p>{stats.sync}</p>
+        {progress && progress.total > 0 && (
+          <Progress
+            aria-label="轨迹采样同步进度"
+            value={Math.floor((progress.completed * 100) / progress.total)}
+          />
+        )}
+        <Persistence />
         <Button
           disabled={busy || !preferences.tracks}
           onClick={() => changes.dispatchEvent(new Event("sync"))}
@@ -155,6 +205,9 @@ export function LocalCacheSettings() {
         <p>
           轨迹详情命中 {stats.trackHits} / {stats.trackReads}，同步下载{" "}
           {size(stats.packedBytes)}
+        </p>
+        <p>
+          分析缓存命中 {stats.analysisHits} / {stats.analysisReads}
         </p>
         <p>
           概览瓦片本机 {stats.localTiles}，服务端 {stats.remoteTiles}

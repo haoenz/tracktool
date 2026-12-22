@@ -1,27 +1,17 @@
-import { analyzeSamples } from "../shared/analyze-samples.js";
+import { cachedAnalysis, type AnalysisTask } from "./analysis-store.js";
 import { detailGeometry } from "../shared/overview-geometry.js";
 import type { OverviewEntry } from "../shared/overview.js";
-import type { SpeedMode, SpeedViewport } from "../shared/speed-chart.js";
 import { readGeometry } from "./local-geometry.js";
-import { readSamples } from "./sample-store.js";
 
-export type SampleTask = { archive: string; entry: OverviewEntry } & (
-  | { op: "geometry" }
-  | { op: "analysis"; mode: SpeedMode; viewport?: SpeedViewport }
-);
+export type SampleTask =
+  { op: "geometry"; archive: string; entry: OverviewEntry } | AnalysisTask;
 async function run(task: SampleTask) {
   const { archive, entry } = task;
   if (task.op === "geometry") {
     const geometry = await readGeometry(archive, entry);
-    return geometry && detailGeometry(entry.id, geometry);
+    return geometry && { value: detailGeometry(entry.id, geometry) };
   }
-  const data = await readSamples(
-    archive,
-    entry.sha256,
-    task.mode === "auto" ? "all" : "analysis",
-    true,
-  );
-  return data && analyzeSamples(data, task.mode, task.viewport);
+  return cachedAnalysis(task);
 }
 self.onmessage = ({ data }: MessageEvent<SampleTask>) => {
   void run(data)

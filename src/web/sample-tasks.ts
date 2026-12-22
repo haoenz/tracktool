@@ -1,3 +1,4 @@
+import { stats } from "./cache-options.js";
 import type { SampleTask } from "./samples.worker.js";
 import type { TrackAnalysis } from "../shared/track-analysis.js";
 import type { TrackGeoJSON } from "../shared/map.js";
@@ -33,8 +34,15 @@ export function runSampleTask<T extends SampleTask>(
     };
     const timeout = setTimeout(() => finish(), 20000);
     signal?.addEventListener("abort", abort, { once: true });
-    worker.onmessage = ({ data }: MessageEvent<Output<T> | undefined>) =>
-      finish(data);
+    worker.onmessage = ({
+      data,
+    }: MessageEvent<{ value: Output<T>; hit?: boolean } | undefined>) => {
+      if (task.op === "analysis") {
+        stats.analysisReads++;
+        if (data?.hit) stats.analysisHits++;
+      }
+      finish(data?.value);
+    };
     worker.onerror = worker.onmessageerror = () => finish();
     try {
       worker.postMessage(task);

@@ -7,6 +7,11 @@ export interface CacheItem {
 interface Row extends CacheItem {
   used: number;
 }
+// Use the negative range of the existing LRU index for reproducible
+// analysis results. They must be evicted before the samples they depend on.
+function recency(key: string) {
+  return key.startsWith("analysis/") ? Date.now() - 2 ** 42 : Date.now();
+}
 let opening: Promise<IDBDatabase> | undefined;
 function database() {
   return (opening ??= new Promise<IDBDatabase>((resolve, reject) => {
@@ -89,13 +94,13 @@ async function readRow(store: Store, key: string, touch: boolean) {
     return;
   // Keep concurrent viewport reads parallel. Refresh the LRU separately,
   // without reviving a value another tab has evicted or replaced.
-  if (touch && row.used < Date.now() - 60_000) {
+  if (touch && row.used < recency(key) - 60_000) {
     const update = db.transaction(store, "readwrite").objectStore(store);
     const previous = update.get(key);
     previous.onsuccess = () => {
       const existing = previous.result as Row | undefined;
       if (existing?.used === row.used)
-        update.put({ ...existing, used: Date.now() });
+        update.put({ ...existing, used: recency(key) });
     };
   }
   return row;
@@ -106,6 +111,7 @@ export async function localWrite(
   items: CacheItem[] = [],
   remove: string[] = [],
   signal?: AbortSignal,
+  requiredKey?: string,
 ) {
   const db = await database();
   signal?.throwIfAborted();
@@ -114,8 +120,11 @@ export async function localWrite(
     table = tx.objectStore(store);
   const completion = done(tx);
   // Keep payloads, the LRU and accounting atomic across tabs.
+  const guard = requiredKey ? table.getKey(requiredKey) : undefined;
   const get = sizes.get(store);
   get.onsuccess = () => {
+    // A background computation may have finished after the cache was cleared.
+    if (guard && !guard.result) return;
     let size = (get.result as number | undefined) ?? 0;
     if (!limit) {
       table.clear();
@@ -133,7 +142,7 @@ export async function localWrite(
         size -= (previous.result as Row | undefined)?.data.byteLength ?? 0;
       };
       if (item) {
-        table.put({ ...item, used: Date.now() });
+        table.put({ ...item, used: recency(key) });
         size += item.data.byteLength;
       } else table.delete(key);
     }

@@ -1,3 +1,4 @@
+import { MiB, preferences } from "./cache-options.js";
 import type { OverviewEntry } from "../shared/overview.js";
 import type { SpeedViewport, SpeedMode } from "../shared/speed-chart.js";
 import type { TrackAnalysis } from "../shared/track-analysis.js";
@@ -14,7 +15,13 @@ export async function loadAnalysis(
   const source = sampleSource(entry);
   if (source) {
     const data = await runSampleTask(
-      { ...source, op: "analysis", mode, viewport },
+      {
+        ...source,
+        op: "analysis",
+        mode,
+        viewport,
+        budget: preferences.tracks * MiB,
+      },
       signal,
     );
     if (data && sampleSource(entry)?.archive === source.archive) return data;

@@ -108,7 +108,9 @@ test("synchronizes full samples once and serves details and tiles locally", asyn
   ).toEqual([]);
   await settings(page);
   await expect(page.getByText(/轨迹详情命中 1 \/ 1/)).toBeVisible();
-  const originals = await keys(page, "tracks");
+  const originalKeys = async () =>
+    (await keys(page, "tracks")).filter((key) => !key.startsWith("analysis/"));
+  const originals = await originalKeys();
   const missing = originals.find((key) => key.includes("/objects/"))!;
   // Simulate an outdated object while keeping the byte total unchanged.
   await page.evaluate(
@@ -139,9 +141,12 @@ test("synchronizes full samples once and serves details and tiles locally", asyn
   );
   await page.getByRole("button", { name: "重新同步轨迹" }).click();
   expect((await repair).postDataJSON().ids).toHaveLength(1);
-  await expect.poll(() => keys(page, "tracks")).toEqual(originals);
+  await expect.poll(originalKeys).toEqual(originals);
   // Keep the key and size intact but break the payload. A partial world
   // tile would silently hide tracks, so the entire tile has to fall back.
+  const replace = page.waitForRequest(
+    (r) => r.url().endsWith("/api/overview/samples") && !r.postDataJSON().index,
+  );
   const failed = await page.evaluate(
     async ({ script, key }) => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -182,13 +187,9 @@ test("synchronizes full samples once and serves details and tiles locally", asyn
     { script, key: missing },
   );
   expect(failed).toBe(true);
-  expect(await keys(page, "tracks")).not.toContain(missing);
-  const replace = page.waitForRequest(
-    (r) => r.url().endsWith("/api/overview/samples") && !r.postDataJSON().index,
-  );
-  await page.getByRole("button", { name: "重新同步轨迹" }).click();
+
   expect((await replace).postDataJSON().ids).toHaveLength(1);
-  await expect.poll(() => keys(page, "tracks")).toEqual(originals);
+  await expect.poll(originalKeys).toEqual(originals);
   await page.getByRole("button", { name: "清空轨迹缓存" }).click();
   await expect.poll(() => keys(page, "tracks")).toEqual([]);
 });
@@ -362,4 +363,105 @@ test("respects no-store and keeps GCJ02 overlays on the WGS84 server path", asyn
   const saved = await keys(page, "maps");
   expect(saved.some((key) => key.includes("amap-labels"))).toBe(true);
   expect(saved.some((key) => key.includes("esri-satellite"))).toBe(false);
+});
+
+test("sync reports progress and requests persistent storage only on demand", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    let requests = 0;
+    Object.defineProperty(navigator.storage, "persisted", {
+      value: async () => false,
+    });
+    Object.defineProperty(navigator.storage, "persist", {
+      value: async () => ++requests > 1,
+    });
+  });
+  await page.goto("/map");
+  await settings(page);
+  await expect(
+    page.getByRole("progressbar", { name: "轨迹采样同步进度" }),
+  ).toHaveAttribute("aria-valuenow", "100", { timeout: 15000 });
+  const button = page.getByRole("button", { name: "申请持久存储" });
+  await button.click();
+  await expect(page.getByText(/浏览器未批准持久存储/)).toBeVisible();
+  await button.click();
+  await expect(page.getByText(/已启用持久存储/)).toBeVisible();
+  await page.getByRole("button", { name: "清空轨迹缓存" }).click();
+  await expect(
+    page.getByRole("progressbar", { name: "轨迹采样同步进度" }),
+  ).toHaveCount(0);
+});
+
+test("analysis survives reload and recomputes a corrupt result from the same samples", async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  const network: string[] = [];
+  page.on("request", (r) => {
+    if (r.url().includes("/analysis?")) network.push(r.url());
+  });
+  const open = async () => {
+    await page.goto("/map?panel=library");
+    await settings(page);
+    await expect(
+      page.getByText(/已缓存 ([1-9]\d*) \/ \1 份轨迹采样/),
+    ).toBeVisible({ timeout: 15000 });
+    await tool(page, "轨迹库");
+    await page
+      .getByRole("button", {
+        name: "查看 Default/2026-10-01 中文.kml",
+        exact: true,
+      })
+      .click();
+    await expect(page.locator(".track-stats dd").first()).toBeVisible();
+    const distance = await page.locator(".track-stats dd").first().innerText();
+    await settings(page);
+    return distance;
+  };
+  const initial = await open();
+  await expect(
+    page.getByText("分析缓存命中 0 / 1", { exact: true }),
+  ).toBeVisible();
+  const entry = (await keys(page, "tracks")).find(
+    (k) => k.startsWith("analysis/") && k.endsWith("/auto/full"),
+  );
+  expect(entry).toBeTruthy();
+  expect(await open()).toEqual(initial);
+  await expect(
+    page.getByText("分析缓存命中 1 / 1", { exact: true }),
+  ).toBeVisible();
+  await page.evaluate(
+    (key) =>
+      new Promise<void>((resolve, reject) => {
+        const req = indexedDB.open("tracktool-resources");
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction("tracks", "readwrite"),
+            store = tx.objectStore("tracks");
+          const get = store.get(key);
+          get.onsuccess = () => {
+            new Uint8Array(get.result.data)[0] = 0;
+            store.put(get.result);
+          };
+          tx.oncomplete = () => {
+            db.close();
+            resolve();
+          };
+          tx.onabort = () => reject(tx.error);
+        };
+      }),
+    entry!,
+  );
+  expect(await open()).toEqual(initial);
+  await expect(
+    page.getByText("分析缓存命中 0 / 1", { exact: true }),
+  ).toBeVisible();
+  expect(await open()).toEqual(initial);
+  await expect(
+    page.getByText("分析缓存命中 1 / 1", { exact: true }),
+  ).toBeVisible();
+  expect(network).toEqual([]);
+  await page.getByRole("button", { name: "清空轨迹缓存" }).click();
+  await expect.poll(() => keys(page, "tracks")).toEqual([]);
 });

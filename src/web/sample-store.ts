@@ -1,3 +1,4 @@
+import { ANALYSIS_VERSION } from "../shared/track-analysis.js";
 import {
   sampleVersion,
   maxSampleBytes,
@@ -5,6 +6,8 @@ import {
 } from "../shared/sample-codec.js";
 import { localRead, localWrite } from "./local-store.js";
 
+export const analysisPrefix = (archive: string) =>
+  "analysis/" + ANALYSIS_VERSION + "/" + archive + "/";
 const prefix = "samples-" + sampleVersion + "/";
 export const refPrefix = (archive: string) => prefix + archive + "/refs/";
 export const refKey = (archive: string, sha: string) =>
@@ -25,20 +28,45 @@ export async function verifySamples(data: ArrayBuffer, hash: string) {
       throw new Error("采样内容校验失败");
   }
 }
+export async function sampleHash(archive: string, sha: string, touch: boolean) {
+  const ref = await localRead("tracks", refKey(archive, sha), touch);
+  if (!ref) return;
+  const hash = new TextDecoder().decode(ref.data);
+  if (/^[a-f0-9]{64}$/.test(hash)) return hash;
+  reportDamage(archive, sha);
+}
+
+const channelName = "tracktool-sample-repair";
+function reportDamage(archive: string, sha: string) {
+  if (typeof BroadcastChannel === "undefined") return;
+  const channel = new BroadcastChannel(channelName);
+  channel.postMessage({ archive, sha });
+  channel.close();
+}
+export function onSampleDamage(notify: (archive: string, sha: string) => void) {
+  if (typeof BroadcastChannel === "undefined") return;
+  const channel = new BroadcastChannel(channelName);
+  channel.onmessage = ({ data }) => notify(data?.archive, data?.sha);
+  return () => channel.close();
+}
+
 export async function readSamples(
   archive: string,
   sha: string,
   columns: Parameters<typeof decodeSamples>[1],
   touch = false,
+  knownHash?: string,
 ) {
-  const ref = await localRead("tracks", refKey(archive, sha), touch);
-  if (!ref) return;
-  const hash = new TextDecoder().decode(ref.data);
+  const hash = knownHash ?? (await sampleHash(archive, sha, touch));
+  if (!hash) return;
   const item = await localRead("tracks", samplesKey(archive, hash), touch);
-  if (!item) return;
+  if (!item) {
+    reportDamage(archive, sha);
+    return;
+  }
   try {
     await verifySamples(item.data, hash);
-    return await inflate(item.data, columns);
+    return decodeSamples(await gunzip(item.data, maxSampleBytes), columns);
   } catch (error) {
     // Evict the bytes as well as the reference so the next sync downloads
     // a fresh object instead of re-linking the corrupt one by hash.
@@ -48,13 +76,11 @@ export async function readSamples(
       [],
       [refKey(archive, sha), samplesKey(archive, hash)],
     ).catch(() => {});
+    reportDamage(archive, sha);
     throw error;
   }
 }
-async function inflate(
-  data: ArrayBuffer,
-  columns: Parameters<typeof decodeSamples>[1],
-) {
+export async function gunzip(data: ArrayBuffer, limit: number) {
   const reader = new Blob([data])
     .stream()
     .pipeThrough(new DecompressionStream("gzip"))
@@ -65,14 +91,11 @@ async function inflate(
     const { value, done } = await reader.read();
     if (done) break;
     bytes += value.length;
-    if (bytes > maxSampleBytes) {
+    if (bytes > limit) {
       await reader.cancel();
       throw new Error("采样数据过大");
     }
     chunks.push(value);
   }
-  return decodeSamples(
-    new Uint8Array(await new Blob(chunks).arrayBuffer()),
-    columns,
-  );
+  return new Uint8Array(await new Blob(chunks).arrayBuffer());
 }
