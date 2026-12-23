@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { importError } from "../../src/web/import-error.js";
+import { importError } from "../../src/web/import/import-error.js";
 
 it("uses the conflict result even when the server supplies a different reason", () => {
   expect(importError("已有轨迹内容不同", true)).toEqual({ label: "名称冲突" });

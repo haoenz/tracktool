@@ -91,7 +91,7 @@ for (const event of ["SIGINT", "SIGTERM"] as const) process.once(event, () => se
     '<html><body>render fixture<script type="module" src="/render.ts"></script></body></html>',
   );
   await put("src/web/render.ts", 'document.title = "render fixture";');
-  await put("src/web/map.css", "body { margin: 0; }");
+  await put("src/web/map/map.css", "body { margin: 0; }");
   await put("src/drawing/probe.ts", "export const probe = 1;");
   await put("resources/maps/data/assets.json", "{}");
   await put("resources/maps/static/vendor/probe.txt", "isolated resource");

@@ -5,7 +5,7 @@ import {
   basemapChoices,
   basemapLabel,
   groupBasemaps,
-} from "../../src/web/basemap-catalog.js";
+} from "../../src/web/settings/basemap-catalog.js";
 
 const preset = (
   id: string,

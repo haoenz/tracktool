@@ -209,8 +209,8 @@ try {
         [
           "web/render.ts",
           "web/render.html",
-          "web/map.css",
-          "web/api.ts",
+          "web/map/map.css",
+          "web/api/api.ts",
         ].includes(file)
       )
         scheduleBuild();

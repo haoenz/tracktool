@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { readConfig, request } from "../../src/web/api.js";
+import { readConfig, request } from "../../src/web/api/api.js";
 
 beforeEach(() => {
   vi.stubGlobal("document", {

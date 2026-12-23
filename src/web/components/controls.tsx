@@ -17,7 +17,7 @@ import {
   type ReactNode,
 } from "react";
 import { cn } from "../lib/utils.js";
-import { validateNumberDraft } from "../number-input.js";
+import { validateNumberDraft } from "../lib/number-input.js";
 import {
   AlertDescription,
   AlertTitle,

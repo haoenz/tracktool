@@ -1,5 +1,5 @@
 import appIcon from "../app-icon.svg";
-import "../startup-screen.css";
+import "./startup-screen.css";
 
 export function StartupScreen() {
   return (

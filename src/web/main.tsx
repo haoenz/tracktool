@@ -9,9 +9,9 @@ import {
 import { StartupScreen } from "./components/startup-screen.js";
 import { Toaster } from "./components/ui/sonner.js";
 import "./style.css";
-import { initializeTheme, ThemeProvider } from "./theme.js";
-import { configureOverviewDetailCache } from "./overview-detail-cache.js";
-const MapPage = lazy(() => import("./map-page.js"));
+import { initializeTheme, ThemeProvider } from "./app/theme.js";
+import { configureOverviewDetailCache } from "./overview/overview-detail-cache.js";
+const MapPage = lazy(() => import("./map/map-page.js"));
 const client = new QueryClient({
   defaultOptions: {
     queries: {

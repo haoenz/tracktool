@@ -31,9 +31,9 @@ else {
     hash.update(await readFile(path.join("src/drawing", name)));
   for (const file of [
     "src/web/render.ts",
-    "src/web/overview-layer.ts",
-    "src/web/analysis-layer.ts",
-    "src/web/map.css",
+    "src/web/overview/overview-layer.ts",
+    "src/web/analysis/analysis-layer.ts",
+    "src/web/map/map.css",
   ])
     if (existsSync(file)) hash.update(await readFile(file, "utf8"));
   assets.renderer_sha256 = hash.digest("hex");

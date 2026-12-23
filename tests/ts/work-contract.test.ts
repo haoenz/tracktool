@@ -5,7 +5,7 @@ import {
   WorkTaskSchema,
   type WorkTask,
 } from "../../src/shared/work.js";
-import { requestWorkTask, waitForWorkTask } from "../../src/web/api.js";
+import { requestWorkTask, waitForWorkTask } from "../../src/web/api/api.js";
 
 const task: WorkTask = {
   schema: 1,

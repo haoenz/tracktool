@@ -9,7 +9,7 @@ import {
 } from "lucide-react";
 import type * as React from "react";
 import { Toaster as Sonner, type ToasterProps } from "sonner";
-import { useTheme } from "../../theme.js";
+import { useTheme } from "../../app/theme.js";
 
 const Toaster = ({ ...props }: ToasterProps) => {
   const { appearance } = useTheme();

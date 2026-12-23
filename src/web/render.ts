@@ -1,12 +1,12 @@
 import "maplibre-gl/dist/maplibre-gl.css";
-import "./map.css";
+import "./map/map.css";
 import { MapCanvas } from "../drawing/core.js";
 import type {} from "../drawing/globals.js";
 import type { MapConfig } from "../shared/map.js";
 import type { OverviewStatus, OverviewVisibility } from "../shared/overview.js";
 import type { PrintDocument } from "../shared/print.js";
-import { OverviewLayer } from "./overview-layer.js";
-import { api } from "./api.js";
+import { OverviewLayer } from "./overview/overview-layer.js";
+import { api } from "./api/api.js";
 window.renderStatus = { ready: false };
 try {
   const job = new URLSearchParams(location.search).get("job") ?? "";

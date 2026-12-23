@@ -1,6 +1,6 @@
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { afterEach, expect, it, vi } from "vitest";
-import { configureOverviewDetailCache } from "../../src/web/overview-detail-cache.js";
+import { configureOverviewDetailCache } from "../../src/web/overview/overview-detail-cache.js";
 
 const clients: QueryClient[] = [];
 function client() {
