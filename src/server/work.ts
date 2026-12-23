@@ -174,7 +174,7 @@ export function workRoutes(
       await stopPreloading();
       await directPreview.close();
       await value.queue.close();
-      value.edits.close();
+      await value.edits.close();
     }
   });
   trackRoutes(app, async () => {

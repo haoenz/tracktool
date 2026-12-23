@@ -1,3 +1,4 @@
+import type { XmlPort } from "../../../services/ports.js";
 import { AppError } from "../../../domain/errors.js";
 import type {
   SegmentEditResult,
@@ -67,6 +68,7 @@ export type Operation<K extends EditRequest["operation"]["kind"]> = Extract<
 export type Transform = (
   raw: Uint8Array,
   operation: Operation<"set_tag" | "fill_altitude">,
+  xml: XmlPort,
 ) => Promise<Uint8Array>;
 export type PreparedEdit = {
   artifacts: Artifact[];

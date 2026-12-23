@@ -50,7 +50,7 @@ export class TrackPreview extends BusinessCommand {
         );
         this.log(JSON.stringify({ ...preview, persisted: !flags["dry-run"] }));
       } finally {
-        store.close();
+        await store.close();
       }
     });
   }
@@ -102,7 +102,7 @@ export class TrackApply extends BusinessCommand {
           ),
         );
       } finally {
-        store.close();
+        await store.close();
       }
     });
   }

@@ -26,6 +26,8 @@ export { EditError } from "./edit-receipt.js";
 
 export class EditPreviews {
   private readonly store: PreviewStore;
+  // Keep preview tasks independent of interactive track reads. Threads start on first use.
+  private readonly xml = new XmlWorkers(2, 8);
   constructor(
     readonly file: string,
     private readonly now = () => Date.now(),
@@ -35,6 +37,7 @@ export class EditPreviews {
   }
   close() {
     this.store.close();
+    return this.xml.close();
   }
   async create(
     file: string,
@@ -51,6 +54,7 @@ export class EditPreviews {
       id,
       request,
       this.now,
+      this.xml,
       signal,
       transform,
     );
@@ -87,10 +91,11 @@ export class EditPreviews {
       const input = readTransaction(file, (db) =>
         versionInput(db, e.entry_id, e.version_id, e.presentation_id),
       );
-      return inputGeometry(input, signal);
+      return inputGeometry(this.xml, input, signal);
     }
     if (!out) throw new AppError("USER_INPUT", "输出不存在");
     return inputGeometry(
+      this.xml,
       {
         version_id: id,
         raw: this.store.object(id, index, m),
@@ -117,70 +122,66 @@ export class EditPreviews {
     const input = readTransaction(file, (db) =>
       versionInput(db, entry.entry_id, entry.version_id, entry.presentation_id),
     );
-    const xml = new XmlWorkers(1, 0);
-    try {
-      const before = (
-        await xml.run(
-          input.raw,
-          { kind: "tracks", source: "altitude-result" },
-          signal,
+
+    const before = (
+      await this.xml.run(
+        input.raw,
+        { kind: "tracks", source: "altitude-result" },
+        signal,
+      )
+    ).tracks!;
+    const after = (
+      await this.xml.run(
+        this.store.object(id, index, m),
+        { kind: "tracks", source: "altitude-result" },
+        signal,
+      )
+    ).tracks!;
+    const source = bindSegments(before, input.segments),
+      result = bindSegments(after, out.segments),
+      points: AltitudePreview["points"] = [],
+      segments: AltitudePreview["segments"] = [];
+    for (const [ordinal, segment] of source.entries()) {
+      const updated = result[ordinal];
+      if (!updated || updated.longitude.length !== segment.longitude.length)
+        throw new AppError("USER_INPUT", "查询结果与来源片段不一致");
+      let missing = 0,
+        filled = 0;
+      for (let i = 0; i < segment.longitude.length; i++) {
+        const original = segment.altitude?.[i];
+        if (
+          original !== undefined &&
+          Number.isFinite(original) &&
+          original !== 0
         )
-      ).tracks!;
-      const after = (
-        await xml.run(
-          this.store.object(id, index, m),
-          { kind: "tracks", source: "altitude-result" },
-          signal,
-        )
-      ).tracks!;
-      const source = bindSegments(before, input.segments),
-        result = bindSegments(after, out.segments),
-        points: AltitudePreview["points"] = [],
-        segments: AltitudePreview["segments"] = [];
-      for (const [ordinal, segment] of source.entries()) {
-        const updated = result[ordinal];
-        if (!updated || updated.longitude.length !== segment.longitude.length)
-          throw new AppError("USER_INPUT", "查询结果与来源片段不一致");
-        let missing = 0,
-          filled = 0;
-        for (let i = 0; i < segment.longitude.length; i++) {
-          const original = segment.altitude?.[i];
-          if (
-            original !== undefined &&
-            Number.isFinite(original) &&
-            original !== 0
-          )
-            continue;
-          const value = updated.altitude?.[i];
-          const altitude =
-            value !== undefined && Number.isFinite(value) && value !== 0
-              ? value
-              : null;
-          missing++;
-          if (altitude !== null) filled++;
-          points.push({
-            segment_id: segment.segment_id,
-            segment_ordinal: ordinal,
-            index: i,
-            longitude: segment.longitude[i]!,
-            latitude: segment.latitude[i]!,
-            altitude,
-          });
-        }
-        if (missing)
-          segments.push({
-            segment_id: segment.segment_id,
-            segment_ordinal: ordinal,
-            points: segment.longitude.length,
-            missing,
-            filled,
-            whole: missing === segment.longitude.length,
-          });
+          continue;
+        const value = updated.altitude?.[i];
+        const altitude =
+          value !== undefined && Number.isFinite(value) && value !== 0
+            ? value
+            : null;
+        missing++;
+        if (altitude !== null) filled++;
+        points.push({
+          segment_id: segment.segment_id,
+          segment_ordinal: ordinal,
+          index: i,
+          longitude: segment.longitude[i]!,
+          latitude: segment.latitude[i]!,
+          altitude,
+        });
       }
-      return { segments, points };
-    } finally {
-      await xml.close();
+      if (missing)
+        segments.push({
+          segment_id: segment.segment_id,
+          segment_ordinal: ordinal,
+          points: segment.longitude.length,
+          missing,
+          filled,
+          whole: missing === segment.longitude.length,
+        });
     }
+    return { segments, points };
   }
   apply(
     file: string,

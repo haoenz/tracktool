@@ -15,7 +15,7 @@ import type {
   TrackDetail,
   VersionSummary,
 } from "../../shared/track-edit.js";
-import { XmlWorkers } from "../xml/client.js";
+import type { XmlPort } from "../../services/ports.js";
 import { rawObject, readTransaction } from "./database.js";
 import {
   displayedEndpointLocations,
@@ -301,37 +301,29 @@ export function operationDetail(file: string, id: string) {
   });
 }
 export async function inputGeometry(
+  xml: XmlPort,
   input: SegmentInput,
   signal?: AbortSignal,
   raw = false,
 ): Promise<EditGeometry> {
-  const xml = new XmlWorkers(1, 0);
-  try {
-    const data = (
-      await xml.run(
-        input.raw,
-        { kind: "tracks", source: "edit-preview" },
-        signal,
-      )
-    ).tracks!;
-    const segments = bindSegments(data, input.segments);
-    const display = evaluatePresentation(segments, input.settings);
-    return {
-      segments: (raw ? segments : display.segments).map((s) => ({
-        segment_id: s.segment_id,
-        coordinates: Array.from(
-          s.longitude,
-          (lon, i) => [lon, s.latitude[i]!] as [number, number],
-        ),
-        missing_altitude_points: missingAltitudePoints([s]),
-        ...(raw && s.time_us
-          ? { time_us: Array.from(s.time_us, (t) => Number(t)) }
-          : {}),
-      })),
-      connections: display.connections.map((c) => c.coordinates),
-      missing_altitude_points: missingAltitudePoints(segments),
-    };
-  } finally {
-    await xml.close();
-  }
+  const data = (
+    await xml.run(input.raw, { kind: "tracks", source: "edit-preview" }, signal)
+  ).tracks!;
+  const segments = bindSegments(data, input.segments);
+  const display = evaluatePresentation(segments, input.settings);
+  return {
+    segments: (raw ? segments : display.segments).map((s) => ({
+      segment_id: s.segment_id,
+      coordinates: Array.from(
+        s.longitude,
+        (lon, i) => [lon, s.latitude[i]!] as [number, number],
+      ),
+      missing_altitude_points: missingAltitudePoints([s]),
+      ...(raw && s.time_us
+        ? { time_us: Array.from(s.time_us, (t) => Number(t)) }
+        : {}),
+    })),
+    connections: display.connections.map((c) => c.coordinates),
+    missing_altitude_points: missingAltitudePoints(segments),
+  };
 }

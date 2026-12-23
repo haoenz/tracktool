@@ -1,3 +1,4 @@
+import type { XmlPort } from "../../../services/ports.js";
 import { AppError, checkCancelled } from "../../../domain/errors.js";
 import type { EditRequest, EntrySnapshot } from "../../../shared/track-edit.js";
 import { digest } from "../../durable-files.js";
@@ -20,6 +21,7 @@ async function prepareOperation(
   id: string,
   request: EditRequest,
   before: EntrySnapshot[],
+  xml: XmlPort,
   signal?: AbortSignal,
   transform?: Transform,
 ): Promise<PreparedEdit> {
@@ -37,11 +39,20 @@ async function prepareOperation(
   switch (op.kind) {
     case "set_tag":
     case "fill_altitude":
-      return editProperties(file, id, request, op, entry, signal, transform);
+      return editProperties(
+        file,
+        id,
+        request,
+        op,
+        entry,
+        xml,
+        signal,
+        transform,
+      );
     case "restore_version":
       return restoreVersion(file, id, request, op, entry);
     case "split_journey":
-      return splitJourney(file, id, request, op, signal, transform);
+      return splitJourney(file, id, request, op, xml, signal, transform);
   }
   const prepared = await prepareSegmentEdit(
     file,
@@ -53,6 +64,7 @@ async function prepareOperation(
       operation: op,
     },
     signal,
+    xml,
   );
 
   return {
@@ -67,6 +79,7 @@ export async function preparePreview(
   id: string,
   request: EditRequest,
   now: () => number,
+  xml: XmlPort,
   signal?: AbortSignal,
   transform?: Transform,
 ) {
@@ -83,6 +96,7 @@ export async function preparePreview(
     id,
     request,
     before,
+    xml,
     signal,
     transform,
   );

@@ -85,7 +85,7 @@ parentPort!.on(
           try {
             result = previews.apply(m.path, input, undefined, lease);
           } finally {
-            previews.close();
+            await previews.close();
           }
           break;
         }

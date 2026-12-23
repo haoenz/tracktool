@@ -127,6 +127,38 @@ function snap(file: string) {
     objects: db.prepare("SELECT * FROM kml_objects ORDER BY sha256").all(),
   }));
 }
+it("reuses the preview worker pool for before and after geometry and shuts it down with the store", async () => {
+  const f = await fixture();
+  const previews = new EditPreviews(":memory:");
+  const run = vi.spyOn(XmlWorkers.prototype, "run");
+  try {
+    const p = await previews.create(f.file, randomUUID(), f.split());
+    const before = await previews.geometry(
+      f.file,
+      p.preview_id,
+      0,
+      undefined,
+      true,
+    );
+    const after = await previews.geometry(f.file, p.preview_id, 0);
+    expect(before.segments).toHaveLength(2);
+    expect(after.segments).toHaveLength(3);
+    expect(run.mock.calls.map(([, op]) => op.kind)).toEqual([
+      "segment-edit",
+      "tracks",
+      "tracks",
+    ]);
+    expect(new Set(run.mock.contexts).size).toBe(1);
+  } finally {
+    await previews.close();
+    const pool = run.mock.contexts[0];
+    run.mockRestore();
+    if (pool instanceof XmlWorkers)
+      await expect(pool.run(raw, { kind: "inspect" })).rejects.toMatchObject({
+        code: "CANCELLED",
+      });
+  }
+});
 it("persists a read-only preview, reopens it, publishes stable segments and keeps raw history", async () => {
   const f = await fixture(),
     before = snap(f.file),
@@ -155,7 +187,7 @@ it("persists a read-only preview, reopens it, publishes stable segments and keep
     ).toEqual(raw);
     expect(reopened.apply(f.file, apply(p))).toEqual(result);
   } finally {
-    reopened.close();
+    await reopened.close();
   }
 });
 it.each(["manifest", "blob", "hash"])(

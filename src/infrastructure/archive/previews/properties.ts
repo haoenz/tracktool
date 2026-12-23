@@ -1,7 +1,7 @@
 import { AppError } from "../../../domain/errors.js";
 import { missingAltitudePoints } from "../../../domain/trackdata.js";
 import type { EditPreview, EntrySnapshot } from "../../../shared/track-edit.js";
-import { XmlWorkers } from "../../xml/client.js";
+import type { XmlPort } from "../../../services/ports.js";
 import { readManifest } from "../../xml/manifest.js";
 import { readTransaction } from "../database.js";
 import { versionInput } from "../track-reader.js";
@@ -20,6 +20,7 @@ export async function editProperties(
   request: TargetRequest,
   op: Operation<"set_tag" | "fill_altitude">,
   entry: EntrySnapshot,
+  xml: XmlPort,
   signal?: AbortSignal,
   transform?: Transform,
 ): Promise<PreparedEdit> {
@@ -34,28 +35,23 @@ export async function editProperties(
       request.target.presentation_id,
     ),
   );
-  const raw = await transform(source.raw, op);
+  const raw = await transform(source.raw, op, xml);
   if (op.kind === "fill_altitude") {
-    const xml = new XmlWorkers(1, 0);
-    try {
-      const countMissing = async (bytes: Uint8Array) => {
-        const data = (
-          await xml.run(
-            bytes,
-            { kind: "tracks", source: "altitude-summary" },
-            signal,
-          )
-        ).tracks!;
-        return missingAltitudePoints(
-          data.tracks.flatMap((track) => track.segments),
-        );
-      };
-      const before = await countMissing(source.raw),
-        remaining = await countMissing(raw);
-      altitude = { filled: Math.max(0, before - remaining), remaining };
-    } finally {
-      await xml.close();
-    }
+    const countMissing = async (bytes: Uint8Array) => {
+      const data = (
+        await xml.run(
+          bytes,
+          { kind: "tracks", source: "altitude-summary" },
+          signal,
+        )
+      ).tracks!;
+      return missingAltitudePoints(
+        data.tracks.flatMap((track) => track.segments),
+      );
+    };
+    const before = await countMissing(source.raw),
+      remaining = await countMissing(raw);
+    altitude = { filled: Math.max(0, before - remaining), remaining };
   }
 
   const manifest = readManifest(

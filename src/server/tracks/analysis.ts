@@ -80,7 +80,12 @@ export function analysisRoutes(
         .parse(req.query);
     const { file } = await get(),
       meta = geometryMeta(file, p.entryId, q.version_id, q.presentation_id);
-    return inputGeometry(await source(file, meta), undefined, q.raw === "true");
+    return inputGeometry(
+      analysisWorkers,
+      await source(file, meta),
+      undefined,
+      q.raw === "true",
+    );
   });
   app.post("/api/tracks/detect", async (req) => {
     const { gapSeconds, gapMeters } = GAP_DETECTION_THRESHOLDS.standard;

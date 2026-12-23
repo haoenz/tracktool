@@ -8,7 +8,6 @@ import { readTransaction } from "../archive/database.js";
 import { EditError, editReceipt } from "../archive/edit-receipt.js";
 import type { EditPreviews } from "../archive/edit-previews.js";
 import { GoogleElevation } from "../elevation.js";
-import { XmlWorkers } from "../xml/client.js";
 
 export async function runTrackEdit(
   request: WorkRequest,
@@ -29,55 +28,51 @@ export async function runTrackEdit(
           p.id,
           p.request,
           signal,
-          async (raw, operation) => {
+          async (raw, operation, xml) => {
             const config = await store.load();
-            const xml = new XmlWorkers();
-            try {
-              if (operation.kind === "set_tag") {
-                if (!tagMap(config).has(operation.tag))
-                  throw new AppError(
-                    "USER_INPUT",
-                    "未知活动标签，请刷新后重新选择",
-                  );
-                const result = await xml.run(
-                  raw,
-                  {
-                    kind: "edit",
-                    operation: {
-                      kind: "set-tag",
-                      tag: operation.tag,
-                      create: true,
-                    },
-                  },
-                  signal,
+
+            if (operation.kind === "set_tag") {
+              if (!tagMap(config).has(operation.tag))
+                throw new AppError(
+                  "USER_INPUT",
+                  "未知活动标签，请刷新后重新选择",
                 );
-                return Buffer.from(result.edit!.outputs[0]!.xml);
-              }
-              const locations = (
-                await xml.run(
-                  raw,
-                  { kind: "edit", operation: { kind: "altitude-targets" } },
-                  signal,
-                )
-              ).edit!.locations!;
-              if (!locations.length) return raw;
-              const values = await new GoogleElevation().get(
-                locations,
-                resolveApiKey(config, envKey),
-                signal,
-              );
               const result = await xml.run(
                 raw,
                 {
                   kind: "edit",
-                  operation: { kind: "altitude-apply", values },
+                  operation: {
+                    kind: "set-tag",
+                    tag: operation.tag,
+                    create: true,
+                  },
                 },
                 signal,
               );
               return Buffer.from(result.edit!.outputs[0]!.xml);
-            } finally {
-              await xml.close();
             }
+            const locations = (
+              await xml.run(
+                raw,
+                { kind: "edit", operation: { kind: "altitude-targets" } },
+                signal,
+              )
+            ).edit!.locations!;
+            if (!locations.length) return raw;
+            const values = await new GoogleElevation().get(
+              locations,
+              resolveApiKey(config, envKey),
+              signal,
+            );
+            const result = await xml.run(
+              raw,
+              {
+                kind: "edit",
+                operation: { kind: "altitude-apply", values },
+              },
+              signal,
+            );
+            return Buffer.from(result.edit!.outputs[0]!.xml);
           },
         ),
       },

@@ -1,7 +1,7 @@
 import { memberDate, memberName } from "../../../domain/archive.js";
 import { AppError } from "../../../domain/errors.js";
 import type { EditPreview } from "../../../shared/track-edit.js";
-import { XmlWorkers } from "../../xml/client.js";
+import type { XmlPort } from "../../../services/ports.js";
 import { readManifest } from "../../xml/manifest.js";
 import { readTransaction } from "../database.js";
 import { versionInput } from "../track-reader.js";
@@ -21,6 +21,7 @@ export async function splitJourney(
   id: string,
   request: TargetRequest,
   op: Operation<"split_journey">,
+  xml: XmlPort,
   signal?: AbortSignal,
   transform?: Transform,
 ): Promise<PreparedEdit> {
@@ -75,20 +76,18 @@ export async function splitJourney(
       },
     ],
   };
-  const xml = new XmlWorkers(1, 0);
+
   const { raw, ...meta } = source;
-  const { journeys } = await xml
-    .run(
-      raw,
-      {
-        kind: "split-journey",
-        input: meta,
-        outputs: op.outputs.map((o) => o.segment_ids),
-        seed: `${request.archive_id}:${id}`,
-      },
-      signal,
-    )
-    .finally(() => xml.close());
+  const { journeys } = await xml.run(
+    raw,
+    {
+      kind: "split-journey",
+      input: meta,
+      outputs: op.outputs.map((o) => o.segment_ids),
+      seed: `${request.archive_id}:${id}`,
+    },
+    signal,
+  );
   for (const [i, out] of op.outputs.entries()) {
     const result = journeys![i]!;
     const selected = new Set(out.segment_ids);
@@ -102,10 +101,14 @@ export async function splitJourney(
     };
     if (out.tag) {
       if (!transform) throw new AppError("USER_INPUT", "活动标签处理未初始化");
-      const raw = await transform(result.raw, {
-        kind: "set_tag",
-        tag: out.tag,
-      });
+      const raw = await transform(
+        result.raw,
+        {
+          kind: "set_tag",
+          tag: out.tag,
+        },
+        xml,
+      );
       const manifest = readManifest(raw, (i) => result.segments[i]!.segment_id);
       if (
         manifest.status !== "ready" ||
