@@ -1,7 +1,7 @@
 import { useContext, type ReactNode } from "react";
 import { ArrowLeft } from "lucide-react";
 import { SheetContext } from "./sheet-handle.js";
-import { Button } from "./controls.js";
+import { Button } from "./controls/button.js";
 
 export function PanelHeader({
   title,

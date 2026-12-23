@@ -3,7 +3,10 @@ import { Download, Ellipsis, LoaderCircle } from "lucide-react";
 import { Popover as PopoverPrimitive } from "radix-ui";
 import { toast } from "sonner";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { Alert, Button, Modal, Space } from "../components/controls.js";
+import { Alert } from "../components/controls/alert.js";
+import { Button } from "../components/controls/button.js";
+import { Modal } from "../components/controls/modal.js";
+import { Space } from "../components/controls/layout.js";
 import {
   LoadingFeedback,
   LoadingPlaceholder,

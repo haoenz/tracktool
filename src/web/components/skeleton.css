@@ -1,0 +1,22 @@
+.track-value-skeleton {
+  display: inline-block;
+  width: 88px;
+  height: 1em;
+  border-radius: 5px;
+  background: var(--accent);
+  vertical-align: middle;
+  animation: track-loading-pulse 1.6s ease-in-out infinite;
+}
+@keyframes track-loading-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .track-value-skeleton {
+    animation: none;
+  }
+  .loading-feedback-title .animate-spin {
+    animation: none;
+  }
+}

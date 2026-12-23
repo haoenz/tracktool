@@ -11,7 +11,7 @@ import {
 } from "../../shared/speed-chart.js";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Button } from "../components/controls.js";
+import { Button } from "../components/controls/button.js";
 import {
   LoadingFeedback,
   LoadingPlaceholder,

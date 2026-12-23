@@ -7,7 +7,7 @@ import type {
 } from "../../shared/collection-export.js";
 import { preferences } from "../cache/cache-options.js";
 import { api } from "../api/api.js";
-import { Button } from "../components/controls.js";
+import { Button } from "../components/controls/button.js";
 import {
   Popover,
   PopoverContent,

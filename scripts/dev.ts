@@ -206,10 +206,12 @@ try {
       if (
         !file ||
         !file.startsWith("web/") ||
+        file.endsWith(".css") ||
         [
           "web/render.ts",
           "web/render.html",
-          "web/map/map.css",
+          "web/analysis/analysis-layer.ts",
+          "web/overview/overview-layer.ts",
           "web/api/api.ts",
         ].includes(file)
       )

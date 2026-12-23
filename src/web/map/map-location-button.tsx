@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { LocateFixed } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "../components/controls.js";
+import { Button } from "../components/controls/button.js";
 
 export function MapLocationButton({
   disabled,

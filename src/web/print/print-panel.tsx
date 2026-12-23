@@ -1,7 +1,10 @@
 import { useRef, useState } from "react";
 import { frames, mapTitleError } from "../../shared/map-state.js";
 import { overviewPrintTemplate } from "../../shared/print.js";
-import { Button, Input, InputNumber, Select } from "../components/controls.js";
+import { Button } from "../components/controls/button.js";
+import { Input } from "../components/ui/input.js";
+import { InputNumber } from "../components/controls/input-number.js";
+import { Select } from "../components/controls/select.js";
 import {
   Dialog,
   DialogContent,

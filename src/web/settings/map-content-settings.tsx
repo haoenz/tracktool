@@ -8,12 +8,10 @@ import {
   featureReason,
   overlayReason,
 } from "../../drawing/layers.js";
-import {
-  InputNumber,
-  RadioGroup,
-  Switch,
-  Select,
-} from "../components/controls.js";
+import { InputNumber } from "../components/controls/input-number.js";
+import { RadioGroup } from "../components/controls/radio-group.js";
+import { Switch } from "../components/ui/switch.js";
+import { Select } from "../components/controls/select.js";
 
 const powerFacilities = [
   { value: "none", label: "仅线路" },

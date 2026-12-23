@@ -1,6 +1,6 @@
 import { Fragment, useState } from "react";
 import { ChevronDown, ChevronRight, LocateFixed } from "lucide-react";
-import { Button } from "../components/controls.js";
+import { Button } from "../components/controls/button.js";
 import type { AltitudePreview } from "../../shared/track-edit.js";
 
 type Point = AltitudePreview["points"][number];

@@ -8,7 +8,8 @@ import {
   Route,
   Server,
 } from "lucide-react";
-import { Button, Select } from "../components/controls.js";
+import { Button } from "../components/controls/button.js";
+import { Select } from "../components/controls/select.js";
 import { PanelHeader } from "../components/panel-header.js";
 import { ExportCacheControl } from "./export-cache-settings.js";
 import { TileCacheControl } from "./tile-cache-settings.js";

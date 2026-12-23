@@ -9,13 +9,11 @@ import { TRACK_KINDS, TRACK_STYLES } from "../../shared/track-style.js";
 import type { CollectionOptions } from "../../shared/collection-export.js";
 import { useState, useEffect, type ReactNode } from "react";
 import { Download } from "lucide-react";
-import {
-  Button,
-  Checkbox,
-  Input,
-  Select,
-  RadioGroup,
-} from "../components/controls.js";
+import { Button } from "../components/controls/button.js";
+import { Checkbox } from "../components/controls/checkbox.js";
+import { Input } from "../components/ui/input.js";
+import { Select } from "../components/controls/select.js";
+import { RadioGroup } from "../components/controls/radio-group.js";
 import { LightweightHelp, size } from "./lightweight-help.js";
 import type { SelectedTrack } from "../../shared/map.js";
 import type { useLocalExport } from "./local-export.js";

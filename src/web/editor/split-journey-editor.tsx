@@ -2,7 +2,8 @@ import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, LocateFixed, Scissors, Link } from "lucide-react";
 import type { PublicConfig } from "../../shared/contracts.js";
 import type { SegmentManifest } from "../../shared/track-edit.js";
-import { Button, Input } from "../components/controls.js";
+import { Button } from "../components/controls/button.js";
+import { Input } from "../components/ui/input.js";
 import { TagPicker } from "../components/tag-picker.js";
 import {
   Popover,

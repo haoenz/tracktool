@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import { Check } from "lucide-react";
 import type { PublicConfig } from "../../shared/contracts.js";
-import { Button } from "./controls.js";
+import { Button } from "./controls/button.js";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./ui/tabs.js";
 
 export const tagGroups = [

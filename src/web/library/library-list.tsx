@@ -7,7 +7,9 @@ import {
 } from "react";
 import type { OverviewEntry } from "../../shared/overview.js";
 import type { OverviewVisibility } from "../overview/overview-layer.js";
-import { Button, Checkbox, Pagination } from "../components/controls.js";
+import { Button } from "../components/controls/button.js";
+import { Checkbox } from "../components/controls/checkbox.js";
+import { Pagination } from "../components/controls/pagination.js";
 import {
   LoadingFeedback,
   LoadingPlaceholder,

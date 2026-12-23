@@ -1,0 +1,154 @@
+.list-visibility-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 8px 0;
+}
+.list-visibility-toolbar > button {
+  position: relative;
+  width: 44px;
+  padding: 0;
+  flex-shrink: 0;
+}
+.list-visibility-toolbar > input {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 12ch;
+}
+.list-sort-menu [role="radiogroup"] {
+  flex-direction: column;
+  align-items: flex-start;
+  margin-bottom: 0;
+}
+.filter-indicator {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.list-filter-fields {
+  display: grid;
+  gap: 8px;
+}
+.list-filter-dates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 8px 0;
+}
+.list-filter-dates input {
+  min-width: 0;
+  width: 100%;
+  margin-top: 8px;
+}
+
+/* Keep the desktop list footer at the panel edge while rows scroll. */
+@media (min-width: 701px) {
+  .mobile-panel-header {
+    display: none;
+  }
+  .map-controls:has(> section:not([hidden]) .import-panel) {
+    bottom: auto;
+    max-height: calc(100dvh - 146px);
+    padding-bottom: 12px;
+  }
+  .map-controls:has(> section:not([hidden]) .track-editor) {
+    bottom: auto;
+    max-height: calc(100dvh - 146px);
+  }
+  .map-controls.track-detail-panel {
+    padding-bottom: 20px;
+  }
+  .track-detail-panel .analysis-quality {
+    padding-bottom: 0;
+    border-bottom: 0;
+  }
+  .map-controls.track-list-panel {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    padding-bottom: 0;
+  }
+  .track-list-section,
+  .track-list-content {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+  }
+  .track-list-content > .map-track-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .track-list-content > :not(.map-track-list) {
+    flex-shrink: 0;
+  }
+}
+
+.visibility-loading-mask {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: rgb(255 255 255 / 85%);
+}
+.map-controls .list-visibility-button[aria-busy="true"] {
+  opacity: 1;
+}
+
+.filter-date-input {
+  position: relative;
+  margin-top: 8px;
+}
+.list-filter-dates .filter-date-input input {
+  margin-top: 0;
+}
+.filter-date-input[data-empty="true"]:not(:focus-within) input {
+  color: transparent;
+}
+.filter-date-input[data-empty="true"]:not(:focus-within)
+  input::-webkit-datetime-edit {
+  opacity: 0;
+}
+
+.list-location-filter {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.list-location-filter .filter-result {
+  flex: 1;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.track-list-status,
+.panel-loading {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  min-height: 180px;
+  color: var(--muted-foreground);
+}
+
+.track-list-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.track-list-footer > nav {
+  margin: 0 0 0 auto;
+}
+.page-selection {
+  flex-shrink: 0;
+  font-size: 12px;
+  white-space: nowrap;
+}

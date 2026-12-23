@@ -1,6 +1,9 @@
 import { Progress } from "../components/ui/progress.js";
 import { useState, useEffect } from "react";
-import { Button, Input, Select, Switch } from "../components/controls.js";
+import { Button } from "../components/controls/button.js";
+import { Input } from "../components/ui/input.js";
+import { Select } from "../components/controls/select.js";
+import { Switch } from "../components/ui/switch.js";
 import { localSize, type Store } from "../cache/local-store.js";
 import {
   preferences,

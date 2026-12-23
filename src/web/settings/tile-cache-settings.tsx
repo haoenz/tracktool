@@ -6,7 +6,8 @@ import {
   type TileCacheSettings,
 } from "../../shared/tile-cache.js";
 import { api } from "../api/api.js";
-import { Button, Input } from "../components/controls.js";
+import { Button } from "../components/controls/button.js";
+import { Input } from "../components/ui/input.js";
 
 export function TileCacheControl() {
   const [settings, setSettings] = useState<TileCacheSettings>();

@@ -34,8 +34,17 @@ else {
     "src/web/overview/overview-layer.ts",
     "src/web/analysis/analysis-layer.ts",
     "src/web/map/map.css",
-  ])
-    if (existsSync(file)) hash.update(await readFile(file, "utf8"));
+  ]) {
+    if (!existsSync(file)) continue;
+    const source = await readFile(file, "utf8");
+    hash.update(source);
+    // map.css lists the renderer styles in cascade order.
+    if (file.endsWith(".css"))
+      for (const match of source.matchAll(/^@import "(.+\.css)";/gm))
+        hash.update(
+          await readFile(path.resolve(path.dirname(file), match[1]!)),
+        );
+  }
   assets.renderer_sha256 = hash.digest("hex");
   await writeFile(
     path.join(output, "maps/data/assets.json"),

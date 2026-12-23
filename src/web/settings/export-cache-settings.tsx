@@ -6,7 +6,9 @@ import {
   ExportCacheCapacitySchema,
 } from "../../shared/collection-export.js";
 import { api } from "../api/api.js";
-import { Button, Input, Switch } from "../components/controls.js";
+import { Button } from "../components/controls/button.js";
+import { Input } from "../components/ui/input.js";
+import { Switch } from "../components/ui/switch.js";
 
 const path = "/api/settings/export-cache";
 const queryKey = ["settings", "export-cache"];

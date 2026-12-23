@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { useLoadingFeedback } from "./use-loading-feedback.js";
-import { Spin } from "./controls.js";
+import { Spin } from "./controls/layout.js";
 
 export function LoadingFeedback({
   active,

@@ -4,7 +4,9 @@ import { toast } from "sonner";
 import type { RollbackPreview } from "../../shared/archive-actions.js";
 import type { HistoryEvent } from "../../shared/track-edit.js";
 import { api, request } from "../api/api.js";
-import { Alert, Button, Modal } from "../components/controls.js";
+import { Alert } from "../components/controls/alert.js";
+import { Button } from "../components/controls/button.js";
+import { Modal } from "../components/controls/modal.js";
 import { downloadBlob } from "../lib/download.js";
 
 export function HistoryRollbackDialog({

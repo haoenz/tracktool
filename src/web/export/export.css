@@ -1,0 +1,64 @@
+.export-scope {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px 12px;
+  margin: 4px 0 20px;
+}
+.export-field {
+  display: grid;
+  grid-template-columns: minmax(4em, 1fr) max-content;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.875rem;
+}
+.lightweight-field > .settings-field-label,
+.export-field > .settings-field-label,
+.export-scope .settings-field-label {
+  margin: 0;
+}
+.export-scope p {
+  margin: 0;
+  font-size: 13px;
+  text-align: end;
+}
+.export-hint {
+  margin: 6px 0 0;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.export-cancel-selection {
+  grid-column: 1 / -1;
+  justify-self: end;
+  padding-inline: 0;
+  font-size: 12px;
+}
+.export-categories {
+  grid-template-columns: 4em minmax(0, 1fr);
+}
+.export-categories .ui-checkbox label {
+  margin: 0;
+  white-space: nowrap;
+}
+.export-actions {
+  margin: 16px 0 0;
+}
+@media (max-width: 700px) {
+  .export-panel:has(#collection-tolerance) .export-scope {
+    margin-bottom: 6px;
+  }
+  .export-options:has(#collection-tolerance) fieldset {
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .export-options:has(#collection-tolerance) .export-actions {
+    margin-top: 6px;
+  }
+  .export-options:has(#collection-tolerance) .export-hint {
+    margin-top: 0;
+  }
+}
+.export-actions > button {
+  min-height: 40px;
+}

@@ -1,0 +1,103 @@
+.track-row-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  padding: 4px 0;
+  cursor: pointer;
+  color: inherit;
+  min-height: 44px;
+}
+.track-row-name strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.track-distance {
+  flex-shrink: 0;
+  border-radius: 4px;
+  padding: 2px 6px;
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (min-width: 701px) {
+  .map-controls .overview-row > [data-slot="button"],
+  .map-controls .overview-row .ui-checkbox,
+  .track-row-name {
+    min-height: 36px;
+  }
+}
+.overview-row .ui-checkbox {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0;
+  flex: 0 0 44px;
+}
+.overview-row .track-row-visibility {
+  flex: 0 0 44px;
+  width: 44px;
+  padding: 0;
+  color: var(--muted-foreground);
+}
+.overview-row > .map-error {
+  flex-basis: 100%;
+}
+@media (min-width: 701px) and (hover: hover) and (pointer: fine) {
+  .track-row-visibility[aria-pressed="true"] {
+    opacity: 0;
+  }
+  .overview-row:hover .track-row-visibility,
+  .overview-row:focus-within .track-row-visibility {
+    opacity: 1;
+  }
+}
+:is(.overview-row, .drift-review) [data-slot="checkbox"] {
+  position: relative;
+}
+:is(.overview-row, .drift-review) [data-slot="checkbox"]::after {
+  content: "";
+  position: absolute;
+  inset: -14px;
+}
+@media (min-width: 701px) {
+  :is(.overview-row, .drift-review) [data-slot="checkbox"]::after {
+    inset: -10px;
+  }
+}
+.overview-row:hover:not(.selected) {
+  background: var(--accent);
+}
+.month-heading {
+  margin: 8px 0;
+  padding-inline: 4px;
+  color: var(--muted-foreground);
+}
+.batch-action-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.batch-action-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 4;
+  background: var(--background);
+  border-top: 1px solid var(--border);
+  padding: 10px 0;
+  flex-wrap: wrap;
+}
+.batch-action-bar > span {
+  flex: 1;
+  font-size: 12px;
+  white-space: nowrap;
+}

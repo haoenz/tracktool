@@ -1,0 +1,118 @@
+.track-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.track-tag {
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--muted);
+  color: var(--foreground);
+}
+.track-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+}
+.track-stats > div {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 4px;
+}
+.track-stats dt {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.track-stats .track-stat-duration {
+  text-align: right;
+}
+.track-stats dd {
+  margin: 0;
+  font-size: clamp(18px, 5vw, 24px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.5px;
+  overflow-wrap: anywhere;
+}
+.track-detail-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.track-locate-primary {
+  flex: 1;
+  margin-right: 8px;
+}
+.map-controls .track-detail-toolbar [data-size="icon"] {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+}
+.track-detail-links {
+  border-block: 1px solid var(--border);
+  padding-block: 8px;
+}
+.map-controls .track-detail-link {
+  width: 100%;
+  padding: 12px 8px;
+  gap: 12px;
+  text-align: left;
+  justify-content: flex-start;
+}
+.track-detail-link > span {
+  flex: 1;
+  min-width: 0;
+}
+.track-detail-link strong,
+.track-detail-link small {
+  display: block;
+}
+.track-detail-link small {
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted-foreground);
+}
+
+/* Track details: summary first, optional statistics and analysis below. */
+.track-stats {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.track-stats dd {
+  font-size: 22px;
+}
+.track-route {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 18px;
+}
+.track-route > strong {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.track-route .track-tag {
+  font-size: 13px;
+}
+.track-route-connector {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 2px;
+  color: var(--muted-foreground);
+}
+.track-route-connector .track-tag {
+  max-width: 100px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.track-route-same {
+  flex-wrap: wrap;
+}
+.track-route-same > strong {
+  flex: 0 1 auto;
+}

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { MapConfig } from "../../shared/map.js";
-import { Button } from "../components/controls.js";
+import { Button } from "../components/controls/button.js";
 import {
   activeVendor,
   basemapChoices,

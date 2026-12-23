@@ -34,7 +34,10 @@ import type {
 } from "../../shared/track-edit.js";
 import { AltitudePreviewTable } from "./altitude-preview-table.js";
 import { api, requestWorkTask, waitForWorkTask } from "../api/api.js";
-import { Alert, Button, Modal, Select } from "../components/controls.js";
+import { Alert } from "../components/controls/alert.js";
+import { Button } from "../components/controls/button.js";
+import { Modal } from "../components/controls/modal.js";
+import { Select } from "../components/controls/select.js";
 import { isRegisteredTag, TagPicker } from "../components/tag-picker.js";
 import {
   LoadingFeedback,

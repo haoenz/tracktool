@@ -1,0 +1,102 @@
+.sheet-handle {
+  display: none;
+}
+.upload-drop {
+  padding: 12px;
+  border: 1px dashed var(--ring);
+  border-radius: 8px;
+  margin: 12px 0;
+}
+.upload-drop input {
+  width: 100%;
+}
+.import-panel .ui-select {
+  width: 100%;
+}
+@media (max-width: 700px) {
+  .map-header {
+    top: 8px;
+    left: 8px;
+    max-width: calc(100% - 16px);
+    gap: 2px;
+  }
+  .map-header [data-slot="button"] {
+    min-height: 44px;
+    padding-inline: 8px;
+    font-size: 12px;
+  }
+  .map-controls {
+    top: auto;
+    bottom: max(24px, env(safe-area-inset-bottom));
+    left: 8px;
+    width: calc(100% - 16px);
+    max-width: none;
+    height: 48dvh;
+    transition: height 180ms ease-out;
+    scroll-padding-top: 100px;
+    max-height: calc(100dvh - 90px);
+    padding: 0 12px 24px;
+    border-radius: 16px 16px 8px 8px;
+  }
+  .map-app[data-sheet="full"] .map-controls {
+    height: calc(100dvh - 90px);
+  }
+  .sheet-handle {
+    display: flex;
+    position: sticky;
+    top: 0;
+    width: calc(100% + 24px);
+    height: 44px;
+    min-height: 44px;
+    margin: 0 -12px;
+    padding: 0;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    background: var(--background);
+    z-index: 12;
+    touch-action: none;
+    user-select: none;
+    cursor: grab;
+  }
+  .sheet-handle:active {
+    cursor: grabbing;
+  }
+  .sheet-handle-bar {
+    width: 36px;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--ring);
+  }
+  .map-controls[data-dragging="true"] {
+    transition: none;
+    overflow: hidden;
+    min-height: 0;
+    padding-bottom: 0;
+  }
+  .map-controls .panel-header {
+    touch-action: none;
+    user-select: none;
+  }
+  .map-controls .panel-header :is(button, a) {
+    touch-action: manipulation;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .map-controls {
+      transition: none;
+    }
+  }
+  .map-feedback {
+    top: 8px;
+    right: max(8px, env(safe-area-inset-right));
+    max-width: 42%;
+  }
+  .map-errors {
+    bottom: 28px;
+    right: 8px;
+    max-width: calc(100% - 16px);
+  }
+  .map-stage {
+    min-height: 0;
+  }
+}

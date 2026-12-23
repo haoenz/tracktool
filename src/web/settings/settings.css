@@ -1,0 +1,76 @@
+.settings-error {
+  margin: 4px 0 0;
+  color: var(--destructive);
+  font-size: 12px;
+  line-height: 1.5;
+}
+.settings-group {
+  min-width: 0;
+  margin: 14px 0 0;
+  padding: 0;
+  border: 0;
+}
+.settings-group > legend {
+  margin-bottom: 6px;
+  padding: 0;
+}
+.settings-group > legend,
+.settings-field-label,
+.print-panel > label,
+.list-filter-fields label,
+.list-location-filter .filter-category {
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 600;
+}
+/* Second level: categories indented under the "常用信息" heading. */
+.settings-subgroup {
+  margin: 14px 0 0 10px;
+}
+.settings-subgroup > legend {
+  margin-bottom: 4px;
+  padding: 0;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.settings-choice-label {
+  margin: 0;
+}
+.settings-choice-label,
+.settings-layer-name,
+.settings-layer-options > label,
+.export-categories .ui-checkbox label {
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 400;
+}
+.settings-subgroup .settings-feature {
+  padding-left: 6px;
+}
+.settings-track-fields {
+  display: grid;
+  gap: 12px;
+  margin-left: 10px;
+}
+.settings-track-fields label {
+  margin: 0;
+}
+.settings-track-column-label {
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 400;
+}
+.settings-content-row {
+  min-width: 0;
+  margin-top: 12px;
+}
+.settings-content-row > label {
+  display: block;
+  margin-bottom: 4px;
+}
+.settings-field-label {
+  display: block;
+  margin-bottom: 6px;
+}

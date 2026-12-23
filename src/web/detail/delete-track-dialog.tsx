@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Alert, Button } from "../components/controls.js";
+import { Alert } from "../components/controls/alert.js";
+import { Button } from "../components/controls/button.js";
 import {
   Dialog,
   DialogContent,

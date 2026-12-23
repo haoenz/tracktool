@@ -1,0 +1,22 @@
+.map-stage .map-frame {
+  box-shadow: none;
+}
+.map-stage.print {
+  align-items: safe center;
+  justify-content: safe center;
+}
+.map-stage.print .frame-holder::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  outline: 1px solid color-mix(in srgb, var(--foreground) 55%, transparent);
+  box-shadow: 0 0 0 100vmax color-mix(in srgb, #0f172a 18%, transparent);
+  pointer-events: none;
+}
+.map-stage.print .frame-holder[data-frame-hidden="true"]::before {
+  display: none;
+}
+.map-stage.print[data-locked="true"] .maplibregl-canvas-container {
+  cursor: default;
+}

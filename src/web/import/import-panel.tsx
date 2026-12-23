@@ -12,7 +12,9 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { Alert, Button, Input } from "../components/controls.js";
+import { Alert } from "../components/controls/alert.js";
+import { Button } from "../components/controls/button.js";
+import { Input } from "../components/ui/input.js";
 import { ImportTagPicker } from "../components/import-tag-picker.js";
 import { isRegisteredTag } from "../components/tag-picker.js";
 import {

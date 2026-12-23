@@ -1,5 +1,5 @@
 import { ChevronRight, History, SlidersHorizontal } from "lucide-react";
-import { Button } from "../components/controls.js";
+import { Button } from "../components/controls/button.js";
 
 export type DetailView = "display" | "history";
 

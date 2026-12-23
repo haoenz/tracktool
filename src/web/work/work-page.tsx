@@ -11,7 +11,7 @@ import {
   requestWorkTask,
   waitForWorkTask,
 } from "../api/api.js";
-import { Alert } from "../components/controls.js";
+import { Alert } from "../components/controls/alert.js";
 import { PrepareExport } from "../export/prepare-export.js";
 import { ExportOptions } from "../export/export-panel.js";
 import { ImportPanel } from "../import/import-panel.js";

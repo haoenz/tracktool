@@ -1,0 +1,211 @@
+/* Map workspace, renderer frame, and a single responsive panel layout. */
+@font-face {
+  font-family: MapNoto;
+  src: url("/static/vendor/NotoSansCJKsc-Regular.otf") format("opentype");
+  font-display: block;
+}
+.map-controls h2 {
+  font-size: 16px;
+  margin: 16px 0 8px;
+}
+.map-controls label {
+  display: block;
+  margin: 10px 0 4px;
+}
+.map-controls .ui-select {
+  width: 100%;
+}
+.map-controls .ui-number {
+  width: 100%;
+}
+.map-track-list label {
+  margin: 6px 0;
+  overflow-wrap: anywhere;
+}
+.map-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+.ui-number-error {
+  display: block;
+  flex-basis: 100%;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--destructive);
+  overflow-wrap: anywhere;
+}
+.settings-inline-opacity {
+  flex-wrap: wrap;
+}
+.map-stage {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.frame-holder {
+  position: relative;
+  flex: none;
+}
+.map-frame {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: top left;
+  background: #eeeae2;
+  box-shadow: 0 2px 24px #26364a28;
+}
+.map-frame .map {
+  position: absolute;
+  inset: 0;
+}
+.map-frame .overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+}
+.map-frame .credit {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  padding: 4px 10px;
+  background: #fffc;
+  color: #172b3d;
+  font:
+    11px/1.4 system-ui,
+    sans-serif;
+  z-index: 3;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.map-frame .credit a {
+  color: inherit;
+  text-decoration: none;
+}
+.map-frame.staging {
+  opacity: 0;
+  pointer-events: none;
+}
+.map-error {
+  color: var(--destructive);
+}
+.map-app .ui-alert {
+  margin: 8px 0;
+}
+.render-page {
+  margin: 0;
+  overflow: hidden;
+  background: var(--background);
+}
+.render-page .map-frame {
+  box-shadow: none;
+}
+.map-app {
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--workspace);
+  color: var(--foreground);
+  position: relative;
+  overflow: hidden;
+}
+.map-content {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  position: absolute;
+  inset: 0;
+}
+.map-header h1 {
+  font-size: 16px;
+  margin: 0;
+}
+.map-controls[hidden],
+.map-controls [hidden] {
+  display: none !important;
+}
+.map-controls section > h2 {
+  font-size: 13px;
+  color: var(--muted-foreground);
+}
+.map-controls :is(.track-editor, .track-history) {
+  margin: 0;
+  padding: 0;
+}
+.map-controls .ui-card {
+  margin-bottom: 16px;
+}
+.map-controls [data-slot="card-content"] {
+  padding: 14px;
+}
+.map-controls :is(.track-editor, .track-history) .ui-typography {
+  font-size: 13px;
+}
+.map-controls .settings-panel .ui-descriptions {
+  font-size: 13px;
+}
+.map-stage.browsing .map-frame {
+  box-shadow: none;
+}
+.viewport-credit {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  max-width: 100%;
+  z-index: 3;
+  background: color-mix(in oklch, var(--background) 85%, transparent);
+  color: var(--foreground);
+  font:
+    10px/1.4 system-ui,
+    sans-serif;
+  text-align: right;
+}
+.viewport-credit .credit {
+  padding: 2px 6px;
+  overflow-wrap: anywhere;
+}
+.viewport-credit a {
+  color: inherit;
+  text-decoration: none;
+}
+.map-location-control {
+  position: absolute;
+  right: max(16px, env(safe-area-inset-right));
+  bottom: max(32px, env(safe-area-inset-bottom));
+  z-index: 4;
+}
+.map-location-button {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--background);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--foreground) 15%, transparent);
+}
+.map-location-marker {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  background: #1677ff;
+  box-shadow:
+    0 0 0 7px #1677ff30,
+    0 1px 5px #0005;
+  pointer-events: none;
+}
+.overview-hint {
+  color: var(--muted-foreground);
+  font-size: 12px;
+  line-height: 1.5;
+}

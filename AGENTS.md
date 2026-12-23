@@ -67,7 +67,7 @@ src/drawing         网页与服务端 PNG 渲染共用的绘制代码
 - 错误统一走 `src/domain/errors.ts` 的 `AppError` 与错误码；退出码约定：0 成功、1 输入错误、2 外部工具/API 失败、3 部分失败、130 用户取消。
 - 时间与坐标保持精度：时间为整数微秒，坐标为 WGS84，不要在中间层转成毫秒或浮点时间戳；显示坐标系转换与底图相关，改动时同时检查 GCJ02 和跨日期变更线。
 - 归档删除、恢复是不可逆操作。测试必须使用临时目录/临时库，不能对用户归档执行删除或写入。
-- 网页 UI 复用 `src/web/components/ui` 的 shadcn 基础组件和 `src/web/components/controls.tsx` 的组合控件；主题变量在 `src/web/style.css`。保持键盘可操作、中文标签和移动端底部面板行为一致，不要另起一套视觉体系。
+- 网页 UI 复用 `src/web/components/ui` 的 shadcn 基础组件和 `src/web/components/controls/` 的组合控件；主题变量在 `src/web/style.css`。保持键盘可操作、中文标签和移动端底部面板行为一致，不要另起一套视觉体系。
 - 新增依赖前确认它属于哪一层；浏览器依赖不能进 `services`/`infrastructure` 的公共路径。
 
 ## 测试

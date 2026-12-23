@@ -1,5 +1,5 @@
 import { Download, Ellipsis, LocateFixed, Pencil, Trash2 } from "lucide-react";
-import { Button } from "../components/controls.js";
+import { Button } from "../components/controls/button.js";
 import { VisibilityIcon } from "../components/visibility-icon.js";
 import {
   Popover,

@@ -1,5 +1,6 @@
 import type { OverviewEntry } from "../../shared/overview.js";
-import { Button, Checkbox } from "../components/controls.js";
+import { Button } from "../components/controls/button.js";
+import { Checkbox } from "../components/controls/checkbox.js";
 import { VisibilityIcon } from "../components/visibility-icon.js";
 
 /** One library row: name, distance, batch checkbox or visibility toggle. */

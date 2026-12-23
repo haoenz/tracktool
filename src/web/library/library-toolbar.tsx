@@ -10,7 +10,9 @@ import {
   SquareCheck,
   SquareMinus,
 } from "lucide-react";
-import { Button, Input, RadioGroup } from "../components/controls.js";
+import { Button } from "../components/controls/button.js";
+import { Input } from "../components/ui/input.js";
+import { RadioGroup } from "../components/controls/radio-group.js";
 import {
   Popover,
   PopoverContent,

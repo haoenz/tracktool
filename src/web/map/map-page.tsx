@@ -42,7 +42,11 @@ import { api, request } from "../api/api.js";
 import appIcon from "../app-icon.svg";
 import { basemapLabel } from "../settings/basemap-catalog.js";
 import { BasemapPicker } from "../settings/basemap-picker.js";
-import { Alert, Button, Input, Modal, Select } from "../components/controls.js";
+import { Alert } from "../components/controls/alert.js";
+import { Button } from "../components/controls/button.js";
+import { Input } from "../components/ui/input.js";
+import { Modal } from "../components/controls/modal.js";
+import { Select } from "../components/controls/select.js";
 import { PanelHeader } from "../components/panel-header.js";
 import { PanelLoading } from "../components/panel-loading.js";
 import {

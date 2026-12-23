@@ -89,7 +89,7 @@ Node 程序可用 `readTrackData` 读取 KML，或用 `openArchive` 读取 SQLit
 
 ## 开发与验收
 
-网页 UI 使用 shadcn/ui（Radix 基础组件）与 Tailwind CSS。基础组件源码在 `src/web/components/ui`，搜索多选、任务表格等应用组合在 `src/web/components/controls.tsx`，主题变量在 `src/web/style.css`；组件配置见 `components.json`。新增控件优先复用这些组件，保持键盘交互、中文标签和移动端布局一致。组件来源与许可见 `THIRD_PARTY_NOTICES.md`。
+网页 UI 使用 shadcn/ui（Radix 基础组件）与 Tailwind CSS。基础组件源码在 `src/web/components/ui`，搜索多选、分页等应用组合在 `src/web/components/controls/`，主题变量在 `src/web/style.css`；组件配置见 `components.json`。新增控件优先复用这些组件，保持键盘交互、中文标签和移动端布局一致。组件来源与许可见 `THIRD_PARTY_NOTICES.md`。
 
 开发网页界面时运行：
 

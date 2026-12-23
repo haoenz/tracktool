@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Eye, EyeOff, LocateFixed, Plus, X } from "lucide-react";
-import { Button, Select } from "../components/controls.js";
+import { Button } from "../components/controls/button.js";
+import { Select } from "../components/controls/select.js";
 import type {
   DrawLine,
   EditGeometry,

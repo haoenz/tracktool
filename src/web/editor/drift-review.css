@@ -1,0 +1,26 @@
+.drift-review {
+  container-type: inline-size;
+  width: 400px;
+  max-width: 100%;
+}
+.drift-review .drift-columns {
+  display: grid;
+  grid-template-columns: 1rem minmax(0, 1fr);
+  gap: 2px 8px;
+  padding: 6px 12px 6px 0;
+  overflow-wrap: anywhere;
+}
+.drift-review .drift-wide {
+  display: none;
+}
+@container (min-width: 370px) {
+  .drift-review .drift-columns {
+    grid-template-columns: 1rem minmax(0, 1fr) 5rem 3rem;
+  }
+  .drift-review .drift-wide {
+    display: block;
+  }
+  .drift-review .drift-compact {
+    display: none;
+  }
+}

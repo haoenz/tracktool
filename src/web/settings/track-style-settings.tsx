@@ -10,13 +10,11 @@ import {
   TRACK_STYLES,
 } from "../../shared/track-style.js";
 import type { MapState } from "../../shared/map-state.js";
-import {
-  Button,
-  Input,
-  InputNumber,
-  Select,
-  Switch,
-} from "../components/controls.js";
+import { Button } from "../components/controls/button.js";
+import { Input } from "../components/ui/input.js";
+import { InputNumber } from "../components/controls/input-number.js";
+import { Select } from "../components/controls/select.js";
+import { Switch } from "../components/ui/switch.js";
 
 function WidthControl({
   label,

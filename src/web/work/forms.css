@@ -1,0 +1,15 @@
+.wrap-path,
+.ui-descriptions dd {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+details {
+  margin: 16px 0;
+}
+summary {
+  cursor: pointer;
+  color: var(--primary);
+}
+input[type="file"] {
+  max-width: 100%;
+}

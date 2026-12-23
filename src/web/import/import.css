@@ -1,0 +1,297 @@
+/* Upload rows keep their layout as progress changes. */
+.import-panel {
+  padding: 0.75rem 0 0;
+}
+.import-dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  min-height: 220px;
+  padding: 1.5rem;
+  border: 1px dashed var(--border);
+  border-radius: 0.75rem;
+  background: var(--muted);
+  text-align: center;
+  transition:
+    border-color 0.15s,
+    background-color 0.15s;
+}
+.import-dropzone.dragging {
+  border-color: var(--primary);
+  background: var(--accent);
+}
+.import-dropzone[aria-disabled="true"] {
+  opacity: 0.6;
+}
+.import-dropzone > div {
+  display: grid;
+  gap: 0.35rem;
+}
+.import-dropzone span {
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+}
+.import-upload-icon {
+  width: 28px;
+  height: 28px;
+  color: var(--muted-foreground);
+}
+.import-dropzone.compact {
+  min-height: 0;
+  padding: 0.85rem;
+  flex-direction: row;
+  gap: 0.65rem;
+  text-align: left;
+}
+.import-dropzone.compact > div {
+  flex: 1;
+  min-width: 0;
+}
+.import-dropzone.compact strong {
+  font-size: 0.85rem;
+}
+.import-summary {
+  display: flex;
+  justify-content: flex-end;
+  text-align: right;
+  align-items: center;
+  width: 100%;
+  gap: 0.5rem;
+  color: var(--muted-foreground);
+  font-size: 0.8rem;
+}
+.import-summary p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+.import-summary button {
+  flex-shrink: 0;
+}
+.import-files {
+  margin-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+.import-file {
+  padding: 0.85rem 0;
+  border-bottom: 1px solid var(--border);
+  min-width: 0;
+}
+.import-file-main {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+.import-state-icon {
+  flex: none;
+  color: var(--muted-foreground);
+}
+.import-state-icon svg {
+  width: 18px;
+  height: 18px;
+}
+.import-file[data-stage="done"] .import-state-icon {
+  color: var(--primary);
+}
+.import-file[data-stage="error"] .import-state-icon,
+.import-file[data-stage="uncertain"] .import-state-icon {
+  color: var(--destructive);
+}
+.import-file-info {
+  flex: 1;
+  min-width: 0;
+}
+.import-file-info strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85rem;
+  font-weight: 500;
+}
+.import-file-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  margin-top: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+}
+.import-category {
+  padding: 0 0.35rem;
+  background: var(--muted);
+  border-radius: 0.25rem;
+}
+.import-row-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 0.15rem;
+}
+.import-options-dialog {
+  width: min(520px, calc(100vw - 32px));
+  max-width: 520px;
+  max-height: calc(100dvh - 48px);
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+.import-options-header {
+  flex-shrink: 0;
+  padding: 24px 48px 16px 24px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.import-options-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0 24px;
+}
+.import-options-dialog .import-options-actions {
+  flex-shrink: 0;
+  padding: 16px 24px;
+  border-top: 1px solid var(--border);
+}
+@media (max-width: 639px) {
+  .import-options-dialog {
+    top: auto;
+    bottom: 0;
+    left: 0;
+    width: 100%;
+    max-width: none;
+    max-height: calc(100dvh - 24px);
+    border-radius: 16px 16px 0 0;
+    animation: none;
+  }
+  .import-options-header {
+    padding: 20px 48px 12px 20px;
+  }
+  .import-options-body {
+    padding: 0 20px;
+  }
+  .import-options-dialog .import-options-actions {
+    padding: 16px 20px max(16px, env(safe-area-inset-bottom));
+  }
+}
+.import-options-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.import-file-options {
+  display: grid;
+  gap: 0.75rem;
+  margin: 0.75rem 0;
+}
+.import-file-options label {
+  display: grid;
+  gap: 0.35rem;
+  min-width: 0;
+  font-size: 0.8rem;
+}
+.import-file-options input {
+  width: 100%;
+  min-width: 0;
+}
+.tag-picker {
+  display: grid;
+  gap: 0.6rem;
+  min-width: 0;
+}
+.tag-picker legend {
+  margin-bottom: 0.35rem;
+  font-size: 0.8rem;
+}
+.tag-picker-missing {
+  color: var(--destructive);
+}
+.tag-picker-note {
+  font-size: 0.75rem;
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+.tag-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+.tag-picker-grid button {
+  height: auto;
+  min-height: 2.75rem;
+  padding: 0.5rem;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.tag-picker-grid button[aria-pressed="true"] {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.import-file-error {
+  margin: 0.75rem 0;
+  overflow-wrap: anywhere;
+  color: var(--destructive);
+  font-size: 0.8rem;
+}
+.import-file-error p + p {
+  margin-top: 0.35rem;
+}
+.import-progress {
+  display: block;
+  width: 100%;
+  height: 3px;
+  margin-top: 0.65rem;
+  border: 0;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--muted);
+  accent-color: var(--primary);
+}
+.import-progress::-webkit-progress-bar {
+  background: var(--muted);
+}
+.import-progress::-webkit-progress-value {
+  background: var(--primary);
+}
+.import-progress::-moz-progress-bar {
+  background: var(--primary);
+}
+.import-actions {
+  padding: 0.85rem 0 0;
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+.import-actions > p {
+  flex-basis: 100%;
+  margin: 0 0 0.25rem;
+  font-size: 0.85rem;
+}
+@media (prefers-reduced-motion: reduce) {
+  .import-dropzone {
+    transition: none;
+  }
+  .import-state-icon .animate-spin {
+    animation: none;
+  }
+}
+
+@media (min-width: 701px) {
+  .import-panel[data-empty="true"] .import-dropzone {
+    min-height: 0;
+    padding: 1rem;
+    flex-direction: row;
+    gap: 0.75rem;
+    text-align: left;
+  }
+  .import-panel[data-empty="true"] .import-dropzone > div {
+    flex: 1;
+    min-width: 0;
+  }
+}
