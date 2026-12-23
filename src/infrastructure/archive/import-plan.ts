@@ -4,19 +4,11 @@ import path from "node:path";
 import type { ArchiveInput } from "../../domain/archive.js";
 import { AppError } from "../../domain/errors.js";
 import { MAX_KML_BYTES } from "../../domain/trackdata.js";
-import type { ImportDuplicate } from "../../shared/work.js";
+import type { Decision, PreviewTag } from "../../services/import-batch.js";
 import { digest } from "../durable-files.js";
 import { trackFingerprint } from "../xml/track-fingerprint.js";
 import { rawObject } from "./database.js";
-
-export type Decision =
-  | { status: "new" | "conflict"; reason: string }
-  | {
-      status: "duplicate";
-      reason: string;
-      duplicate: ImportDuplicate;
-      match: { id: string; active: boolean } | { index: number };
-    };
+export type { Decision, PreviewTag } from "../../services/import-batch.js";
 
 type Version = {
   id: string;
@@ -27,8 +19,6 @@ type Version = {
   is_current: number;
   has_multiple_versions: number;
 };
-
-export type PreviewTag = { path: string; tag: string; sha256: string };
 
 export function readPushSource(source: string, sha256: string) {
   const stat = lstatSync(source);
