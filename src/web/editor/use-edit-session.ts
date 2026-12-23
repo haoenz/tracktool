@@ -17,12 +17,18 @@ import type { EditorProps, EditorView } from "./editor-types.js";
 import { reference } from "./edit-reference.js";
 import type { EditDraft } from "./use-edit-draft.js";
 
-async function detail(id: string) {
-  let value = await api<TrackDetail>(`/api/tracks/${encodeURIComponent(id)}`);
+async function detail(id: string, signal: AbortSignal) {
+  let value = await api<TrackDetail>(
+    `/api/tracks/${encodeURIComponent(id)}`,
+    undefined,
+    signal,
+  );
   const segments = [...value.segments];
   while (value.next_cursor !== null) {
     const next = await api<TrackDetail>(
       `/api/tracks/${encodeURIComponent(id)}?cursor=${value.next_cursor}`,
+      undefined,
+      signal,
     );
     if (next.entry.generation !== value.entry.generation)
       throw new Error("读取期间轨迹已变化，请刷新");
@@ -76,9 +82,11 @@ export function useEditSession(
   const target = useEditSnapshot(entryId, detail, visible);
   const tagData = useQuery({
     queryKey: ["track-tag", entryId, target.data?.entry.version_id],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api<{ tag: string }>(
         `/api/tracks/${entryId}/tag?version_id=${target.data!.entry.version_id}`,
+        undefined,
+        signal,
       ),
     enabled: visible && mode === "set_tag" && !!target.data,
   });
@@ -91,9 +99,11 @@ export function useEditSession(
       geometryRef?.version_id,
       geometryRef?.presentation_id,
     ],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api<EditGeometry>(
         `/api/tracks/${entryId}/geometry?${new URLSearchParams({ raw: "true", version_id: geometryRef!.version_id, presentation_id: geometryRef!.presentation_id })}`,
+        undefined,
+        signal,
       ),
     enabled: visible && !!geometryRef && (view !== "history" || !!preview),
   });
@@ -109,17 +119,21 @@ export function useEditSession(
   });
   const resultGeometry = useQuery({
     queryKey: ["edit-geometry", preview?.preview_id, outputIndex, showBefore],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api<EditGeometry>(
         `/api/tracks/edit-previews/${preview!.preview_id}/geometry?index=${outputIndex}&before=${showBefore}`,
+        undefined,
+        signal,
       ),
     enabled: !!preview,
   });
   const altitudeResult = useQuery({
     queryKey: ["edit-altitude", preview?.preview_id, outputIndex],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api<AltitudePreview>(
         `/api/tracks/edit-previews/${preview!.preview_id}/altitude?index=${outputIndex}`,
+        undefined,
+        signal,
       ),
     enabled: !!preview && preview.operation.kind === "fill_altitude",
   });
@@ -267,6 +281,7 @@ export function useEditSession(
   }
 
   return {
+    visible,
     entryId,
     error,
     setError,

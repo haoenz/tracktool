@@ -12,21 +12,30 @@ export async function detectTrackSegment(
   xml: XmlPort,
   input: SegmentInput,
   request: DetectionRequest,
+  signal?: AbortSignal,
 ) {
   if (request.kind === "drift") {
-    const result = await xml.run(input.raw, {
-      kind: "drift",
-      segments: input.segments,
-      segment_id: request.segment_id,
-      options: request.options,
-    });
+    const result = await xml.run(
+      input.raw,
+      {
+        kind: "drift",
+        segments: input.segments,
+        segment_id: request.segment_id,
+        options: request.options,
+      },
+      signal,
+    );
     return { ranges: result.drift! };
   }
   const data = (
-    await xml.run(input.raw, {
-      kind: "tracks",
-      source: "detect",
-    })
+    await xml.run(
+      input.raw,
+      {
+        kind: "tracks",
+        source: "detect",
+      },
+      signal,
+    )
   ).tracks!;
   const segment = bindSegments(data, input.segments).find(
     (s) => s.segment_id === request.segment_id,

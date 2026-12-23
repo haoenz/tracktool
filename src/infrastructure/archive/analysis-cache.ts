@@ -1,3 +1,4 @@
+import { SharedReads } from "../shared-reads.js";
 import {
   summarySchema,
   profileSchema,
@@ -71,15 +72,9 @@ type Row = {
   profile_codec: string;
   profile_raw_size: number;
 };
-type Pending = {
-  promise: Promise<TrackAnalysis>;
-  controller: AbortController;
-  users: number;
-};
-
 /** Persistent, rebuildable analysis. The worker pool owns CPU limits; reads never upgrade a database. */
 export class TrackAnalysisCache {
-  private pending = new Map<string, Pending>();
+  private readonly pending = new SharedReads<TrackAnalysis>();
   constructor(
     private workers: XmlPort,
     private key: AnalysisCacheKey = CURRENT_ANALYSIS_KEY,
@@ -139,55 +134,9 @@ export class TrackAnalysisCache {
     });
     if (cached) return cached;
     const identity = JSON.stringify([file, ...args, viewport, speedMode]);
-    let job = this.pending.get(identity);
-    if (!job || job.controller.signal.aborted) {
-      const controller = new AbortController();
-      const fresh: Pending = {
-        controller,
-        users: 0,
-        promise: this.compute(
-          file,
-          entryId,
-          sha256,
-          controller.signal,
-          viewport,
-          speedMode,
-        ),
-      };
-      this.pending.set(identity, fresh);
-      // Install both handlers so a fully cancelled request cannot leave an unhandled rejection.
-      const remove = () => {
-        if (this.pending.get(identity) === fresh) this.pending.delete(identity);
-      };
-      void fresh.promise.then(remove, remove);
-      job = fresh;
-    }
-    return this.subscribe(job, signal);
-  }
-
-  private subscribe(
-    job: Pending,
-    signal?: AbortSignal,
-  ): Promise<TrackAnalysis> {
-    job.users++;
-    return new Promise((resolve, reject) => {
-      let done = false;
-      const finish = (error?: unknown, result?: TrackAnalysis) => {
-        if (done) return;
-        done = true;
-        signal?.removeEventListener("abort", abort);
-        if (--job.users === 0) job.controller.abort();
-        if (error) reject(error);
-        else resolve(result!);
-      };
-      const abort = () => finish(new AppError("CANCELLED", "操作已取消"));
-      signal?.addEventListener("abort", abort, { once: true });
-      if (signal?.aborted) abort();
-      void job.promise.then(
-        (result) => finish(undefined, result),
-        (error) => finish(error),
-      );
-    });
+    return this.pending.run(identity, signal, (shared) =>
+      this.compute(file, entryId, sha256, shared, viewport, speedMode),
+    );
   }
 
   private async compute(

@@ -1,3 +1,4 @@
+import { useEditorRead } from "../use-editor-read.js";
 import {
   Check,
   CircleAlert,
@@ -63,6 +64,14 @@ export function DrawingPanel({
     setImportDragging(false);
     setError("");
   }
+  const readLine = useEditorRead(
+    JSON.stringify([
+      session.visible,
+      session.entryId,
+      d?.entry.generation,
+      draft.drawMethod,
+    ]),
+  );
   function acceptImport(file: File) {
     if (busy || active || preview) return;
     setDrawing([]);
@@ -73,11 +82,18 @@ export function DrawingPanel({
       if (!/\.kml$/i.test(file.name)) throw new Error("请选择 KML 文件。");
       if (file.size > 8 * 1024 * 1024)
         throw new Error("KML 文件不能超过 8 MiB");
-      const kml = await file.text();
-      const result = await api<{ coordinates: [number, number][] }>(
-        "/api/tracks/import-line",
-        { kml },
-      );
+      const imported = await readLine(async (signal) => {
+        const kml = await file.text();
+        signal.throwIfAborted();
+        const result = await api<{ coordinates: [number, number][] }>(
+          "/api/tracks/import-line",
+          { kml },
+          signal,
+        );
+        return { kml, result };
+      });
+      if (!imported) return;
+      const { kml, result } = imported;
       setImportKml(kml);
       setDrawing(result.coordinates.map(([x, y]) => [x, y]));
       workspace.fit(

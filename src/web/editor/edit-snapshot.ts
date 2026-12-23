@@ -5,12 +5,12 @@ import type { TrackDetail } from "../../shared/track-edit.js";
 /** An edit must keep the version the user saw, even when another panel updates the cache. */
 export function useEditSnapshot(
   id: string,
-  read: (id: string) => Promise<TrackDetail>,
+  read: (id: string, signal: AbortSignal) => Promise<TrackDetail>,
   enabled = true,
 ) {
   const query = useQuery({
     queryKey: ["track-detail", id],
-    queryFn: () => read(id),
+    queryFn: ({ signal }) => read(id, signal),
     enabled: enabled && !!id,
     staleTime: Infinity,
     refetchOnWindowFocus: false,

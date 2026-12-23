@@ -245,8 +245,21 @@ export class ArchiveClient implements MapStore {
   readObject(path: string, sha256: string, signal?: AbortSignal) {
     return this.call<Uint8Array>({ op: "raw", path, sha256 }, signal);
   }
-  trackDetail(...detail: Parameters<typeof trackDetail>) {
-    return this.call<TrackDetail>({ op: "track-detail", detail });
+  trackDetail(
+    path: string,
+    entry: string,
+    version?: string,
+    presentation?: string,
+    cursor?: number,
+    signal?: AbortSignal,
+  ) {
+    return this.call<TrackDetail>(
+      {
+        op: "track-detail",
+        detail: [path, entry, version, presentation, cursor],
+      },
+      signal,
+    );
   }
   previewRollback(path: string, entryId: string, operationId: string) {
     return this.call<RollbackPreview>({

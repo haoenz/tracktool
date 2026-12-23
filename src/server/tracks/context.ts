@@ -1,3 +1,4 @@
+import type { FastifyReply } from "fastify";
 import { z } from "zod";
 import type { TrackAnalysisCache } from "../../infrastructure/archive/analysis-cache.js";
 import type { ArchiveClient } from "../../infrastructure/archive/client.js";
@@ -24,4 +25,15 @@ export interface TrackRouteContext {
   archive: ArchiveClient;
   analysisCache: TrackAnalysisCache;
   analysisWorkers: XmlPort;
+}
+
+/** Only read-only handlers may tie work to the lifetime of an HTTP response. */
+export function readSignal(reply: FastifyReply) {
+  const controller = new AbortController();
+  const cancel = () => {
+    if (!reply.raw.writableFinished) controller.abort();
+  };
+  if (reply.raw.destroyed) cancel();
+  else reply.raw.once("close", cancel);
+  return controller.signal;
 }

@@ -63,9 +63,11 @@ export function TrackHistory({
     [confirmError, setConfirmError] = useState("");
   const history = useQuery({
     queryKey: ["track-history", entryId, "timeline", cursor],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api<{ events: HistoryEvent[]; next_cursor: number | null }>(
         `/api/tracks/${entryId}/history?cursor=${cursor}`,
+        undefined,
+        signal,
       ),
   });
   const selected =
@@ -77,9 +79,11 @@ export function TrackHistory({
       selected?.after.version_id,
       selected?.after.presentation_id,
     ],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api<EditGeometry>(
         `/api/tracks/${entryId}/geometry?${new URLSearchParams({ version_id: selected!.after.version_id, presentation_id: selected!.after.presentation_id })}`,
+        undefined,
+        signal,
       ),
     enabled: !!selected && active,
     placeholderData: keepPreviousData,

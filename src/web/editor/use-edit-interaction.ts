@@ -1,3 +1,4 @@
+import { useEditorRead } from "./use-editor-read.js";
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { nearestPoint } from "../../shared/edit-map.js";
@@ -154,23 +155,41 @@ export function useEditInteraction(
       }
     }
   }
+  const readDetection = useEditorRead(
+    JSON.stringify([
+      session.visible,
+      view,
+      entryId,
+      d?.entry.generation,
+      mode,
+      segmentId,
+      sensitiveGaps,
+    ]),
+  );
   async function detect() {
     if (!d) return;
     if (mode === "prune") clearSelection();
-    const result = await api<{
-      after_point_indices?: number[];
-      candidates?: GapCandidate[];
-      ranges?: PointRange[];
-    }>("/api/tracks/detect", {
-      archive_id: d.archive_id,
-      target: reference(d.entry),
-      segment_id: segmentId,
-      kind: mode === "prune" ? "drift" : "gaps",
-      options:
-        mode === "split_segment" && sensitiveGaps
-          ? GAP_DETECTION_THRESHOLDS.sensitive
-          : {},
-    });
+    const result = await readDetection((signal) =>
+      api<{
+        after_point_indices?: number[];
+        candidates?: GapCandidate[];
+        ranges?: PointRange[];
+      }>(
+        "/api/tracks/detect",
+        {
+          archive_id: d.archive_id,
+          target: reference(d.entry),
+          segment_id: segmentId,
+          kind: mode === "prune" ? "drift" : "gaps",
+          options:
+            mode === "split_segment" && sensitiveGaps
+              ? GAP_DETECTION_THRESHOLDS.sensitive
+              : {},
+        },
+        signal,
+      ),
+    );
+    if (!result) return;
     if (mode === "split_segment") {
       const added = [...new Set(result.after_point_indices ?? [])].filter(
         (point) => !breakpoints.has(point),

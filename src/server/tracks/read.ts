@@ -3,7 +3,13 @@ import { z } from "zod";
 import { downloadBytes } from "../../infrastructure/archive/download.js";
 import { exportSelectedOriginals } from "../../infrastructure/archive/selected-export.js";
 import { trackCatalog } from "../../infrastructure/archive/track-reader.js";
-import { id, page, entryParams, type TrackRouteContext } from "./context.js";
+import {
+  id,
+  page,
+  entryParams,
+  readSignal,
+  type TrackRouteContext,
+} from "./context.js";
 
 export function readRoutes(
   app: FastifyInstance,
@@ -28,7 +34,8 @@ export function readRoutes(
       .parse(req.query);
     return trackCatalog((await get()).file, q.search, q.cursor);
   });
-  app.get("/api/tracks/:entryId", async (req) => {
+  app.get("/api/tracks/:entryId", async (req, reply) => {
+    const signal = readSignal(reply);
     const p = entryParams.parse(req.params);
     const q = page.parse(req.query);
     return archive.trackDetail(
@@ -37,6 +44,7 @@ export function readRoutes(
       undefined,
       undefined,
       q.cursor,
+      signal,
     );
   });
   app.get("/api/tracks/:entryId/download", async (req, reply) => {

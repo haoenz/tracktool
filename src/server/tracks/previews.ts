@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { AppError } from "../../domain/errors.js";
 import { EditApplySchema, EditRequestSchema } from "../../shared/track-edit.js";
-import type { TrackRouteContext } from "./context.js";
+import { readSignal, type TrackRouteContext } from "./context.js";
 
 const previewParams = z.object({ previewId: z.string().uuid() });
 const previewQuery = z.object({
@@ -34,28 +34,36 @@ export function previewsRoutes(
       { edits, file } = await get();
     return edits.get(file, p.previewId);
   });
-  app.get("/api/tracks/edit-previews/:previewId/geometry", async (req) => {
-    const p = previewParams.parse(req.params),
-      q = previewQuery
-        .extend({
-          before: z.enum(["true", "false"]).default("false"),
-        })
-        .parse(req.query),
-      { edits, file } = await get();
-    return edits.geometry(
-      file,
-      p.previewId,
-      q.index,
-      undefined,
-      q.before === "true",
-    );
-  });
-  app.get("/api/tracks/edit-previews/:previewId/altitude", async (req) => {
-    const p = previewParams.parse(req.params),
-      q = previewQuery.parse(req.query),
-      { edits, file } = await get();
-    return edits.altitude(file, p.previewId, q.index);
-  });
+  app.get(
+    "/api/tracks/edit-previews/:previewId/geometry",
+    async (req, reply) => {
+      const signal = readSignal(reply);
+      const p = previewParams.parse(req.params),
+        q = previewQuery
+          .extend({
+            before: z.enum(["true", "false"]).default("false"),
+          })
+          .parse(req.query),
+        { edits, file } = await get();
+      return edits.geometry(
+        file,
+        p.previewId,
+        q.index,
+        signal,
+        q.before === "true",
+      );
+    },
+  );
+  app.get(
+    "/api/tracks/edit-previews/:previewId/altitude",
+    async (req, reply) => {
+      const signal = readSignal(reply);
+      const p = previewParams.parse(req.params),
+        q = previewQuery.parse(req.query),
+        { edits, file } = await get();
+      return edits.altitude(file, p.previewId, q.index, signal);
+    },
+  );
   app.get("/api/tracks/edit-previews/:previewId/raw", async (req, reply) => {
     const p = previewParams.parse(req.params),
       q = previewQuery.parse(req.query),

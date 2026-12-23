@@ -32,12 +32,17 @@ export function geometryMeta(
 ) {
   return readTransaction(file, (db) => {
     const entry = currentEntry(db, entryId);
-    return versionInputMeta(
-      db,
-      entry.entry_id,
-      versionId ?? entry.version_id,
-      presentationId ?? entry.presentation_id,
-    );
+    const selected = presentationId ?? entry.presentation_id;
+    return {
+      archiveId: archiveId(db),
+      presentationId: selected,
+      meta: versionInputMeta(
+        db,
+        entry.entry_id,
+        versionId ?? entry.version_id,
+        selected,
+      ),
+    };
   });
 }
 

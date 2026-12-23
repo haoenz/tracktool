@@ -14,6 +14,7 @@ import {
   page,
   entryParams,
   versionParams,
+  readSignal,
   type TrackRouteContext,
 } from "./context.js";
 
@@ -37,7 +38,8 @@ export function historyRoutes(
       page.parse(req.query).cursor,
     );
   });
-  app.get("/api/tracks/:entryId/versions/:versionId", async (req) => {
+  app.get("/api/tracks/:entryId/versions/:versionId", async (req, reply) => {
+    const signal = readSignal(reply);
     const p = versionParams.parse(req.params),
       q = page.extend({ presentation_id: id.optional() }).parse(req.query);
     return archive.trackDetail(
@@ -46,6 +48,7 @@ export function historyRoutes(
       p.versionId,
       q.presentation_id,
       q.cursor,
+      signal,
     );
   });
   app.get(

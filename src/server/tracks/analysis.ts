@@ -1,10 +1,7 @@
 import { MAX_PROFILE_PIXELS } from "../../shared/speed-chart.js";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import {
-  inputGeometry,
-  type VersionInputMeta,
-} from "../../infrastructure/archive/track-reader.js";
+import { GeometryResponses } from "./geometry.js";
 import { ArchiveRefSchema } from "../../shared/archive-actions.js";
 import {
   DriftOptionsSchema,
@@ -13,21 +10,20 @@ import {
 import { detectTrackSegment } from "../../services/track-detection.js";
 import {
   tagDigest,
-  geometryMeta,
   detectionMeta,
 } from "../../infrastructure/archive/track-queries.js";
-import { id, entryParams, type TrackRouteContext } from "./context.js";
+import {
+  readSignal,
+  id,
+  entryParams,
+  type TrackRouteContext,
+} from "./context.js";
 
 export function analysisRoutes(
   app: FastifyInstance,
   { get, archive, analysisWorkers, analysisCache }: TrackRouteContext,
 ) {
-  const source = async (file: string, meta: VersionInputMeta) => ({
-    version_id: meta.version_id,
-    segments: meta.segments,
-    settings: meta.settings,
-    raw: await archive.readObject(file, meta.sha256),
-  });
+  const geometry = new GeometryResponses(archive, analysisWorkers);
   app.get("/api/tracks/:entryId/analysis", async (req, reply) => {
     const { entryId } = entryParams.parse(req.params);
     const base = z
@@ -45,31 +41,31 @@ export function analysisRoutes(
       )
       .parse(req.query);
     const { sha256 } = query;
-    const controller = new AbortController();
-    reply.raw.once("close", () => {
-      if (!reply.raw.writableFinished) controller.abort();
-    });
+    const signal = readSignal(reply);
     const result = await analysisCache.get(
       (await get()).file,
       entryId,
       sha256,
-      controller.signal,
+      signal,
       "axis" in query ? { axis: query.axis, pixels: query.pixels } : undefined,
       query.source,
     );
     return reply.header("Cache-Control", "no-store").send(result);
   });
-  app.get("/api/tracks/:entryId/tag", async (req) => {
+  app.get("/api/tracks/:entryId/tag", async (req, reply) => {
+    const signal = readSignal(reply);
     const { entryId } = entryParams.parse(req.params);
     const { version_id } = z.object({ version_id: id }).parse(req.query),
       { file } = await get(),
       digest = tagDigest(file, entryId, version_id);
-    const input = await archive.readObject(file, digest);
+    const input = await archive.readObject(file, digest, signal);
     return {
-      tag: (await analysisWorkers.run(input, { kind: "content" })).content!.tag,
+      tag: (await analysisWorkers.run(input, { kind: "content" }, signal))
+        .content!.tag,
     };
   });
-  app.get("/api/tracks/:entryId/geometry", async (req) => {
+  app.get("/api/tracks/:entryId/geometry", async (req, reply) => {
+    const signal = readSignal(reply);
     const p = entryParams.parse(req.params),
       q = z
         .object({
@@ -78,16 +74,16 @@ export function analysisRoutes(
           raw: z.enum(["true", "false"]).default("false"),
         })
         .parse(req.query);
-    const { file } = await get(),
-      meta = geometryMeta(file, p.entryId, q.version_id, q.presentation_id);
-    return inputGeometry(
-      analysisWorkers,
-      await source(file, meta),
-      undefined,
-      q.raw === "true",
+    const bytes = await geometry.get(
+      (await get()).file,
+      p.entryId,
+      { ...q, raw: q.raw === "true" },
+      signal,
     );
+    return reply.type("application/json; charset=utf-8").send(bytes);
   });
-  app.post("/api/tracks/detect", async (req) => {
+  app.post("/api/tracks/detect", async (req, reply) => {
+    const signal = readSignal(reply);
     const { gapSeconds, gapMeters } = GAP_DETECTION_THRESHOLDS.standard;
     const base = z.strictObject({
       archive_id: id,
@@ -113,12 +109,14 @@ export function analysisRoutes(
       .parse(req.body);
     const { file } = await get(),
       meta = detectionMeta(file, q.archive_id, q.target);
-    return detectTrackSegment(analysisWorkers, await source(file, meta), q);
+    const raw = await archive.readObject(file, meta.sha256, signal);
+    return detectTrackSegment(analysisWorkers, { ...meta, raw }, q, signal);
   });
   app.post(
     "/api/tracks/import-line",
     { bodyLimit: 16 * 1024 * 1024 },
-    async (req) => {
+    async (req, reply) => {
+      const signal = readSignal(reply);
       const { kml } = z
         .object({
           kml: z
@@ -128,9 +126,13 @@ export function analysisRoutes(
         })
         .strict()
         .parse(req.body);
-      const result = await analysisWorkers.run(new TextEncoder().encode(kml), {
-        kind: "import-line",
-      });
+      const result = await analysisWorkers.run(
+        new TextEncoder().encode(kml),
+        {
+          kind: "import-line",
+        },
+        signal,
+      );
       return { coordinates: result.imported_line! };
     },
   );
