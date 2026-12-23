@@ -42,6 +42,13 @@ export class OverviewLayer {
   private analysisSelected = false;
   private hidden = false;
   private visibility?: OverviewVisibility;
+  private appliedFilter?: {
+    all: boolean;
+    exceptions?: OverviewVisibility["exceptions"];
+    showTunnels: boolean;
+    replacement: string;
+  };
+  private readonly appliedPaint = new Map<string, string>();
   private serial = 0;
   private scale = 1;
   private displayScale = 1;
@@ -218,18 +225,32 @@ export class OverviewLayer {
       this.current = this.pending;
       this.pending = undefined;
       this.remove(old);
+      this.appliedFilter = undefined;
+      this.appliedPaint.clear();
       this.paint();
       this.onVersion(this.current!.slice(9, 41));
     }
     if (event.sourceId === this.current) this.onLoading(false);
   };
-  private paint() {
-    const id = this.current;
-    if (!id || !this.map.getLayer(`${id}-line`)) return;
-    const selected: ExpressionSpecification = [
-      "==",
+  private updateFilters(id: string) {
+    const { all = true, exceptions } = this.visibility ?? {};
+    const { showTunnels } = this.style;
+    const previous = this.appliedFilter;
+    // The library and print selection replace the exception map on each change.
+    // Enumerating thousands of IDs on a highlight change can block the UI.
+    if (
+      previous &&
+      previous.all === all &&
+      previous.exceptions === exceptions &&
+      previous.showTunnels === showTunnels &&
+      previous.replacement === this.replacement
+    )
+      return;
+    const ids = Object.keys(exceptions ?? {});
+    const member: ExpressionSpecification = [
+      "in",
       ["get", "trackId"],
-      this.selected,
+      ["literal", ids],
     ];
     for (const role of ["line", "point"]) {
       const filter: ExpressionSpecification = [
@@ -239,52 +260,74 @@ export class OverviewLayer {
       ];
       if (this.replacement)
         filter.push(["!=", ["get", "trackId"], this.replacement]);
-      const visibility = this.visibility;
-      const ids = Object.keys(visibility?.exceptions ?? {});
-      const member: ExpressionSpecification = [
-        "in",
-        ["get", "trackId"],
-        ["literal", ids],
-      ];
       this.map.setFilter(
         `${id}-${role}`,
-        !visibility || (visibility.all && !ids.length)
+        all && !ids.length
           ? filter
-          : ["all", filter, visibility.all ? ["!", member] : member],
+          : ["all", filter, all ? ["!", member] : member],
       );
     }
-    this.map.setPaintProperty(`${id}-line`, "line-color", [
+
+    this.appliedFilter = {
+      all,
+      exceptions,
+      showTunnels,
+      replacement: this.replacement,
+    };
+  }
+
+  private setPaint(
+    id: string,
+    property: string,
+    value: ExpressionSpecification | number,
+  ) {
+    // Paint expressions contain only a fixed number of scalar style values.
+    const key = JSON.stringify(value);
+    if (this.appliedPaint.get(property) === key) return;
+    this.map.setPaintProperty(id, property, value);
+    this.appliedPaint.set(property, key);
+  }
+  private paint() {
+    const id = this.current;
+    if (!id || !this.map.getLayer(`${id}-line`)) return;
+    this.updateFilters(id);
+    const selected: ExpressionSpecification = [
+      "==",
+      ["get", "trackId"],
+      this.selected,
+    ];
+    this.setPaint(`${id}-line`, "line-color", [
       "case",
       selected,
       this.analysisSelected ? "#94a3b8" : this.style.current.color,
       categoryPaint(this.style, "color"),
     ]);
-    this.map.setPaintProperty(`${id}-line`, "line-width", [
+    this.setPaint(`${id}-line`, "line-width", [
       "case",
       selected,
       this.style.current.width * this.displayScale,
       this.style.width * this.displayScale,
     ]);
-    this.map.setPaintProperty(
+    this.setPaint(
       `${id}-line`,
       "line-opacity",
       this.hidden
         ? 0
         : ["case", selected, 1, categoryPaint(this.style, "opacity")],
     );
-    this.map.setPaintProperty(`${id}-point`, "circle-color", [
+    this.setPaint(`${id}-point`, "circle-color", [
       "case",
       selected,
       this.analysisSelected ? "#94a3b8" : this.style.current.color,
       categoryPaint(this.style, "color"),
     ]);
-    this.map.setPaintProperty(`${id}-point`, "circle-radius", [
+    this.setPaint(`${id}-point`, "circle-radius", [
       "case",
       selected,
       Math.max(3, this.style.current.width) * this.displayScale,
       Math.max(3, this.style.width) * this.displayScale,
     ]);
-    this.map.setPaintProperty(
+    this.setPaint(
       `${id}-point`,
       "circle-opacity",
       this.hidden
