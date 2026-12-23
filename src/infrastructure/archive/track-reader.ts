@@ -180,19 +180,24 @@ export function trackDetail(
 export function trackHistory(file: string, entryId: string, cursor = 0) {
   return readTransaction(file, (db) => {
     currentEntry(db, entryId);
+    // Limit each snapshot list inside the subquery so it cannot inflate the version page.
     const rows = db
       .prepare(
-        "SELECT id,version_no,created_at,origin,operation_id,sha256 FROM track_versions WHERE entry_id=? ORDER BY version_no DESC LIMIT 51 OFFSET ?",
+        `SELECT v.id,v.version_no,v.created_at,v.origin,v.operation_id,v.sha256,
+          (SELECT json_group_array(json_object('id',p.id,'created_at',p.created_at))
+           FROM (SELECT id,created_at FROM track_presentations
+                 WHERE version_id=v.id ORDER BY created_at DESC,rowid DESC LIMIT 100) p
+          ) AS snapshots
+         FROM track_versions v WHERE v.entry_id=?
+         ORDER BY v.version_no DESC LIMIT 51 OFFSET ?`,
       )
-      .all(entryId, cursor) as Omit<VersionSummary, "presentations">[];
+      .all(entryId, cursor) as (Omit<VersionSummary, "presentations"> & {
+      snapshots: string;
+    })[];
     return {
-      versions: rows.slice(0, 50).map((v) => ({
+      versions: rows.slice(0, 50).map(({ snapshots, ...v }) => ({
         ...v,
-        presentations: db
-          .prepare(
-            "SELECT id,created_at FROM track_presentations WHERE version_id=? ORDER BY created_at DESC,rowid DESC LIMIT 100",
-          )
-          .all(v.id) as VersionSummary["presentations"],
+        presentations: JSON.parse(snapshots) as VersionSummary["presentations"],
       })),
       next_cursor: rows.length > 50 ? cursor + 50 : null,
     };

@@ -1,4 +1,7 @@
-import { trackDetail } from "../../dist/node/infrastructure/archive/track-reader.js";
+import {
+  trackDetail,
+  trackHistory,
+} from "../../dist/node/infrastructure/archive/track-reader.js";
 import Database from "better-sqlite3";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -606,4 +609,46 @@ it("refuses stale recovery intents before publishing a target and blocks edits w
   await expect(writer.recover(file)).rejects.toThrow("预览后轨迹已变化");
   expect(existsSync(path.join(output, "a.kml"))).toBe(false);
   expect(writer.status(file).pending).toBe(1);
+});
+
+it("paginates versions independently of the 100 newest presentations per version, breaking ties by rowid", async () => {
+  const { file, store, archive, entry } = await initialized();
+  let current = entry;
+  for (let i = 0; i < 50; i++) {
+    current = store.publish(
+      change(archive, current, "version-" + i, kml("120,30 121," + (i + 1))),
+    ).entries[0]!;
+  }
+  const stamp = "2099-01-01T00:00:00.000Z";
+  transaction(file, true, (db) => {
+    const copy = db.prepare(`INSERT INTO track_presentations
+      (id,version_id,operation_id,created_at,settings_json,settings_sha256)
+      SELECT ?,version_id,operation_id,?,settings_json,settings_sha256 FROM track_presentations WHERE id=?`);
+    for (let i = 0; i < 105; i++)
+      copy.run("tie-" + i, stamp, current.presentation_id);
+    copy.run("older", "2000-01-01T00:00:00.000Z", current.presentation_id);
+  });
+  const page = trackHistory(file, entry.entry_id);
+  expect(page.next_cursor).toBe(50);
+  expect(page.versions.map((v) => v.version_no)).toEqual(
+    Array.from({ length: 50 }, (_, i) => 51 - i),
+  );
+  expect(page.versions[0]!.presentations).toEqual(
+    Array.from({ length: 100 }, (_, i) => ({
+      id: "tie-" + (104 - i),
+      created_at: stamp,
+    })),
+  );
+  expect(
+    page.versions.slice(1).every((v) => v.presentations.length === 1),
+  ).toBe(true);
+  const last = trackHistory(file, entry.entry_id, page.next_cursor!);
+  expect(last.next_cursor).toBeNull();
+  expect(last.versions).toMatchObject([
+    { id: entry.version_id, presentations: [{ id: entry.presentation_id }] },
+  ]);
+  expect(trackHistory(file, entry.entry_id, 51)).toEqual({
+    versions: [],
+    next_cursor: null,
+  });
 });
