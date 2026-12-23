@@ -24,6 +24,8 @@ import type { MapState } from "../../shared/map-state.js";
 import type { MapConfig, SelectedTrack } from "../../shared/map.js";
 import { displayCoordinate } from "../../shared/coordinates.js";
 import { MapLocationButton } from "./map-location-button.js";
+import { OverviewLoadError } from "./stage-basemap.js";
+
 export interface Viewport {
   fit(tracks?: SelectedTrack[]): void;
   stage(state: MapState, overview?: OverviewStatus): Promise<boolean>;
@@ -562,7 +564,7 @@ export const MapViewport = memo(
         try {
           await next.ready();
           if (layers.current.get(next)?.hasErrors)
-            throw new Error("新底图的轨迹概览加载失败，请重试");
+            throw new OverviewLoadError();
           if (sequence !== serial.current || next.destroyed) return false;
           const old = current.current;
           current.current = next;

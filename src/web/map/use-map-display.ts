@@ -11,6 +11,7 @@ import { useTheme } from "../app/theme.js";
 import type { Panel } from "../app/workspace.js";
 import type { RefObject } from "react";
 import type { Bootstrap, MapError } from "./map-types.js";
+import { stageBasemap } from "./stage-basemap.js";
 import { message } from "../lib/error-message.js";
 
 export function useMapDisplay(
@@ -128,36 +129,28 @@ export function useMapDisplay(
         await api("/api/basemap-check", { id });
       if (sequence !== sourceSequence.current) return;
       const targetCrs = canvasCrs(next, config);
-      let prepared: OverviewStatus | undefined;
-      const deadline = Date.now() + 120000;
-      while (sequence === sourceSequence.current) {
-        prepared = await api<OverviewStatus>(`/api/overview?crs=${targetCrs}`);
-        if (prepared.version || prepared.state === "unconfigured") break;
-        if (prepared.state === "error") throw new Error(prepared.error);
-        if (Date.now() > deadline) throw new Error("轨迹概览准备超时，请重试");
-        await new Promise((r) => setTimeout(r, 500));
-      }
-      if (sequence !== sourceSequence.current) return;
-      const staged = await viewport.current?.stage(next, prepared);
+      const staged = await stageBasemap(
+        () => api<OverviewStatus>(`/api/overview?crs=${targetCrs}`),
+        (status) => viewport.current?.stage(next, status),
+        () => sequence === sourceSequence.current,
+      );
       if (sequence !== sourceSequence.current) return;
       if (!staged) throw new Error("底图未准备完成，请重试");
-      if (staged) {
-        if (restore) {
-          change((s) => {
-            s.style = structuredClone(next.style);
-          });
-          setNotice("已恢复地图设置");
-        } else {
-          // Reconcile against the latest style so edits made while the
-          // basemap was loading are not overwritten by the starting snapshot.
-          const latest = structuredClone(stateRef.current);
-          latest.style.basemap = id;
-          reconcileOverlays(latest, config);
-          change((s) => {
-            s.style.basemap = id;
-            s.style.overlays = latest.style.overlays;
-          });
-        }
+      if (restore) {
+        change((s) => {
+          s.style = structuredClone(next.style);
+        });
+        setNotice("已恢复地图设置");
+      } else {
+        // Reconcile against the latest style so edits made while the
+        // basemap was loading are not overwritten by the starting snapshot.
+        const latest = structuredClone(stateRef.current);
+        latest.style.basemap = id;
+        reconcileOverlays(latest, config);
+        change((s) => {
+          s.style.basemap = id;
+          s.style.overlays = latest.style.overlays;
+        });
       }
     } catch (e) {
       if (sequence === sourceSequence.current) {

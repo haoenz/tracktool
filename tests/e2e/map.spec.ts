@@ -7,6 +7,7 @@ import type { MapState } from "../../src/shared/map-state.js";
 import { printDocument } from "../../src/shared/print.js";
 import type { Page } from "@playwright/test";
 import type { MapConfig } from "../../src/shared/map.js";
+import type { OverviewStatus } from "../../src/shared/overview.js";
 async function call<T>(
   page: Page,
   url: string,
@@ -510,3 +511,63 @@ for (const [basemap, overlay] of [
     await sharp(data).toFile(info.outputPath("mixed-coordinates.png"));
   });
 }
+
+test("switching basemaps recovers when a rebuilding overview retires its tile URLs", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await page.goto("/map");
+  await tool(page, "地图样式");
+  const path = "/api/overview?crs=gcj02";
+  await expect
+    .poll(
+      async () => {
+        const { body } = await call<OverviewStatus>(page, path);
+        return !!body.version && !body.updating;
+      },
+      { timeout: 20_000 },
+    )
+    .toBe(true);
+
+  // Reproduce a version rollover between reading the status and loading tiles.
+  const retired = "0".repeat(32);
+  let retiredTiles = 0;
+  await page.route(
+    "**" + path,
+    async (route) => {
+      const response = await route.fetch();
+      const current: OverviewStatus = await response.json();
+      await route.fulfill({
+        response,
+        json: {
+          ...current,
+          updating: true,
+          version: retired,
+          tiles: `/api/overview/tiles/${retired}/{z}/{x}/{y}.pbf`,
+        },
+      });
+    },
+    { times: 1 },
+  );
+  await page.route(`**/api/overview/tiles/${retired}/**`, async (route) => {
+    retiredTiles++;
+    await route.fulfill({
+      status: 400,
+      json: {
+        error: {
+          code: "USER_INPUT",
+          message: "概览版本已过期，请刷新概览状态",
+          exitCode: 1,
+        },
+      },
+    });
+  });
+  await pickBasemap(page, "amap-road");
+  await expect
+    .poll(() => page.evaluate(() => window.renderer?.state.style.basemap), {
+      timeout: 25_000,
+    })
+    .toBe("amap-road");
+  expect(retiredTiles).toBeGreaterThan(0);
+  await expect(page.getByRole("button", { name: "重试底图" })).toHaveCount(0);
+});
