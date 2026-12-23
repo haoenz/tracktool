@@ -43,18 +43,14 @@ async function render({ id, x, y, z }: Tile) {
   const rows = lookup(z, x, y);
   // Wide views can cover the entire archive. Bound both decoding and index
   // lifetime; the server already has a cached low-zoom pyramid.
-  if (
-    rows.reduce(
-      (n, row) =>
-        n + Math.max(row.entry.points, row.entry.sampling?.points ?? 0),
-      0,
-    ) > pointLimit ||
-    rows.length > 512
-  )
-    return;
+  if (rows.length > 512) return;
+  let points = 0;
+  for (const { entry } of rows) {
+    points += Math.max(entry.points, entry.sampling?.points ?? 0);
+    if (points > pointLimit) return;
+  }
   const key = JSON.stringify(rows.map((f) => f.hash));
   if (active?.key !== key) {
-    active = undefined;
     const features: DisplayFeature[] = [];
     // Limit concurrent IndexedDB reads while preserving feature order.
     for (let i = 0; i < rows.length; i += 8) {
@@ -67,6 +63,8 @@ async function render({ id, x, y, z }: Tile) {
         for (const feature of batch) features.push(feature);
       }
     }
+    // Keep the previous index when a read was cancelled or a sample was missing.
+    active = undefined;
     active = {
       key,
       index: geojsonvt(
