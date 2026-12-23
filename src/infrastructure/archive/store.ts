@@ -2,7 +2,6 @@ import type Database from "better-sqlite3";
 import path from "node:path";
 import { AppError } from "../../domain/errors.js";
 import { memberDate } from "../../domain/archive.js";
-import { LruStore } from "../../domain/lru.js";
 import type { TrackData } from "../../domain/trackdata.js";
 import { pointCount } from "../../domain/trackdata.js";
 import type { XmlPort } from "../../services/ports.js";
@@ -17,8 +16,6 @@ import {
   snapshot,
   transaction,
 } from "./database.js";
-// Bound cached geometry independently of input limits.
-const CACHE_POINTS = 500_000;
 type IndexRow = {
   status: string;
   geometry: Buffer | null;
@@ -27,11 +24,6 @@ type IndexRow = {
 /** Lives only in the serial archive worker; snapshots never cross threads. */
 export class ArchiveStore {
   constructor(private readonly xml: XmlPort = new XmlWorkers(1, 0)) {}
-  private cache = new LruStore<string, { data: TrackData; points: number }>(
-    128,
-    CACHE_POINTS,
-    (value) => value.points,
-  );
   readonly stats = { xml: 0, indexHits: 0, memoryHits: 0 };
   readBytes(input: string, entry: string): Uint8Array {
     return transaction(databasePath(input), false, (db) => {

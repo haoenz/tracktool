@@ -142,6 +142,40 @@ it("locates mixed geometries without treating untimed lines as hand drawing or c
     [[0, 0, 0, 1], "LineString", 2, "absent", "unknown"],
   ]);
 });
+it("rolls back all logical tables on a late publication failure and permits a clean retry", async () => {
+  const { file, entry, store, archive } = await initialized();
+  const request = change(archive, entry, "late-failure");
+  const before = logical(file);
+  const db = new Database(file);
+  try {
+    db.exec(`CREATE TRIGGER fail_effect BEFORE INSERT ON track_operation_effects
+      BEGIN SELECT RAISE(ABORT, 'fixture effect failed'); END`);
+    expect(() => store.publish(request)).toThrow("fixture effect failed");
+    expect(logical(file)).toEqual(before);
+    db.exec("DROP TRIGGER fail_effect");
+  } finally {
+    db.close();
+  }
+  const committed = store.publish(request);
+  expect(store.publish(request)).toEqual(committed);
+  expect(store.history(entry.entry_id)).toHaveLength(2);
+});
+it("rejects a competing writer's stale snapshot without changing the winner's receipt", async () => {
+  const { file, entry, store, archive } = await initialized();
+  const other = new VersionStore(file);
+  const losing = change(
+    archive,
+    other.current(entry.entry_id),
+    "second",
+    kml("120,30 123,33"),
+  );
+  const winning = change(archive, entry, "first");
+  const committed = store.publish(winning);
+  const after = logical(file);
+  expect(() => other.publish(losing)).toThrow("预览后轨迹已变化");
+  expect(other.publish(winning)).toEqual(committed);
+  expect(logical(file)).toEqual(after);
+});
 it("keeps versions and deduplicates objects, rejects stale refs and replays request keys", async () => {
   const { file, store, entry, archive } = await initialized(),
     request = change(archive, entry, "edit");

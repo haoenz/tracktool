@@ -1,3 +1,4 @@
+import { operationEffects } from "../versions/queries.js";
 import { AppError } from "../../../domain/errors.js";
 import { MAX_KML_BYTES } from "../../../domain/trackdata.js";
 import type { EditPreview, EntrySnapshot } from "../../../shared/track-edit.js";
@@ -30,15 +31,7 @@ export function restoreGroup(
         .get(operationId)
     )
       fail("RESTORE_DEPENDENCY_CHANGED", "组内条目已被删除，无法撤销");
-    const effects = db
-      .prepare(
-        "SELECT entry_id,before_json,after_json FROM track_operation_effects WHERE operation_id=? ORDER BY entry_id",
-      )
-      .all(operationId) as {
-      entry_id: string;
-      before_json: string | null;
-      after_json: string;
-    }[];
+    const effects = operationEffects(db, operationId);
     if (
       !effects.length ||
       effects.length !== before.length ||
