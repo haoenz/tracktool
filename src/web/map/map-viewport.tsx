@@ -1,6 +1,6 @@
 import { mapTransport } from "./map-transport.js";
 import { AnalysisLayer } from "../analysis/analysis-layer.js";
-import type { AnalysisOverlay } from "../analysis/track-insights.js";
+import type { AnalysisOverlay } from "../analysis/analysis-overlay.js";
 import { LngLat, type PaddingOptions } from "maplibre-gl";
 import {
   forwardRef,

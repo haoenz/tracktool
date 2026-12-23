@@ -26,7 +26,7 @@ import "./map.css";
 import { useOverview } from "../overview/overview.js";
 import { usePrintSession } from "../print/print-session.js";
 import Settings from "../settings/settings.js";
-import type { AnalysisOverlay } from "../analysis/track-insights.js";
+import type { AnalysisOverlay } from "../analysis/analysis-overlay.js";
 import { WorkspaceContext } from "../app/workspace.js";
 import type { Bootstrap } from "./map-types.js";
 
@@ -44,6 +44,7 @@ import { LibraryWorkspace } from "./library-workspace.js";
 import { DetailWorkspace } from "./detail-workspace.js";
 import { FilterDialog } from "../library/filter-dialog.js";
 import { MapFeedback } from "./map-feedback.js";
+
 const emptyTracks: SelectedTrack[] = [];
 export default function MapPage() {
   const [params] = useSearchParams();
@@ -104,10 +105,8 @@ function Editor({ initial }: { initial: Bootstrap }) {
   const {
     panel,
     setParams,
-
     mountedAction,
     archiveAction,
-
     uploadTrigger,
     detailOpen,
     setDetailOpen,
@@ -120,7 +119,6 @@ function Editor({ initial }: { initial: Bootstrap }) {
     setEditMap,
     finishEditing,
     setLibraryList,
-
     exportSelection,
     adjustingPrintSelection,
     printMode,
@@ -131,7 +129,6 @@ function Editor({ initial }: { initial: Bootstrap }) {
   const { catalog, busy } = archive;
   const {
     state,
-
     config,
     crs,
     change,

@@ -59,6 +59,13 @@ src/drawing         网页与服务端 PNG 渲染共用的绘制代码
 
 入口文件：`src/server/main.ts`、`src/cli/main.ts`、`src/web/main.tsx`。新增模块先判断属于哪一层，不要把 I/O 塞进 domain 或把 SQL 放进 server 路由。
 
+### 网页模块
+
+- `src/web/app` 提供工作区上下文和主题，`api` 负责 HTTP 请求和访问会话。地图入口在 `map/map-page.tsx`，面板导航和地图事件在 `map/`，轨迹列表、筛选和选择在 `library/`。
+- 详情和分析在 `detail/`、`analysis/`。编辑入口为 `editor/track-editor.tsx`，会话、草稿和地图交互分别由 `use-edit-session`、`use-edit-draft` 和 `use-edit-interaction` 管理。导入、导出、打印、设置和工作任务分别在 `import/`、`export/`、`print/`、`settings/`、`work/`。
+- `cache/` 管理浏览器本地目录与采样同步，`overview/` 管理概览渲染和瓦片。采样、概览和轻量导出的 Worker 入口与消息类型文件放在各自功能目录，主线程与 Worker 共用对应的 `*-messages.ts`。
+- 样式按功能拆分，注意 `map/map.css` 和 `work/work.css` 的引入顺序。移动渲染相关文件时检查 `scripts/build-maps.ts` 的资源指纹和 `scripts/dev.ts` 的监听路径。
+
 ## 代码约定
 
 - TypeScript `strict` + `noUncheckedIndexedAccess`，所有相对导入写 `.js` 后缀（NodeNext ESM），类型导入使用 `import type`（`verbatimModuleSyntax`）。

@@ -2,7 +2,7 @@ import { metricRange } from "../../shared/speed-chart.js";
 import type { Map as LibreMap, GeoJSONSource } from "maplibre-gl";
 import type { FeatureCollection, Feature, LineString, Point } from "geojson";
 import { displayCoordinate } from "../../shared/coordinates.js";
-import type { AnalysisOverlay } from "./track-insights.js";
+import type { AnalysisOverlay } from "./analysis-overlay.js";
 
 /** Temporary browsing overlays; never installed in the export renderer. */
 export class AnalysisLayer {

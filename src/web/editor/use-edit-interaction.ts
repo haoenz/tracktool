@@ -20,9 +20,7 @@ export function useEditInteraction(
     mode,
     segmentId,
     setSegment,
-
     setStart,
-
     setEnd,
     drawing,
     setDrawing,

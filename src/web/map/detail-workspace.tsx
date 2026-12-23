@@ -10,7 +10,7 @@ import { DetailPanel } from "../detail/detail-panel.js";
 import { downloadBlob } from "../lib/download.js";
 import { TrackDetailLinks } from "../detail/track-detail-links.js";
 import { TrackDetailToolbar } from "../detail/track-detail-toolbar.js";
-import type { AnalysisOverlay } from "../analysis/track-insights.js";
+import type { AnalysisOverlay } from "../analysis/analysis-overlay.js";
 import type { Dispatch, SetStateAction } from "react";
 import type { AnalysisSample } from "../../shared/track-analysis.js";
 import type { Overview } from "./map-types.js";

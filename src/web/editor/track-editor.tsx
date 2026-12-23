@@ -28,6 +28,7 @@ import { AltitudeSummary } from "./altitude/altitude-summary.js";
 import { JourneyPanel } from "./segments/journey-panel.js";
 import { PresentationPanel } from "./segments/presentation-panel.js";
 import { EditFooter } from "./edit-footer.js";
+
 const editActions: Record<string, string> = {
   split_segment: "断开轨迹",
   prune: "删除轨迹点",
@@ -55,16 +56,8 @@ function TrackEditor({
   const actions = createEditActions(draft, session);
   const interaction = useEditInteraction(draft, session, view);
   const overlay = editOverlay(draft, session, view, workspace.showTunnels);
-  const {
-    mode,
-    setMode,
-    segmentId,
-
-    drawing,
-    setPendingDrawings,
-    tag,
-    setTag,
-  } = draft;
+  const { mode, setMode, segmentId, drawing, setPendingDrawings, tag, setTag } =
+    draft;
   const {
     entryId,
     error,

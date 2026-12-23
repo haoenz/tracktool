@@ -8,6 +8,7 @@ import type { LibraryFilters } from "../library/use-library-filters.js";
 import type { PanelNavigation } from "./use-panel-navigation.js";
 import type { MapArchive } from "./use-map-archive.js";
 import type { LibrarySelection } from "../library/use-library-selection.js";
+
 export function LibraryWorkspace({
   nav,
   filters,
@@ -34,7 +35,6 @@ export function LibraryWorkspace({
     detailOpen,
     setDetailOpen,
     setEditing,
-
     adjustingPrintSelection,
   } = nav;
   const {

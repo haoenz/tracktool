@@ -5,6 +5,7 @@ import { Modal } from "../components/controls/modal.js";
 import { Select } from "../components/controls/select.js";
 import type { Overview } from "../map/map-types.js";
 import type { LibraryFilters } from "./use-library-filters.js";
+
 export function FilterDialog({
   filters,
   overview,
@@ -16,7 +17,6 @@ export function FilterDialog({
 }) {
   const {
     setBrowseKind,
-
     dates,
     setDates,
     mapScope,

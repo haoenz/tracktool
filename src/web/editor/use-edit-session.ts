@@ -16,6 +16,7 @@ import { useWorkspace } from "../app/workspace.js";
 import type { EditorProps, EditorView } from "./editor-types.js";
 import { reference } from "./edit-reference.js";
 import type { EditDraft } from "./use-edit-draft.js";
+
 async function detail(id: string) {
   let value = await api<TrackDetail>(`/api/tracks/${encodeURIComponent(id)}`);
   const segments = [...value.segments];
@@ -56,7 +57,6 @@ export function useEditSession(
     setJourneys,
     setPendingDrawings,
     setReview,
-
     setTag,
   } = draft;
   const workspace = useWorkspace();

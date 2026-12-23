@@ -1,12 +1,10 @@
+import type { AnalysisOverlay } from "../analysis/analysis-overlay.js";
 import type { ReactNode } from "react";
 import type { OverviewEntry } from "../../shared/overview.js";
 import type { AnalysisSample } from "../../shared/track-analysis.js";
 import { Button } from "../components/controls/button.js";
 import { LoadingPlaceholder } from "../components/loading-feedback.js";
-import {
-  TrackInsights,
-  type AnalysisOverlay,
-} from "../analysis/track-insights.js";
+import { TrackInsights } from "../analysis/track-insights.js";
 
 /** Detail shell: loading/error states, the insights frame and its editor slot. */
 export function DetailPanel({

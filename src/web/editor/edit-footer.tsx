@@ -14,6 +14,7 @@ import type { EditSession } from "./use-edit-session.js";
 import type { EditActions } from "./edit-actions.js";
 import type { EditInteraction } from "./use-edit-interaction.js";
 import type { EditOverlay } from "./edit-overlay.js";
+
 const gapSearchLabels = { standard: "标准", sensitive: "灵敏" };
 function BreakpointSearch({
   sensitive,
@@ -83,7 +84,6 @@ export function EditFooter({
   const {
     mode,
     setMode,
-
     drawing,
     setDrawing,
     setSnapStart,

@@ -8,6 +8,7 @@ import type { EditorView } from "./editor-types.js";
 import { drawBeforeColor, drawAfterColor } from "./drawing/colors.js";
 import type { EditDraft } from "./use-edit-draft.js";
 import type { EditSession } from "./use-edit-session.js";
+
 export function editOverlay(
   draft: EditDraft,
   session: EditSession,
@@ -17,7 +18,6 @@ export function editOverlay(
   const {
     mode,
     segmentId,
-
     drawing,
     after,
     snapStart,
