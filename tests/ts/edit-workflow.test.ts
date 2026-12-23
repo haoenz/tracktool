@@ -795,6 +795,59 @@ it("CLI uses the same persisted preview and idempotent apply; dry runs leave bot
   ).toHaveLength(2);
   expect(readFileSync(input, "utf8")).toBe(JSON.stringify(f.split()));
 }, 30000);
+it("CLI exports the first historical presentation unless a snapshot is specified", async () => {
+  const f = await fixture();
+  const config = path.join(f.dir, "config.json");
+  writeFileSync(config, JSON.stringify({ ...DEFAULTS, archive_path: f.dir }));
+  const settings = structuredClone(f.detail.settings);
+  settings.ignored = [settings.order[1]!];
+  const presentation = await f.previews.create(
+    f.file,
+    randomUUID(),
+    f.request({ kind: "presentation", settings }),
+  );
+  f.previews.apply(f.file, apply(presentation));
+  const updated = trackDetail(f.file, f.id).entry;
+  const split = await f.previews.create(f.file, randomUUID(), {
+    ...f.split(),
+    target: ref(updated),
+  });
+  f.previews.apply(f.file, apply(split));
+  const version = f.detail.entry.version_id;
+  expect(trackDetail(f.file, f.id).entry.version_id).not.toBe(version);
+  const before = snap(f.file);
+  const run = (command: string, ...flags: string[]) => {
+    const output = path.join(f.dir, command + ".kml");
+    const result = spawnSync(
+      process.execPath,
+      [
+        "dist/node/cli/main.js",
+        "track",
+        command,
+        f.id,
+        "--config",
+        config,
+        "--version",
+        version,
+        "--output",
+        output,
+        ...flags,
+      ],
+      { encoding: "utf8", timeout: 15000 },
+    );
+    expect(result.status, result.stderr).toBe(0);
+    return readFileSync(output, "utf8");
+  };
+  expect(run("export")).toContain("120.05");
+  const explicit = run(
+    "export-display",
+    "--presentation",
+    updated.presentation_id,
+  );
+  expect(explicit).toContain("120.03");
+  expect(explicit).not.toContain("120.05");
+  expect(snap(f.file)).toEqual(before);
+}, 30000);
 it("CLI rejects composition requests and previously prepared composition previews", async () => {
   const f = await fixture();
   const operation = {
@@ -976,6 +1029,20 @@ it("HTTP edits use the fixed archive, survive restart, expose history and reject
     });
   }
   expect((await call("/api/tracks")).status).toBe(200);
+  const detect = {
+    kind: "gaps",
+    archive_id: f.detail.archive_id,
+    target: ref(f.detail.entry),
+    segment_id: f.detail.segments[0]!.segment_id,
+  };
+  for (const invalid of [
+    { archive_id: randomUUID() },
+    { segment_id: randomUUID() },
+  ]) {
+    expect(
+      (await call("/api/tracks/detect", { ...detect, ...invalid })).status,
+    ).toBe(400);
+  }
   const compose = {
     ...f.split(),
     operation: {
@@ -1049,6 +1116,9 @@ it("HTTP edits use the fixed archive, survive restart, expose history and reject
     (t) => !["queued", "running"].includes(t.status),
   );
   expect(done.status, JSON.stringify(done.error)).toBe("succeeded");
+  const stale = await call("/api/tracks/detect", detect);
+  expect(stale.status).toBe(400);
+  expect(await stale.text()).toContain("预览后轨迹已变化");
   expect((await call(`/api/tracks/${f.id}/sources`)).status).toBe(200);
   expect(
     (await call(`/api/tracks/${f.id}/versions/${f.detail.entry.version_id}`))

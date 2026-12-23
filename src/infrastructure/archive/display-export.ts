@@ -9,7 +9,8 @@ import {
 } from "../xml/display.js";
 import { withDocument } from "../xml/document.js";
 import { readTrackData } from "../xml/trackdata.js";
-import { rawObject } from "./database.js";
+import { archiveId, currentEntry, versionDigest } from "./versions/queries.js";
+import { rawObject, readTransaction } from "./database.js";
 import { displayed, readPresentation, resolveTrack } from "./presentation.js";
 
 function displayInput(
@@ -83,4 +84,41 @@ export function viewLines(
     );
   }
   return lines.join("");
+}
+
+export function exportTrackVersion(
+  file: string,
+  entryId: string,
+  options: { version?: string; presentation?: string; showTunnels: boolean },
+) {
+  return readTransaction(file, (db) => {
+    const current = currentEntry(db, entryId);
+    const version = options.version ?? current.version_id;
+    const sha256 = versionDigest(db, entryId, version);
+    // Historical exports default to the first presentation recorded for that version.
+    const presentation =
+      options.presentation ??
+      (version === current.version_id
+        ? current.presentation_id
+        : (
+            db
+              .prepare(
+                "SELECT id FROM track_presentations WHERE version_id=? ORDER BY rowid LIMIT 1",
+              )
+              .get(version) as { id: string }
+          ).id);
+    return exportDisplay(
+      db,
+      current.path,
+      {
+        entry: current.path,
+        archive_id: archiveId(db),
+        entry_id: entryId,
+        version_id: version,
+        presentation_id: presentation,
+        sha256,
+      },
+      options.showTunnels,
+    );
+  });
 }

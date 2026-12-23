@@ -99,3 +99,16 @@ export function operationEffects(db: Database.Database, operationId: string) {
     after_json: string;
   }[];
 }
+
+export function versionDigest(
+  db: Database.Database,
+  entryId: string,
+  versionId: string,
+  missing = "版本不存在",
+): string {
+  const row = db
+    .prepare("SELECT sha256 FROM track_versions WHERE entry_id=? AND id=?")
+    .get(entryId, versionId) as { sha256: string } | undefined;
+  if (!row) throw new AppError("USER_INPUT", missing);
+  return row.sha256;
+}
