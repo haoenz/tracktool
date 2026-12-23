@@ -501,9 +501,12 @@ test("settings group map controls and protect unrelated server configuration", a
     exact: true,
   });
   await expect(mapSettings).toBeFocused();
-  await expect(page.locator(".settings-panel").getByRole("button")).toHaveCount(
-    3,
-  );
+  await expect(page.locator(".settings-panel").getByRole("button")).toHaveText([
+    "地图设置",
+    "轨迹样式",
+    "本机缓存",
+    "服务端配置",
+  ]);
   await expect(page.getByLabel("图源", { exact: true })).toHaveCount(0);
   await mapSettings.press("Enter");
   await expect(
@@ -890,6 +893,10 @@ for (const width of [1280, 390]) {
         exact: true,
       });
       await trackStyles.focus();
+      await page.keyboard.press("Tab");
+      await expect(
+        page.getByRole("button", { name: "本机缓存", exact: true }),
+      ).toBeFocused();
       await page.keyboard.press("Tab");
       await expect(serverSettings).toBeFocused();
       await expect(capacity).toHaveCount(0);

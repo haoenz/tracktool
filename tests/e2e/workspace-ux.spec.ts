@@ -358,7 +358,7 @@ test("details preserve list scroll; hover and focus do not repaint map highlight
 });
 
 for (const mobile of [false, true]) {
-  test(`map picks real points and preserves draft when switching panels (${mobile ? "mobile" : "desktop"})`, async ({
+  test(`map picks real points and preserves the draft when leaving is cancelled (${mobile ? "mobile" : "desktop"})`, async ({
     page,
   }, info) => {
     test.setTimeout(90000);
@@ -407,23 +407,26 @@ for (const mobile of [false, true]) {
             ],
           ],
         });
-      if (mobile) {
-        await page.getByRole("button", { name: /调整面板高度/ }).press("Home");
-        await expect(page.locator("#map-panel")).toBeHidden();
-        await tool(page, "轨迹库");
-        await expect(page.locator(".map-app")).toHaveAttribute(
-          "data-sheet",
-          "half",
-        );
+      const keepDraft = async (leave: () => Promise<void>) => {
+        const prompt = page.waitForEvent("dialog", { timeout: 5000 });
+        const action = leave();
+        const dialog = await prompt;
+        await dialog.dismiss();
+        await action;
+        expect(dialog.message()).toContain("放弃并结束编辑");
+        await expect(page.locator("#map-panel")).toBeVisible();
+        await expect(page).toHaveURL(/panel=library/);
         await expect(
           page.getByRole("button", { name: "删除", exact: true }),
         ).toBeEnabled();
-      }
-      await tool(page, "设置");
-      await tool(page, "轨迹库");
-      await expect(
-        page.getByRole("button", { name: "删除", exact: true }),
-      ).toBeEnabled();
+      };
+      if (mobile)
+        await keepDraft(() =>
+          page.getByRole("button", { name: /调整面板高度/ }).press("Home"),
+        );
+      await keepDraft(() =>
+        page.getByRole("button", { name: "设置", exact: true }).click(),
+      );
       await page.getByRole("button", { name: "删除", exact: true }).click();
       await expect(
         page
@@ -437,6 +440,11 @@ for (const mobile of [false, true]) {
         `/api/tracks/${fixture.id}`,
       );
       expect(detail.segments.reduce((n, s) => n + s.point_count, 0)).toBe(4);
+      await tool(page, "设置");
+      await tool(page, "轨迹库");
+      await expect(
+        page.getByRole("button", { name: "删除", exact: true }),
+      ).toHaveCount(0);
     } finally {
       await call(page, "/api/test/edit-cleanup", { id: fixture.id });
     }
