@@ -147,6 +147,7 @@ async function run(command: OverviewCommand) {
   };
 }
 // The parent sends only one command at a time; this worker never owns HTTP state.
+setImmediate(() => parentPort!.postMessage({ ready: true }));
 parentPort!.on(
   "message",
   (message: { id: number; command: OverviewCommand }) => {
