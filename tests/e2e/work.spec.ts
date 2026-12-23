@@ -667,7 +667,13 @@ test("library entry points and favicon work on mobile", async ({
     page.getByRole("button", { name: "导出", exact: true }),
   ).toBeInViewport({ ratio: 1 });
   await lightweight.check();
-  await expect(options.getByRole("checkbox")).toHaveCount(4);
+  const altitude = options.getByRole("checkbox", {
+    name: "保留海拔",
+    exact: true,
+  });
+  await expect(options.getByRole("checkbox")).toHaveCount(5);
+  await expect(altitude).toBeVisible();
+  await expect(altitude).not.toBeChecked();
   await expect(page.getByLabel("轨迹简化容差（米）")).toHaveValue("0");
   await expect(options.getByRole("status")).toContainText("服务端导出");
   await expect(
@@ -693,6 +699,7 @@ test("library entry points and favicon work on mobile", async ({
   expect(lightXml).not.toMatch(/ExtendedData|gx:|<when>|tt:display/);
   await expectDirectExport(page);
   await lightweight.uncheck();
+  await expect(altitude).toHaveCount(0);
   await expect(options.locator(".export-hint")).toHaveCount(0);
   await page.screenshot({ path: info.outputPath("export-kml-mobile.png") });
   await page.emulateMedia({ colorScheme: "dark" });

@@ -187,77 +187,79 @@ export function ExportOptions({
         collection && (
           <fieldset disabled={busy} className="mt-3 grid min-w-0 gap-3">
             <legend className="sr-only">聚合 KML 选项</legend>
-            <div className="export-field">
-              <div className="lightweight-field flex items-center">
-                <label
-                  htmlFor="collection-lightweight"
-                  className="settings-field-label cursor-pointer"
-                >
-                  轻量化
-                </label>
-                {collection.rdpToleranceMeters ? (
-                  <PreviewActions
-                    local={local}
-                    onPreview={onPreview}
-                    reset={() =>
-                      onOptionsChange({
-                        collection: {
-                          ...collection,
-                          rdpToleranceMeters: undefined,
-                        },
-                      })
-                    }
-                  />
-                ) : collection.keepAltitude ? null : (
-                  <LightweightHelp
-                    busy={busy}
-                    lightweight={!!collection.lightweight}
-                    selection={{
-                      categories: collection.categories,
-                      entries,
-                      omitEmptyCategories: collection.omitEmptyCategories,
-                    }}
-                  />
-                )}
-              </div>
-              <Checkbox
-                id="collection-lightweight"
-                checked={collection.lightweight ?? false}
-                onCheckedChange={(lightweight) =>
-                  onOptionsChange({
-                    collection: {
-                      ...collection,
-                      singlePlacemark: lightweight,
-                      lightweight,
-                      keepAltitude: undefined,
-                      rdpToleranceMeters: undefined,
-                    },
-                  })
-                }
-              />
-            </div>
-            {collection.lightweight && (
+            <div className="export-flags">
               <div className="export-field">
-                <label
-                  className="settings-field-label cursor-pointer"
-                  htmlFor="collection-altitude"
-                >
-                  保留海拔
-                </label>
+                <div className="lightweight-field flex items-center">
+                  <label
+                    htmlFor="collection-lightweight"
+                    className="settings-field-label cursor-pointer"
+                  >
+                    轻量化
+                  </label>
+                  {collection.rdpToleranceMeters ? (
+                    <PreviewActions
+                      local={local}
+                      onPreview={onPreview}
+                      reset={() =>
+                        onOptionsChange({
+                          collection: {
+                            ...collection,
+                            rdpToleranceMeters: undefined,
+                          },
+                        })
+                      }
+                    />
+                  ) : collection.keepAltitude ? null : (
+                    <LightweightHelp
+                      busy={busy}
+                      lightweight={!!collection.lightweight}
+                      selection={{
+                        categories: collection.categories,
+                        entries,
+                        omitEmptyCategories: collection.omitEmptyCategories,
+                      }}
+                    />
+                  )}
+                </div>
                 <Checkbox
-                  id="collection-altitude"
-                  checked={!!collection.keepAltitude}
-                  onCheckedChange={(value) =>
+                  id="collection-lightweight"
+                  checked={collection.lightweight ?? false}
+                  onCheckedChange={(lightweight) =>
                     onOptionsChange({
                       collection: {
                         ...collection,
-                        keepAltitude: value || undefined,
+                        singlePlacemark: lightweight,
+                        lightweight,
+                        keepAltitude: undefined,
+                        rdpToleranceMeters: undefined,
                       },
                     })
                   }
                 />
               </div>
-            )}
+              {collection.lightweight && (
+                <div className="export-field">
+                  <label
+                    className="settings-field-label cursor-pointer"
+                    htmlFor="collection-altitude"
+                  >
+                    保留海拔
+                  </label>
+                  <Checkbox
+                    id="collection-altitude"
+                    checked={!!collection.keepAltitude}
+                    onCheckedChange={(value) =>
+                      onOptionsChange({
+                        collection: {
+                          ...collection,
+                          keepAltitude: value || undefined,
+                        },
+                      })
+                    }
+                  />
+                </div>
+              )}
+            </div>
             {collection.lightweight && !!collection.categories.length && (
               <Simplification
                 local={local}

@@ -44,7 +44,19 @@
 .export-actions {
   margin: 16px 0 0;
 }
+.export-flags {
+  display: contents;
+}
 @media (max-width: 700px) {
+  .export-flags {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 24px;
+  }
+  .export-flags > .export-field {
+    flex: 1 0 auto;
+    max-width: 100%;
+  }
   .export-panel:has(#collection-tolerance) .export-scope {
     margin-bottom: 6px;
   }
