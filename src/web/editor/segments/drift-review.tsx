@@ -1,10 +1,10 @@
 import { LocateFixed } from "lucide-react";
 import { useId, useMemo } from "react";
-import type { EditGeometry, PointRange } from "../../shared/track-edit.js";
-import { Button } from "../components/controls/button.js";
-import { Checkbox } from "../components/controls/checkbox.js";
-import { maxDeviationMeters } from "../../shared/arc-distance.js";
-import { formatDistance } from "./edit-distance.js";
+import type { EditGeometry, PointRange } from "../../../shared/track-edit.js";
+import { Button } from "../../components/controls/button.js";
+import { Checkbox } from "../../components/controls/checkbox.js";
+import { maxDeviationMeters } from "../../../shared/arc-distance.js";
+import { formatDistance } from "../edit-distance.js";
 
 export type DriftReview = {
   ranges: PointRange[];

@@ -1,15 +1,15 @@
 import { Fragment, useLayoutEffect, useRef, useState } from "react";
 import { ChevronDown, LocateFixed, Scissors, Link } from "lucide-react";
-import type { PublicConfig } from "../../shared/contracts.js";
-import type { SegmentManifest } from "../../shared/track-edit.js";
-import { Button } from "../components/controls/button.js";
-import { Input } from "../components/ui/input.js";
-import { TagPicker } from "../components/tag-picker.js";
+import type { PublicConfig } from "../../../shared/contracts.js";
+import type { SegmentManifest } from "../../../shared/track-edit.js";
+import { Button } from "../../components/controls/button.js";
+import { Input } from "../../components/ui/input.js";
+import { TagPicker } from "../../components/tag-picker.js";
 import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-} from "../components/ui/popover.js";
+} from "../../components/ui/popover.js";
 
 export type SplitJourney = {
   startSegmentId: string;
