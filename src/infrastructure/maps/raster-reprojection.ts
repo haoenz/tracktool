@@ -4,7 +4,7 @@ import { LruStore } from "../../domain/lru.js";
 import { AppError, errorInfo } from "../../domain/errors.js";
 import { displayCoordinate } from "../../shared/coordinates.js";
 
-export const rasterReprojectionVersion = "gcj02-wgs84-v2";
+export const rasterReprojectionVersion = "gcj02-wgs84-v3";
 type Tile = [number, number, number, number];
 const latitude = (y: number) =>
   (Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) * 180) / Math.PI;

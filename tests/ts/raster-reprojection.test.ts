@@ -107,6 +107,8 @@ it.each([256, 512])(
 it.each([
   [2, 0, 0],
   [2, 3, 3],
+  [16, 56506, 26269], // Fukuoka
+  [16, 55802, 26289], // Jeju
 ])(
   "preserves pixels outside China, including world edges (%i/%i/%i)",
   async (z, x, y) => {
@@ -118,7 +120,7 @@ it.each([
     expect(await sharp(output).raw().toBuffer()).toEqual(
       await sharp(input).raw().toBuffer(),
     );
-    expect(load.mock.calls).toHaveLength(1);
+    expect(load.mock.calls).toEqual([[x, y]]);
   },
 );
 

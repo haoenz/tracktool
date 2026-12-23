@@ -5,6 +5,7 @@ The application retains the notices supplied with redistributed map resources. A
 - Noto Sans CJK SC 2.004: SIL Open Font License, see `resources/maps/static/vendor/Noto-LICENSE.txt` (installed package: `dist/maps/static/vendor/Noto-LICENSE.txt`).
 - MapLibre GL JS 5.6.1: BSD 3-Clause, see `maplibre-LICENSE.txt` in the same directories.
 - gcoord 1.0.7: MIT, see `gcoord-LICENSE.txt` in the same directories.
+- The approximate GCJ-02 display mask uses land boundary segments from [Natural Earth 1:10m Admin 0 – Countries, v5.1.2](https://github.com/nvkelso/natural-earth-vector/blob/v5.1.2/geojson/ne_10m_admin_0_countries.geojson) (public domain), with rounded coordinates and custom coastal waypoints.
 
 `resources/maps/data/assets.json` records original resource URLs and SHA-256 values. These files are included in the production package; the release verifier checks their hashes. Resource relocation does not change their bytes or licences.
 

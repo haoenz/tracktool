@@ -594,6 +594,23 @@ it("restores a 50,000-entry manifest over 16 MiB and normalizes old filename dat
   await truncate(file, LIMITS.buildBytes + 1);
   await expect(readManifest(cache, version!)).rejects.toThrow("读取上限");
 });
+it("rejects obsolete projected geometry on restart while retaining the WGS84 overview", async () => {
+  const { source, cache } = await fixture();
+  const old = service(source, cache);
+  const wgs = await ready(old);
+  const gcj = await ready(old, "gcj02");
+  await old.close();
+  const file = path.join(generation(cache, gcj.version!), "manifest.json");
+  const manifest = JSON.parse(await readFile(file, "utf8"));
+  await writeFile(
+    file,
+    JSON.stringify({ ...manifest, fingerprint: "0".repeat(64) }),
+  );
+  const next = service(source, cache);
+  await expect(next.manifest(gcj.version!)).rejects.toThrow("已过期");
+  expect((await ready(next, "gcj02")).version).not.toBe(gcj.version);
+  expect((await ready(next)).version).toBe(wgs.version);
+});
 it("rebuilds older tile formats to include categories without modifying the source library", async () => {
   const { source, cache } = await fixture();
   const before = await readFile(source);

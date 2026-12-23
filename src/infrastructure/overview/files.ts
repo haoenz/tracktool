@@ -79,7 +79,7 @@ export function fingerprint(stamp: SourceStamp, crs: OverviewCrs) {
       crs,
       format: FORMAT,
       parser: PARSER_VERSION,
-      coordinates: 3,
+      coordinates: crs === "gcj02" ? 4 : 3,
       tiling: OVERVIEW_TILING,
     }),
   );
@@ -112,7 +112,11 @@ export async function readManifest(root: string, version: string) {
       ).toString(),
     ),
   );
-  if (manifest.version !== version)
+  // Do not serve stale projected geometry while its replacement is building.
+  if (
+    manifest.version !== version ||
+    manifest.fingerprint !== fingerprint(manifest, manifest.crs)
+  )
     throw new AppError("TOOL", "地图缓存版本不一致");
   return manifest;
 }
