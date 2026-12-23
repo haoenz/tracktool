@@ -1,3 +1,4 @@
+import { overviewById } from "../../shared/overview.js";
 import { pointLimit, type GeometryCatalog } from "../../shared/packed.js";
 import type { OverviewEntry, OverviewStatus } from "../../shared/overview.js";
 import {
@@ -171,17 +172,16 @@ export function watchGeometry(status: OverviewStatus) {
 }
 export function cachedEntry(version: string, id: string) {
   return current?.version === version
-    ? current.entries.find((e) => e.id === id)
+    ? overviewById(current.entries).get(id)
     : undefined;
 }
 export function sampleSource(entry: OverviewEntry) {
   prioritizeSamples(entry.sha256);
-  const row = current?.entries.find(
-    (e) => e.id === entry.id && e.sha256 === entry.sha256,
-  );
+  const row = current && overviewById(current.entries).get(entry.id);
   if (
     current &&
     row?.sampling &&
+    row.sha256 === entry.sha256 &&
     !row.error &&
     row.sampling.points <= pointLimit
   ) {

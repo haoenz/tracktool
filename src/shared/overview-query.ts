@@ -3,6 +3,7 @@ import { fragmentBounds } from "./overview-geometry.js";
 import {
   compareOverviewSortKeys,
   overviewSortKey,
+  overviewById,
   type OverviewEntry,
 } from "./overview.js";
 const searchText = new WeakMap<OverviewEntry, string>();
@@ -24,31 +25,61 @@ export interface OverviewFilters {
   kinds?: string[];
   sort: string;
 }
+// Keep only the last full order per snapshot. A search never owns or mutates it.
+const orders = new WeakMap<
+  OverviewEntry[],
+  { sort: string; rows: OverviewEntry[]; text?: string[] }
+>();
+
+export function sortOverview(entries: OverviewEntry[], sort: string) {
+  return entries
+    .map((entry) => ({ entry, key: overviewSortKey(entry) }))
+    .sort(
+      (a, b) =>
+        compareOverviewSortKeys(a.key, b.key, sort) ||
+        a.entry.id.localeCompare(b.entry.id, "en"),
+    )
+    .map((row) => row.entry);
+}
+
 export function filterOverview(
   entries: OverviewEntry[],
   query: OverviewFilters,
   ids?: ReadonlySet<string>,
 ) {
   const text = query.q.toLowerCase();
+  const order = orders.get(entries);
+  const sorted = order?.sort === query.sort ? order : undefined;
+  const orderedText =
+    sorted && text && !ids
+      ? (sorted.text ??= sorted.rows.map(entryText))
+      : undefined;
+  const matches = (e: OverviewEntry, cachedText?: string) =>
+    (!query.from || (!!e.date && e.date >= query.from)) &&
+    (!query.to || (!!e.date && e.date <= query.to)) &&
+    (query.kinds
+      ? !query.kinds.length || query.kinds.includes(e.kind)
+      : !query.kind || query.kind === "all" || e.kind === query.kind) &&
+    (!text || (cachedText ?? entryText(e)).includes(text));
 
-  return entries
-    .filter(
-      (e) =>
-        (!query.from || (!!e.date && e.date >= query.from)) &&
-        (!query.to || (!!e.date && e.date <= query.to)) &&
-        (query.kinds
-          ? !query.kinds.length || query.kinds.includes(e.kind)
-          : !query.kind || query.kind === "all" || e.kind === query.kind) &&
-        (!ids || ids.has(e.id)) &&
-        (!text || entryText(e).includes(text)),
-    )
-    .map((entry) => ({ entry, key: overviewSortKey(entry) }))
-    .sort(
-      (a, b) =>
-        compareOverviewSortKeys(a.key, b.key, query.sort) ||
-        a.entry.id.localeCompare(b.entry.id, "en"),
-    )
-    .map((row) => row.entry);
+  if (ids && ids.size * 4 < entries.length) {
+    if (!ids.size) return [];
+    const byId = overviewById(entries);
+    const rows: OverviewEntry[] = [];
+    for (const id of ids) {
+      const entry = byId.get(id);
+      if (entry && matches(entry)) rows.push(entry);
+    }
+    return sortOverview(rows, query.sort);
+  }
+  const rows = (sorted?.rows ?? entries).filter(
+    (e, index) => (!ids || ids.has(e.id)) && matches(e, orderedText?.[index]),
+  );
+  if (sorted) return rows;
+  const result = sortOverview(rows, query.sort);
+  if (rows.length === entries.length)
+    orders.set(entries, { sort: query.sort, rows: result.slice() });
+  return result;
 }
 
 export function localBounds(
@@ -56,7 +87,7 @@ export function localBounds(
   ids: string[] | undefined,
   showTunnels: boolean,
 ) {
-  const byId = new Map(catalog.entries.map((e) => [e.id, e]));
+  const byId = overviewById(catalog.entries);
   const selected: string[] = [];
   for (const id of ids ?? byId.keys()) {
     const entry = byId.get(id);

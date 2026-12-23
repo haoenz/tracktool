@@ -1,3 +1,4 @@
+import { overviewById } from "../../shared/overview.js";
 import { gzipSync } from "node:zlib";
 import { AppError } from "../../domain/errors.js";
 import { LruStore } from "../../domain/lru.js";
@@ -45,11 +46,6 @@ const cache = new LruStore<string, Member>(
   12 * 1024 ** 2,
   (item) => item.data.length,
 );
-const byManifest = new WeakMap<
-  Manifest,
-  Map<string, Manifest["entries"][number]>
->();
-
 function diskMember(root: string, key: string): Member | undefined {
   const file = samplePath(root, key);
   try {
@@ -78,11 +74,7 @@ export function sampleBatch(
   }: Extract<OverviewCommand, { op: "samples" }>,
   manifest: Manifest,
 ): SampleBatch {
-  let byId = byManifest.get(manifest);
-  if (!byId) {
-    byId = new Map(manifest.entries.map((e) => [e.id, e]));
-    byManifest.set(manifest, byId);
-  }
+  const byId = overviewById(manifest.entries);
   let points = 0;
   const limit = codec === 2 && index ? sampleIndexPoints : pointLimit;
   const rows = ids.map((id) => {

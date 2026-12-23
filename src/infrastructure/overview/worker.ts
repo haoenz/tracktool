@@ -1,3 +1,4 @@
+import { overviewById } from "../../shared/overview.js";
 import { LruStore } from "../../shared/lru.js";
 import { sampleBatch } from "./samples.js";
 import { gzipSync } from "node:zlib";
@@ -99,7 +100,7 @@ async function run(command: OverviewCommand) {
   const { manifest } = snapshot;
   if (command.op === "samples") return sampleBatch(command, manifest);
   if (command.op === "packed") {
-    const entries = new Map(manifest.entries.map((e) => [e.id, e]));
+    const entries = overviewById(manifest.entries);
     let points = 0;
     const rows = command.ids.map((id) => {
       const entry = entries.get(id);
@@ -126,7 +127,7 @@ async function run(command: OverviewCommand) {
   if (command.op === "bounds") {
     return fragmentBounds(manifest.fragments, command.ids, command.showTunnels);
   }
-  const entry = manifest.entries.find((e) => e.id === command.id);
+  const entry = overviewById(manifest.entries).get(command.id);
   if (!entry) throw new AppError("USER_INPUT", "概览中没有该轨迹");
   if (entry.error) throw new AppError("USER_INPUT", entry.error);
   if (entry.points > LIMITS.detailPoints)

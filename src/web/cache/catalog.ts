@@ -1,6 +1,7 @@
 import { snapshotInput, type GeometryCatalog } from "../../shared/packed.js";
 import { z } from "zod";
 import {
+  overviewById,
   OverviewCrs,
   OverviewExtentSchema,
   OverviewEntry,
@@ -30,7 +31,7 @@ const catalogSchema = z.object({
 export function parseCatalog(data: unknown): GeometryCatalog {
   const catalog = catalogSchema.parse(data);
   if (
-    new Set(catalog.entries.map((e) => e.id)).size !== catalog.entries.length ||
+    overviewById(catalog.entries).size !== catalog.entries.length ||
     catalog.entries.some(
       (e) => !e.error && !Object.hasOwn(catalog.fragments, e.id),
     )

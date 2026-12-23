@@ -1,4 +1,4 @@
-import { filterOverview } from "../../shared/overview-query.js";
+import { filterOverview, sortOverview } from "../../shared/overview-query.js";
 import {
   currentCatalog,
   waitForCachedCatalog,
@@ -6,7 +6,6 @@ import {
   localDetail,
   watchGeometry,
 } from "../cache/track-cache.js";
-import { compareOverviewEntries } from "../../shared/overview.js";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import type {
@@ -239,10 +238,7 @@ export function useOverview(
         );
         for (const result of results) collected.push(...result.entries);
       }
-      collected.sort((a, b) =>
-        compareOverviewEntries(a, b, params.sort ?? "date-desc"),
-      );
-      entries = collected;
+      entries = sortOverview(collected, params.sort ?? "date-desc");
       candidateCache.current = { key, entries };
     }
     const offset = Number(params.offset ?? 0);

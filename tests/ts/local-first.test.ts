@@ -97,3 +97,47 @@ it("keeps lightweight endpoints, repeated visits and aligned altitude samples", 
   expect(lightweightLine(y, y, 5).xml).toContain(">0,0 0,0<");
   expect(Array.from(x)).toEqual([179, 179, 180, -179]);
 });
+
+it("keeps indexed candidates and sort results scoped to immutable catalog snapshots", () => {
+  const rows = Array.from({ length: 120 }, (_, i) =>
+    row(String(i), {
+      start_time_us: String(9007199254740992n + BigInt(i)),
+      kind: i % 2 ? "Train" : "Default",
+      tags: i % 3 ? "山" : "湖",
+    }),
+  );
+  const query = { q: "", from: "", to: "", sort: "date-desc" };
+  const original = filterOverview(rows, query);
+  original.reverse();
+  expect(filterOverview(rows, query)[0]!.id).toBe("119");
+  const subset = new Set(["missing", "0", "3", "6", "10", "11"]);
+  for (const sort of ["date-desc", "name", "date-asc"]) {
+    const q = { ...query, sort };
+    const all = filterOverview(rows, q);
+    const selected = filterOverview(
+      rows,
+      { ...q, q: "湖", kinds: ["Default"] },
+      subset,
+    );
+    expect(selected).toEqual(
+      all.filter(
+        (e) => subset.has(e.id) && e.kind === "Default" && e.tags === "湖",
+      ),
+    );
+    expect(filterOverview(rows, { ...q, q: "山" })).toEqual(
+      all.filter((e) => e.tags === "山"),
+    );
+    expect(filterOverview(rows, q, new Set())).toEqual([]);
+  }
+  const next = [
+    ...rows.slice(1),
+    row("added", { start_time_us: "9999999999999999" }),
+  ];
+  expect(filterOverview(next, query)[0]!.id).toBe("added");
+  expect(
+    filterOverview(next, query, new Set(["added", "0"])).map((e) => e.id),
+  ).toEqual(["added"]);
+  expect(
+    filterOverview(rows, query, new Set(["added", "0"])).map((e) => e.id),
+  ).toEqual(["0"]);
+});

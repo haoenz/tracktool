@@ -46,6 +46,22 @@ export const OverviewEntry = z.object({
   error: z.string().optional(),
 });
 export type OverviewEntry = z.infer<typeof OverviewEntry>;
+// Catalog arrays are immutable snapshots. A replacement or patch gets its own index.
+const indexes = new WeakMap<
+  OverviewEntry[],
+  ReadonlyMap<string, OverviewEntry>
+>();
+export function overviewById(entries: OverviewEntry[]) {
+  let index = indexes.get(entries);
+  if (!index) {
+    const map = new Map<string, OverviewEntry>();
+    for (const entry of entries) map.set(entry.id, entry);
+    indexes.set(entries, map);
+    index = map;
+  }
+  return index;
+}
+
 export const OverviewSummary = z.object({
   entries: z.number().int().nonnegative(),
   valid: z.number().int().nonnegative(),

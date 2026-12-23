@@ -1,3 +1,4 @@
+import { overviewById } from "../../shared/overview.js";
 import { statSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { AppError, checkCancelled } from "../../domain/errors.js";
@@ -399,14 +400,9 @@ export class OverviewService {
       const valid = manifest.entries.filter((e) => !e.error).map((e) => e.id);
       if (showTunnels) return { bounds: manifest.bounds, ids: valid };
       ids = valid;
-    }
-    if (manifest.summary.invalid) {
-      const invalid = new Set(
-        manifest.entries
-          .filter((entry) => entry.error)
-          .map((entry) => entry.id),
-      );
-      ids = ids.filter((id) => !invalid.has(id));
+    } else if (manifest.summary.invalid) {
+      const byId = overviewById(manifest.entries);
+      ids = ids.filter((id) => !byId.get(id)?.error);
     }
     if (!ids.length) return { bounds: null, ids };
     const bounds = await this.details.call<
