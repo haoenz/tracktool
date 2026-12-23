@@ -77,6 +77,8 @@ export function useLibrarySelection(
     ],
     queryFn: ({ signal }) => allMatching(signal),
     staleTime: Infinity,
+    // A single selection can contain every entry in the archive.
+    gcTime: 0,
   });
   const currentPage =
     overview.listSearch === filter &&

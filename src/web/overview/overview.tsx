@@ -109,15 +109,15 @@ export function useOverview(
     enabled: active,
     queryFn: ({ signal }) =>
       api<OverviewStatus>(`/api/overview?crs=${crs}`, undefined, signal),
-    // Poll fast only while the cache is being built; a ready library only
-    // needs a low-frequency check for changes made outside this tab.
     refetchInterval: active
-      ? (query) =>
-          query.state.data?.state === "building" ||
-          query.state.data?.updating ||
-          (query.state.data?.state === "ready" && behind(query.state.data))
+      ? ({ state: { data, dataUpdateCount } }) => {
+          // Check short cold builds early, then settle at one check per second.
+          if (data?.state === "building")
+            return Math.min(1000, 250 * Math.max(1, dataUpdateCount));
+          return data?.updating || (data?.state === "ready" && behind(data))
             ? 1000
-            : 10_000
+            : 10_000;
+        }
       : false,
     retry: (count, error) => count < 2 && !error.message.includes("版本已过期"),
     retryDelay: (attempt) => Math.min(500 * 2 ** attempt, 2000),
@@ -189,6 +189,10 @@ export function useOverview(
   const candidateCache = useRef<
     { key: string; entries: OverviewEntry[] } | undefined
   >(undefined);
+  useEffect(() => {
+    localRows.current = undefined;
+    candidateCache.current = undefined;
+  }, [listVersion]);
   async function fetchEntries(
     params: Record<string, string>,
     signal?: AbortSignal,

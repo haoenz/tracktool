@@ -54,6 +54,8 @@ async function synchronize(status: OverviewStatus, signal: AbortSignal) {
   stats.sync = "正在检查轨迹版本";
   const catalog = await getCatalog(status, signal);
   signal.throwIfAborted();
+  // After a delta download the resolved promise still owns the old snapshot.
+  restoring = undefined;
   current = catalog;
   await syncSamples(catalog, catalogKey(status), budget(), signal);
   signal.throwIfAborted();

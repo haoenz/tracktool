@@ -13,7 +13,7 @@ import {
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import type { SelectedTrack } from "../../shared/map.js";
-import { api } from "../api/api.js";
+import { mapBootstrapQuery } from "./bootstrap.js";
 import { BasemapPicker } from "../settings/basemap-picker.js";
 import { Alert } from "../components/controls/alert.js";
 import { Button } from "../components/controls/button.js";
@@ -48,15 +48,7 @@ import { MapFeedback } from "./map-feedback.js";
 const emptyTracks: SelectedTrack[] = [];
 export default function MapPage() {
   const [params] = useSearchParams();
-  const bootstrap = useQuery({
-    queryKey: ["map-bootstrap"],
-    // Bootstrap resources own the renderer lifetime; refresh them on page reload.
-    staleTime: Infinity,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    queryFn: ({ signal }) =>
-      api<Bootstrap>("/api/bootstrap", undefined, signal),
-  });
+  const bootstrap = useQuery(mapBootstrapQuery);
   if (bootstrap.isError)
     return (
       <div role="alert">

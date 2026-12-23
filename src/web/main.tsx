@@ -11,7 +11,7 @@ import { Toaster } from "./components/ui/sonner.js";
 import "./style.css";
 import { initializeTheme, ThemeProvider } from "./app/theme.js";
 import { configureOverviewDetailCache } from "./overview/overview-detail-cache.js";
-const MapPage = lazy(() => import("./map/map-page.js"));
+import { mapBootstrapQuery } from "./map/bootstrap.js";
 const client = new QueryClient({
   defaultOptions: {
     queries: {
@@ -23,6 +23,10 @@ const client = new QueryClient({
   },
 });
 configureOverviewDetailCache(client);
+const MapPage = lazy(() => {
+  void client.prefetchQuery(mapBootstrapQuery);
+  return import("./map/map-page.js");
+});
 initializeTheme();
 const router = createBrowserRouter([
   {

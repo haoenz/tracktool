@@ -13,6 +13,34 @@ test.beforeEach(async ({ request }) => {
   await resetDisplay(request);
 });
 
+test("bootstrap loads once while the map page bundle is still pending", async ({
+  page,
+}) => {
+  let release!: () => void;
+  const bundle = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let blocked = false;
+  let requests = 0;
+  await page.route("**/assets/map-page-*.js", async (route) => {
+    blocked = true;
+    await bundle;
+    await route.continue();
+  });
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/bootstrap") requests++;
+  });
+  try {
+    await page.goto("/map", { waitUntil: "domcontentloaded" });
+    await expect.poll(() => blocked && requests === 1).toBe(true);
+    await expect(page.locator(".startup-screen")).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(page.locator(".map-app")).toBeVisible();
+  expect(requests).toBe(1);
+});
+
 for (const [width, colorScheme] of [
   [1280, "light"],
   [390, "dark"],
