@@ -1,3 +1,4 @@
+import { contentHash } from "./content-hash.js";
 import { ANALYSIS_VERSION } from "../../shared/track-analysis.js";
 import {
   sampleVersion,
@@ -20,13 +21,6 @@ export async function verifySamples(data: ArrayBuffer, hash: string) {
     throw new Error("采样数据无效");
   if (globalThis.crypto?.subtle && (await contentHash(data)) !== hash)
     throw new Error("采样内容校验失败");
-}
-export async function contentHash(data: ArrayBuffer) {
-  if (!globalThis.crypto?.subtle) return;
-  const actual = await crypto.subtle.digest("SHA-256", data);
-  return Array.from(new Uint8Array(actual), (v) =>
-    v.toString(16).padStart(2, "0"),
-  ).join("");
 }
 export async function sampleHash(archive: string, sha: string, touch: boolean) {
   const ref = await localRead("tracks", refKey(archive, sha), touch);

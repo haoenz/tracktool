@@ -1,3 +1,4 @@
+import type { OverviewRequest, TileResult } from "./overview-messages.js";
 import type { GeometryCatalog } from "../../shared/packed.js";
 let worker: Worker | undefined,
   version = "",
@@ -21,9 +22,7 @@ export function startOverview(catalog: GeometryCatalog) {
   instance.onerror = () => {
     if (instance === worker) stopOverview();
   };
-  instance.onmessage = ({
-    data,
-  }: MessageEvent<{ id: number; bytes?: ArrayBuffer }>) =>
+  instance.onmessage = ({ data }: MessageEvent<TileResult>) =>
     pending.get(data.id)?.(data.bytes);
   instance.postMessage(catalog);
 }
@@ -38,7 +37,7 @@ export async function localTile(path: string, signal: AbortSignal) {
     id = ++serial;
   return new Promise<ArrayBuffer | undefined>((resolve) => {
     const cancel = () => {
-      instance.postMessage({ cancel: id });
+      instance.postMessage({ cancel: id } satisfies OverviewRequest);
       finish();
     };
     const timeout = setTimeout(cancel, 1800);
@@ -55,6 +54,6 @@ export async function localTile(path: string, signal: AbortSignal) {
       z: Number(tile[2]),
       x: Number(tile[3]),
       y: Number(tile[4]),
-    });
+    } satisfies OverviewRequest);
   });
 }

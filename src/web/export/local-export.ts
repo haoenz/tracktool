@@ -3,12 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import type { CollectionOptions } from "../../shared/collection-export.js";
 import type { OverviewStatus } from "../../shared/overview.js";
 import { pointLimit } from "../../shared/packed.js";
-import {
-  matchesCatalog,
-  readyCatalog,
-  subscribeCatalog,
-} from "../cache/track-cache.js";
-import type { LightJob, LightResult } from "./lightweight.worker.js";
+import { readyCatalog, subscribeCatalog } from "../cache/track-cache.js";
+import { matchesCatalog } from "../cache/catalog.js";
+import type { LightJob, LightResult } from "./lightweight-messages.js";
 
 function prepare(job: LightJob, signal: AbortSignal) {
   return new Promise<LightResult | null>((resolve, reject) => {

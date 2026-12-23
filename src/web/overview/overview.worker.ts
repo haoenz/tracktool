@@ -1,3 +1,4 @@
+import type { Tile, OverviewRequest, TileResult } from "./overview-messages.js";
 import { LruStore } from "../../shared/lru.js";
 import geojsonvt from "geojson-vt";
 import {
@@ -13,7 +14,6 @@ import { pointLimit, type GeometryCatalog } from "../../shared/packed.js";
 import type { OverviewEntry } from "../../shared/overview.js";
 import { readGeometry } from "../cache/local-geometry.js";
 
-type Tile = { id: number; z: number; x: number; y: number };
 let catalog: GeometryCatalog;
 type Row = TileFragment & { entry: OverviewEntry };
 let lookup: ReturnType<typeof createTileLookup<Row>>;
@@ -80,9 +80,7 @@ async function render({ id, x, y, z }: Tile) {
   if (bytes.byteLength <= 4 * 1024 ** 2) return bytes.slice().buffer;
 }
 let chain = Promise.resolve();
-self.onmessage = ({
-  data,
-}: MessageEvent<GeometryCatalog | Tile | { cancel: number }>) => {
+self.onmessage = ({ data }: MessageEvent<OverviewRequest>) => {
   if ("cancel" in data) {
     pending.delete(data.cancel);
     return;
@@ -111,9 +109,8 @@ self.onmessage = ({
     if (!pending.has(data.id)) return;
     const bytes = await render(data).catch(() => undefined);
     if (!pending.delete(data.id)) return;
-    self.postMessage(
-      { id: data.id, bytes },
-      { transfer: bytes ? [bytes] : [] },
-    );
+    self.postMessage({ id: data.id, bytes } satisfies TileResult, {
+      transfer: bytes ? [bytes] : [],
+    });
   });
 };

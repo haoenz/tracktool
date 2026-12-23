@@ -2,28 +2,12 @@ import {
   collectionMarkup,
   lightweightLine,
 } from "../../shared/lightweight-kml.js";
-import {
-  collectionTargets,
-  type CollectionOptions,
-} from "../../shared/collection-export.js";
+import { collectionTargets } from "../../shared/collection-export.js";
 import type { OverviewEntry } from "../../shared/overview.js";
 import type { Position, SelectedTrack } from "../../shared/map.js";
 import { detailGeometry } from "../../shared/overview-geometry.js";
 import { readGeometry } from "../cache/local-geometry.js";
-
-export interface LightJob {
-  archiveId: string;
-  rows: OverviewEntry[];
-  options: CollectionOptions;
-}
-export interface LightResult {
-  files: { name: string; blob: Blob }[];
-  original: number;
-  kept: number;
-  preview: SelectedTrack[];
-  partial: boolean;
-}
-
+import type { LightJob, LightResult } from "./lightweight-messages.js";
 // SQLite orders paths by UTF-8 bytes. JS's default UTF-16 order differs for
 // supplementary characters, and the device's locale must not affect export.
 function byPath(a: OverviewEntry, b: OverviewEntry) {

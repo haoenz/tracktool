@@ -1,11 +1,8 @@
-import { cachedAnalysis, type AnalysisTask } from "./analysis-store.js";
+import { cachedAnalysis } from "./analysis-store.js";
 import { detailGeometry } from "../../shared/overview-geometry.js";
-import type { OverviewEntry } from "../../shared/overview.js";
 import { readGeometry } from "./local-geometry.js";
-
-export type SampleTask =
-  { op: "geometry"; archive: string; entry: OverviewEntry } | AnalysisTask;
-async function run(task: SampleTask) {
+import type { SampleTask, SampleResponse } from "./sample-messages.js";
+async function run(task: SampleTask): Promise<SampleResponse> {
   const { archive, entry } = task;
   if (task.op === "geometry") {
     const geometry = await readGeometry(archive, entry);
