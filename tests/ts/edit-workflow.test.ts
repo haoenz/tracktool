@@ -180,6 +180,53 @@ it.each(["manifest", "blob", "hash"])(
     expect(snap(f.file)).toEqual(before);
   },
 );
+it("reuses a matching preview ID but never replaces another request or revives an expired preview", async () => {
+  const f = await fixture();
+  const id = randomUUID();
+  const original = await f.previews.create(f.file, id, f.split());
+  await expect(f.previews.create(f.file, id, f.split())).resolves.toEqual(
+    original,
+  );
+  await expect(
+    f.previews.create(f.file, id, f.request({ kind: "fill_altitude" })),
+  ).rejects.toMatchObject({ reason: "IDEMPOTENCY_CONFLICT", status: 409 });
+  expect(f.previews.get(f.file, id)).toEqual(original);
+  f.expire();
+  await expect(f.previews.create(f.file, id, f.split())).rejects.toMatchObject({
+    reason: "PREVIEW_EXPIRED",
+    status: 410,
+  });
+});
+it("rolls back the manifest and expiry cleanup if storing an edit artifact fails", async () => {
+  const f = await fixture();
+  const old = await f.previews.create(f.file, randomUUID(), f.split());
+  const before = snap(f.file);
+  f.expire();
+  const db = new Database(f.state);
+  const id = randomUUID();
+  try {
+    db.exec(`CREATE TRIGGER fail_blob BEFORE INSERT ON edit_preview_objects
+      BEGIN SELECT RAISE(ABORT, 'fixture write failed'); END`);
+    await expect(f.previews.create(f.file, id, f.split())).rejects.toThrow(
+      "fixture write failed",
+    );
+    expect(db.prepare("SELECT id FROM edit_previews").all()).toEqual([
+      { id: old.preview_id },
+    ]);
+    expect(
+      db.prepare("SELECT preview_id FROM edit_preview_objects").all(),
+    ).toEqual([{ preview_id: old.preview_id }]);
+    db.exec("DROP TRIGGER fail_blob");
+    await f.previews.create(f.file, id, f.split());
+    expect(db.prepare("SELECT id FROM edit_previews").all()).toEqual([{ id }]);
+    expect(
+      db.prepare("SELECT preview_id FROM edit_preview_objects").all(),
+    ).toEqual([{ preview_id: id }]);
+    expect(snap(f.file)).toEqual(before);
+  } finally {
+    db.close();
+  }
+});
 it("rejects expired unapplied previews but replays committed receipts after expiry and cleanup", async () => {
   const f = await fixture(),
     p = await f.previews.create(f.file, randomUUID(), f.split()),
